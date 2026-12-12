@@ -225,3 +225,71 @@ leaves the files inconsistent undetected; it found gaps in `verify` and in fail-
 | 8 | `certs.dat` is read whole at each `load()` (small, transient); MDB_TXN_FULL not handled (fail-stop) | noted |
 
 The state root now covers four trees: primes, balances, pools, accounts.
+
+## 10. Start-up check at scale (design approved 2026-12-12)
+
+**The problem.** The validator runs the full state check (`verify` without the block file) at every
+start. On the 1M-block long run it took **88 minutes** (2.8 GB of state, 300 MB memory cap). Testnet 3
+reaches 1M blocks in about five weeks; from then on every restart (upgrade, reboot, crash) would keep
+a validator out for over an hour, and with three validators two out at once stops the chain.
+
+**What the check is for.** Not crashes: LMDB commits are atomic and the crash points (section 5)
+are repaired by replay. It guards against silent damage (a disk that corrupts a page; LMDB has no
+checksums). Damage can happen at any time, not only before a start, so a check that runs only at
+start protects less than it seems, and costs the most exactly when it is needed least.
+
+**Design: three layers.**
+
+1. **A fast start check (constant time, target under 1 s at any height).**
+   - `meta` as today: format, genesis, policy.
+   - The stored top node of each of the four trees, with the light-state digest, must hash to the
+     state root in `meta` and in the tip block's header.
+   - The tip block's frame checksum (as today).
+   - A mismatch refuses to start, as today, naming the state directory to delete.
+2. **Every block, as today.** Each block re-derives the root along its changed paths from the
+   stored siblings and compares it with the agreed header. Damage that touches consensus (a record or
+   node on a changed path, or a record a validity decision reads) shows as a mismatch at once.
+3. **A background scrub (new).** A low-priority thread walks the whole store in slices, each in its
+   own short LMDB read transaction (a consistent snapshot; short, so it never holds old pages and
+   grows the file):
+   - every tree node against its children, level by level, in key order;
+   - every record against its leaf (balances, pools, accounts, primes);
+   - `holdings` and `pools_open` against `balances` and `pools`;
+   - the block file's frames against their checksums.
+
+   A slice is consistent within its own snapshot, and nodes that change later are re-checked by
+   layer 2, so one full pass covers every record and node. Its budget is a local setting
+   (`scrub_budget_percent`, default 5% of one core). At 1M blocks a full pass takes about a day
+   (88 min of work at 5%). The position is kept in a local `meta` key outside the state root,
+   written in the next block commit, so restarts continue the pass instead of starting over.
+
+   **On a mismatch:** fail-stop, like D19. The validator stops voting, logs what and where, and says
+   to rebuild the state (delete the state directory; it is replayed from the block file). One
+   validator stopping is safe; running on with damaged state is not.
+
+**`verify` stays** as the full check run by hand (node stopped), with an option
+`--verify-on-start` in the configuration for operators who want the old behaviour.
+
+**Status:** `status` shows the scrub position, when the last full pass ended, and any mismatch; the
+health log has a line at the end of each pass.
+
+**What changes for safety.** Before: damage that no block touches is found at the next start (which
+may be weeks away). After: it is found within one scrub pass (about a day at 1M blocks), whether
+or not the validator restarts. Damage that touches consensus is found at once in both cases.
+
+**Tests (before it runs on the testnet):**
+- damage a random inner node, leaf, record or index entry: start passes (unless it is a top node,
+  which the start check refuses), and the scrub finds it within one pass and stops the validator;
+- the scrub at full speed alongside a mining engine for a long run: no false alarms, and the store
+  file does not grow from held pages;
+- restart during a pass: the pass continues from its saved position;
+- on the 1M-block data kept on val3: the start time (target under 1 s) and the scrub's cost per
+  pass and per slice.
+
+**Open, not part of this change:**
+- **Faster recovery.** Rebuilding the state means replaying every block (about 10 ms a block, so
+  about 3 hours at 1M blocks). A later option is copying the state from another validator and
+  checking it against the agreed root.
+- **A faster `verify`.** Most of the 88 minutes is reads out of key order (records looked up by leaf
+  index); walking in key order could cut it a lot. Worth doing, but not needed once the start no
+  longer depends on it.
