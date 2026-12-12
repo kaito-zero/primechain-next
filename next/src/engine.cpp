@@ -1217,6 +1217,16 @@ Bytes Engine::encodeState() const {
         w.u8(2);
         encode(w, banks_);
     }
+    if (!liens_.empty()) {  // ring mortgages
+        w.u8(3);
+        w.varint(liens_.size());
+        for (const auto& [ring, l] : liens_) {
+            w.varint(ring);
+            w.hash(l.note);
+            w.varint(l.grace);
+            w.text(l.owner);
+        }
+    }
     return w.data();
 }
 
@@ -1290,6 +1300,7 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
     pending_works_.clear();
     notes_.clear();
     banks_ = BankTable{};
+    liens_.clear();
     finance_root_cache_.reset();
     for (std::uint8_t last = 0; !r.done();) {  // M2/M3: optional sections in tag order
         std::uint8_t tag = 0;
@@ -1304,6 +1315,14 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
             }
         } else if (tag == 2) {
             if (!decode(r, banks_, l.max_text) || banks_.empty()) return fail("bad bank table");
+        } else if (tag == 3) {
+            if (!r.varint(count) || count == 0 || count > r.remaining()) return fail("bad lien table");
+            for (std::uint64_t i = 0; i < count; ++i) {
+                std::uint64_t ring = 0;
+                RingLien x;
+                if (!r.varint(ring) || !r.hash(x.note) || !r.varint(x.grace) || !r.text(x.owner, l.max_text) || !notes_.count(x.note) || !liens_.emplace(ring, x).second)
+                    return fail("bad lien");
+            }
         } else {
             return fail("unknown state section");
         }

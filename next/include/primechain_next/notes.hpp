@@ -28,6 +28,17 @@ struct Note {
 
 using NoteTable = std::map<Hash256, Note>;
 
+// A ring pledged as security for a note (ring mortgages, 2026-12-12): the note's holder is the lender. The
+// ring's payee cannot change while the lien stands; it ends when the note is paid, or when the holder
+// claims the ring after a payment stays unpaid `grace` blocks past its height.
+struct RingLien {
+    Hash256 note{};
+    std::uint64_t grace{0};
+    Address owner;  // the payee when pledged; gets the ring's income back once nothing is overdue
+    bool operator==(const RingLien&) const = default;
+};
+using LienTable = std::map<std::uint64_t, RingLien>;  // by ring number
+
 // The sum of the schedule (nullopt on overflow).
 std::optional<Amount> noteTotal(const std::vector<NotePayment>& schedule);
 // What falls due by the end of block `height` (payments at heights <= height).

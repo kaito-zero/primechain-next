@@ -162,6 +162,7 @@ public:
     bool submitRingPayee(const RingPayee& payee, std::string& error);
     bool submitRingReveal(const RingReveal& reveal, std::string& error);
     const RingRegistry& rings() const { return registry_; }
+    const LienTable& liens() const { return liens_; }  // ring mortgages
     // What happened to commits at the latest open height: its ring batch (reveals, openings) and its
     // main block (expiry, openings). Not state.
     const std::vector<RingOutcome>& lastRingOutcomes() const { return ring_outcomes_; }
@@ -399,6 +400,7 @@ private:
     bool applyRingBatch(const RingBatch& batch, bool append, std::string& error, bool segments_checked = false);
     bool checkNoteForm(const NoteTx& n, std::string& error) const;  // M2
     bool applyNote(const NoteTx& n, std::string& error);
+    void restoreOwner(std::uint64_t ring, const Address& owner, std::uint64_t h);  // ring mortgages
     bool checkMoneyForm(const std::vector<NoteMoney>& money, std::string& error) const;  // M3
     bool checkBankForm(const BankTx& b, std::string& error) const;
     bool applyBank(const BankTx& b, std::string& error);
@@ -497,12 +499,28 @@ private:
     NoteTable notes_;                                         // M2: open notes (state; a light member, copied by dry runs)
     std::vector<BankTx> pending_banks_, included_banks_;     // M3
     BankTable banks_;                                         // M3: banks and pending redemptions (state; light, as notes_)
+    LienTable liens_;                                         // ring mortgages: pledged rings (state; light, as notes_)
     std::set<Hash256> reserve_moved_;                         // M3: banks that moved primes into their reserve in the open block (not state)
     // M2: financeRoot(notes_), recomputed only after the notes change (stateRoot and the header use it).
     // Not state. Before main net: make the table a journaled heavy member (b3.7 problem 1) and its root incremental.
     mutable std::optional<Hash256> finance_root_cache_;
     Hash256 cachedFinanceRoot() const {
-        if (!finance_root_cache_) finance_root_cache_ = financeRoot(notes_, banks_);
+        if (!finance_root_cache_) {
+            finance_root_cache_ = financeRoot(notes_, banks_);
+            if (!liens_.empty()) {  // ring mortgages: absent, the root is unchanged
+                Writer w;
+                w.text("primechain-next/finance-liens");
+                w.hash(*finance_root_cache_);
+                w.varint(liens_.size());
+                for (const auto& [ring, l] : liens_) {
+                    w.varint(ring);
+                    w.hash(l.note);
+                    w.varint(l.grace);
+                    w.text(l.owner);
+                }
+                finance_root_cache_ = sha3(w.data());
+            }
+        }
         return *finance_root_cache_;
     }
     Hash256 open_batch_hash_{};                               // B3.6: the ring batch of the open block (zero: none)

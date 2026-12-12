@@ -373,6 +373,9 @@ struct RingInfo {
     std::uint64_t opened{0};
     Integer frontier;           // the last main-chain prime with a row (0: none yet)
     bool paused{false};
+    Hash256 lien_note{};        // ring mortgages: the note the ring secures (zero: not pledged)
+    std::uint64_t lien_grace{0};
+    Address lien_owner;
     bool operator==(const RingInfo&) const = default;
 };
 struct RingsAnswer {

@@ -1249,6 +1249,33 @@ state item, an open auction (ring, lender, debt, end height, best bid and bidder
 transactions `RING_LIEN`, `RING_LIEN_RENTS`, `RING_LIEN_REPAY`, `RING_LIEN_CLAIM` and `RING_BID`, the
 auction closing by rule at its end height.
 
+### Ring mortgages, part 1: as built (2026-12-12, for the testnet 3 drill)
+
+Built as a second version of the note transaction (`NOTE`, wire type 40), so that borrowing stays one
+transaction (step 1 above) and version 1 notes encode exactly as before.
+
+- **Pledge:** a version 2 `NOTE_ISSUE` may name `lien_ring` and `lien_grace` (1 block to a year). The
+  issuer must be the ring's payee (owner = payee until leasing is built), and the ring must not be
+  pledged already. The note's holder is the lender, so the lien follows the note when it is endorsed.
+- **While the lien stands** the ring's payee cannot be changed by `RING_PAYEE` (no sale).
+- **Paying:** `NOTE_PAY` as before. Paid in full: the lien ends. A payment that leaves nothing overdue
+  gives the income back to the owner.
+- **Claim:** a version 2 note of kind 4 (`NOTE_CLAIM`), signed by the holder, naming the note and the
+  ring, valid only while a payment is overdue.
+  - Within the grace (the oldest unpaid payment fell due at most `lien_grace` blocks ago): the ring's
+    payee becomes the holder, who receives its income; the lien and the note stand.
+  - Past the grace: the holder becomes the payee for good; the lien ends and the note leaves the table,
+    settled by the ring.
+- **State:** a lien table (ring → note, grace, owner), a light state section (tag 3), only when non-empty,
+  and folded into `finance_root` only when non-empty, so earlier roots and snapshots are unchanged.
+- **Clients:** `wallet note-issue --lien-ring N [--lien-grace G]`, `wallet note-claim --note ID --ring N`;
+  `wallet rings` shows the pledge (follower query type 67).
+
+**Not built yet, from the agreed sketch:** the auction at a claim (credit bid, the surplus to the owner)
+is replaced by a plain foreclosure for now; income taken by the lender does not yet count toward the
+arrears; the 30-day minimum grace (the drill uses short ones); repay-and-sell in one transaction; owner
+versus payee (leasing); bank capital checks on secured notes.
+
 ### Leasing rings (agreed 2026-12-03)
 
 **The founder's view:** few owners will sell a ring unless they must; renting it out is the sensible

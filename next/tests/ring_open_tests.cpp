@@ -1,7 +1,7 @@
 // Tests for B3.4: opening rings (RING_COMMIT, RING_REVEAL, deposit, gate 1, kappa, RING_PAYEE,
 // the registry), with restart and replay. Specification: docs/ring-records.md section 2,
 // docs/rings-design.md R2, R3, R5, R6.
-// Usage: primechain-next-ring-open-tests race|rules|payee|governance|persistence|cap (B3.8: parameter 66)
+// Usage: primechain-next-ring-open-tests race|rules|payee|lien|governance|persistence|cap (B3.8: parameter 66)
 #include "primechain_next/crypto.hpp"
 #include "primechain_next/pratt.hpp"
 #include "primechain_next/engine.hpp"
@@ -609,6 +609,143 @@ void payeeTests() {
     std::cout << "ring payee: " << checks << " checks passed\n";
 }
 
+
+// ---------------------------------------------------------------- ring mortgages (RING_LIEN, 2026-12-12)
+NoteTx lienNote(const Engine& e, const Miner& signer, NoteKind kind, const Integer& asset, const Hash256& note,
+                std::vector<NotePayment> schedule, const Address& holder, std::vector<NoteMoney> money, std::uint64_t ring,
+                std::uint64_t grace, const Miner* holder_signs = nullptr) {
+    NoteTx n;
+    n.version = 2;
+    n.network_id = e.policy().network_id;
+    n.kind = kind;
+    n.signer = signer.address;
+    n.note = note;
+    n.schedule = std::move(schedule);
+    n.holder = holder;
+    n.money = std::move(money);
+    n.fee_asset = asset;
+    n.fee = Amount::fromRaw(e.parameter(Param::MinFee));
+    n.nonce = e.nonce(signer.address) + 1;
+    n.lien_ring = ring;
+    n.lien_grace = grace;
+    if (!e.hasKey(signer.address)) n.public_key = signer.key.public_key;
+    if (holder_signs && !e.hasKey(holder_signs->address)) n.holder_key = holder_signs->key.public_key;
+    const Bytes payload = noteSigningPayload(n);
+    n.signature = sign(signer, payload);
+    if (holder_signs) n.holder_signature = sign(*holder_signs, payload);
+    return n;
+}
+
+void lienTests() {
+    std::string error;
+    // 1. B founds ring 1 and borrows 150 from A against it: 100 due at h+4 and 100 at h+8, grace 3.
+    {
+        World w;
+        Engine& e = w.e;
+        commit(e, makeCommit(e, w.B, kSecretB, w.b_asset));
+        w.next();
+        reveal(e, makeReveal(100, 0, kSecretB));
+        w.next();  // 101: ring 1, founder B
+        const std::uint64_t h = e.height();
+        const std::vector<NotePayment> sched{{h + 4, Amount(100)}, {h + 8, Amount(100)}};
+        // Version 1 cannot carry a lien; not the payee cannot pledge.
+        {
+            NoteTx v1 = lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, sched, w.A.address, {}, 1, 3);
+            v1.version = 1;
+            v1.signature = sign(w.B, noteSigningPayload(v1));
+            require(!e.submitNote(v1, error) && error == "a lien needs note version 2", "version 1 carries no lien: " + error);
+            NoteTx nograce = lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, sched, w.A.address, {}, 1, 0);
+            require(!e.submitNote(nograce, error), "a lien needs a grace");
+            require(e.submitNote(lienNote(e, w.C, NoteKind::Issue, w.c_asset, {}, sched, w.A.address, {}, 1, 3), error),
+                    "a non-payee's pledge passes the form: " + error);
+            const std::uint64_t nc = e.nonce(w.C.address);
+            w.next();
+            require(e.liens().empty() && e.nonce(w.C.address) == nc, "only the ring's payee pledges it");
+        }
+        const Hash256 root0 = e.blocks().back().header.finance_root;
+        const std::uint64_t h1 = e.height();
+        const std::vector<NotePayment> s1{{h1 + 4, Amount(100)}, {h1 + 8, Amount(100)}};
+        const NoteTx issue = lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, s1, w.A.address, {{w.a_asset, Amount(150)}}, 1, 3, &w.A);
+        const Hash256 id = noteId(issue);
+        const Amount b0 = e.balance(w.B.address, w.a_asset);
+        require(e.submitNote(issue, error), "secured issue: " + error);
+        w.next();
+        require(e.notes().count(id) && e.liens().count(1) && e.liens().at(1).note == id && e.liens().at(1).owner == w.B.address,
+                "the note is open and ring 1 is pledged to it");
+        require(e.balance(w.B.address, w.a_asset) == *b0.add(Amount(150)) || w.a_asset == w.b_asset, "the loan reached B");
+        require(e.blocks().back().header.finance_root != root0, "the lien is in finance_root");
+        // The payee is fixed while the lien stands; the ring cannot be pledged twice.
+        require(!e.submitRingPayee(makePayee(e, w.B, 1, w.C), error) && error.find("pledged") != std::string::npos,
+                "no payee change while pledged: " + error);
+        require(e.submitNote(lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, {{e.height() + 9, Amount(5)}}, w.C.address, {}, 1, 3), error),
+                "a second pledge passes the form: " + error);
+        const std::uint64_t nb = e.nonce(w.B.address);
+        w.next();
+        require(e.nonce(w.B.address) == nb && e.liens().size() == 1, "a pledged ring is not pledged again");
+        // Nothing overdue: no claim.
+        require(e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "claim form: " + error);
+        const std::uint64_t na = e.nonce(w.A.address);
+        w.next();
+        require(e.nonce(w.A.address) == na && e.rings().ring(1)->payees.back().second == w.B.address, "no claim before a payment is overdue");
+        // Only the holder claims; a claim names the ring.
+        require(e.submitNote(lienNote(e, w.C, NoteKind::Claim, w.c_asset, id, {}, {}, {}, 1, 0), error), "C's claim passes the form");
+        {
+            NoteTx noring = lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 0, 0);
+            require(!e.submitNote(noring, error), "a claim names the ring");
+        }
+        while (e.height() <= h1 + 4) w.next();  // the first payment is overdue
+        require(e.rings().ring(1)->payees.back().second == w.B.address, "C's claim was refused");
+        // 2. Overdue, within the grace: the holder takes the income; the lien stands.
+        require(e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "claim: " + error);
+        w.next();
+        require(e.rings().ring(1)->payees.back().second == w.A.address && e.assets().ring(1)->payees.back().second == w.A.address,
+                "the lender receives the ring's income");
+        require(e.liens().count(1) && e.notes().count(id), "the lien and the note stand");
+        // 3. B catches up: the income goes back to B.
+        require(e.submitNote(lienNote(e, w.B, NoteKind::Pay, w.b_asset, id, {}, {}, {{w.b_asset, Amount(100)}}, 0, 0), error),
+                "pay: " + error);
+        w.next();
+        require(e.rings().ring(1)->payees.back().second == w.B.address, "caught up: B is the payee again");
+        // 4. The second payment stays unpaid past its grace: A takes the ring, the note is settled.
+        while (e.height() <= h1 + 8) w.next();
+        require(e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "claim: " + error);
+        w.next();
+        require(e.liens().count(1) && e.rings().ring(1)->payees.back().second == w.A.address, "within the grace: income only");
+        while (e.height() <= h1 + 8 + 3) w.next();
+        require(e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "foreclose: " + error);
+        w.next();
+        require(e.liens().empty() && !e.notes().count(id) && e.rings().ring(1)->payees.back().second == w.A.address,
+                "past the grace: A owns the ring, the lien and the note are gone");
+        require(e.submitRingPayee(makePayee(e, w.A, 1, w.C), error), "the new owner names a payee: " + error);
+        w.next();
+        require(e.rings().ring(1)->payees.back().second == w.C.address, "A named C");
+        require(Engine::replay(e.policy(), Genesis{}, e.blocks(), e.ringBatches(), error).has_value(), "lien chain replays: " + error);
+    }
+    // 5. Paid in full: the lien ends and the owner may name a payee again.
+    {
+        World w;
+        Engine& e = w.e;
+        commit(e, makeCommit(e, w.B, kSecretB, w.b_asset));
+        w.next();
+        reveal(e, makeReveal(100, 0, kSecretB));
+        w.next();
+        const std::uint64_t h = e.height();
+        const NoteTx issue = lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, {{h + 3, Amount(70)}}, w.A.address, {}, 1, 2);
+        require(e.submitNote(issue, error), "issue: " + error);
+        w.next();
+        require(e.liens().count(1), "pledged");
+        require(e.submitNote(lienNote(e, w.B, NoteKind::Pay, w.b_asset, noteId(issue), {}, {}, {{w.b_asset, Amount(70)}}, 0, 0), error),
+                "pay in full: " + error);
+        w.next();
+        require(e.liens().empty() && e.notes().empty() && e.blocks().back().header.finance_root == Hash256{},
+                "paid: no note, no lien, finance_root back to zero");
+        require(e.submitRingPayee(makePayee(e, w.B, 1, w.C), error), "the owner names a payee again: " + error);
+        w.next();
+        require(e.rings().ring(1)->payees.back().second == w.C.address, "C is the payee");
+    }
+    std::cout << "ring liens: " << checks << " checks passed\n";
+}
+
 // ---------------------------------------------------------------- gate 1 by vote (R2)
 struct Val { Miner consensus, payout; ValidatorRecord record; };
 Val newVal(const std::string& network_id) {
@@ -857,10 +994,11 @@ int main(int argc, char** argv) {
         if (mode == "race") raceTests();
         else if (mode == "rules") ruleTests();
         else if (mode == "payee") payeeTests();
+        else if (mode == "lien") lienTests();
         else if (mode == "governance") governanceTests();
         else if (mode == "persistence") persistenceTests();
         else if (mode == "cap") capTests();
-        else throw std::runtime_error("usage: primechain-next-ring-open-tests race|rules|payee|governance|persistence|cap");
+        else throw std::runtime_error("usage: primechain-next-ring-open-tests race|rules|payee|lien|governance|persistence|cap");
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "ring open test failed: " << e.what() << '\n';

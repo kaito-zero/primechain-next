@@ -530,6 +530,11 @@ bool answerRings(const QueryEnv& env, const query::RingsRequest& q, Answer& out,
         x.opened = r.opened;
         x.frontier = r.frontier;
         x.paused = r.paused;
+        if (const auto l = engine.liens().find(r.number); l != engine.liens().end()) {
+            x.lien_note = l->second.note;
+            x.lien_grace = l->second.grace;
+            x.lien_owner = l->second.owner;
+        }
         a.rings.push_back(std::move(x));
     }
     out = std::move(a);

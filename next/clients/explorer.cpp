@@ -237,7 +237,9 @@ std::string transferJson(const Transfer& t) {
     return o.str();
 }
 
-const char* noteKindText(NoteKind k) { return k == NoteKind::Issue ? "issue" : k == NoteKind::Endorse ? "endorse" : "pay"; }
+const char* noteKindText(NoteKind k) {
+    return k == NoteKind::Issue ? "issue" : k == NoteKind::Endorse ? "endorse" : k == NoteKind::Pay ? "pay" : "claim";
+}
 const char* bankKindText(BankKind k) {
     return k == BankKind::Found ? "found" : k == BankKind::Redeem ? "redeem" : k == BankKind::Settle ? "settle" : k == BankKind::Reserve ? "reserve"
          : k == BankKind::Release ? "release" : k == BankKind::Rate ? "rate" : k == BankKind::Borrow ? "fed-borrow" : k == BankKind::Repay ? "fed-repay"

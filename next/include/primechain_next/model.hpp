@@ -258,7 +258,8 @@ struct RingPayee {
 //             the note at that block, the oldest instalment first. Early and partial payment allowed.
 // Amounts are micro-units of main-chain primes (any mix, as the wallet pays). The signer pays the fee
 // and uses its nonce sequence (shared with transfers). A note's ID is noteId(its issue transaction).
-enum class NoteKind : std::uint8_t { Issue = 1, Endorse = 2, Pay = 3 };
+// Claim (version 2): the holder of a note secured by a ring lien takes the ring after a default.
+enum class NoteKind : std::uint8_t { Issue = 1, Endorse = 2, Pay = 3, Claim = 4 };
 
 struct NotePayment {
     std::uint64_t height{0};  // due at the end of this main block
@@ -288,6 +289,11 @@ struct NoteTx {
     Amount fee;
     std::uint64_t nonce{0};             // the signer's
     Bytes public_key;                   // the signer's; optional once registered (D15)
+    // Version 2 (ring mortgages, monetary-layer.md "Liens on rings"; 2026-12-12): an issue may pledge ring
+    // `lien_ring` (the issuer must be its payee) until the note is paid; if a payment is still unpaid
+    // `lien_grace` blocks after its height, the holder may claim the ring (kind Claim). Version 1 has neither.
+    std::uint64_t lien_ring{0};
+    std::uint64_t lien_grace{0};
     Bytes signature;
     Bytes holder_key;                   // issue, endorse with a price: the (new) holder's; optional once registered;
                                         // not in the signed payload (added at co-signing; bound by the address)

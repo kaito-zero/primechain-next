@@ -260,6 +260,9 @@ struct AnswerWriter {
             w.varint(x.opened);
             w.integer(x.frontier);
             w.u8(x.paused ? 1 : 0);
+            w.hash(x.lien_note);
+            w.varint(x.lien_grace);
+            w.text(x.lien_owner);
         }
         w.u8(a.more ? 1 : 0);
     }
@@ -586,7 +589,7 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
             std::uint8_t negative = 0;
             if (!r.varint(x.number) || !r.hash(x.ring_id) || !r.u8(negative) || negative > 1 || !r.integer(x.d) ||
                 !r.text(x.founder, kMaxText) || !r.text(x.payee, kMaxText) || !r.varint(x.opened) || !r.integer(x.frontier) ||
-                !readFlag(r, x.paused))
+                !readFlag(r, x.paused) || !r.hash(x.lien_note) || !r.varint(x.lien_grace) || !r.text(x.lien_owner, kMaxText))
                 return false;
             if (negative) x.d = -x.d;
             a.rings.push_back(std::move(x));

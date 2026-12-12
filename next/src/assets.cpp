@@ -796,8 +796,11 @@ bool AssetLedger::scrubTable(const state::StateView& v, state::Table t, Bytes& f
             return true;
         }
         // PoolsOpen, the other way: every entry names a pool with a nonzero amount.
-        const auto pool = v.get(Table::Pools, k);
-        Reader r(pool ? *pool : Bytes{}, kMaxInt);
+        // The bytes must outlive the Reader, which keeps a reference (a temporary here read freed memory:
+        // a false "damage" that stopped all three testnet 3 validators on 2026-12-12).
+        const std::optional<Bytes> pool = v.get(Table::Pools, k);
+        const Bytes record = pool ? *pool : Bytes{};
+        Reader r(record, kMaxInt);
         std::uint64_t index = 0;
         Amount amount;
         if (!pool || !r.varint(index) || !r.amount(amount) || amount == Amount{}) return fail("open pools: an entry without a pool");

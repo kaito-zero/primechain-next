@@ -142,6 +142,7 @@ bool Engine::checkRingPayeeForm(const RingPayee& p, std::string& error) const {
     if (p.nonce == 0) { error = "nonces start at 1"; return false; }
     const RingEntry* r = registry_.ring(p.ring);
     if (!r) { error = "unknown ring"; return false; }
+    if (liens_.count(p.ring)) { error = "the ring is pledged: its payee is fixed until the lien ends"; return false; }
     // Signed by the current payee (R6).
     return checkSigned(ringPayeeSigningPayload(p), r->payees.back().second, p.public_key, p.signature, error);
 }
@@ -160,6 +161,7 @@ bool Engine::submitRingPayee(const RingPayee& p, std::string& error) {
 bool Engine::applyRingPayee(const RingPayee& p, std::string& error) {
     const std::uint64_t h = height_ + 1;
     const Address signer = registry_.ring(p.ring)->payees.back().second;  // the form check found the ring
+    if (liens_.count(p.ring)) { error = "the ring is pledged: its payee is fixed until the lien ends"; return false; }
     if (p.nonce != nonce(signer) + 1) { error = "nonce out of order"; return false; }
     if (!p.public_key.empty() && !registerKey(signer, p.public_key, error)) return false;
     if (!registry_.setPayee(p.ring, h, p.payee, error)) return false;

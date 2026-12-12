@@ -2830,6 +2830,8 @@ void Daemon::scrubTick(std::uint64_t now) {
         scrub_last_pass_ms_ = now - scrub_pass_started_;
         scrub_last_pass_height_ = e.height();
         scrub_pass_started_ = 0;
+        // A young chain is checked in seconds: log a pass only when it was long, or every 1,000th.
+        if (scrub_last_pass_ms_ >= 600000 || e.scrubPosition().passes % 1000 == 0)
         logLine("state store scrub pass " + std::to_string(e.scrubPosition().passes) + " done at height " +
                 std::to_string(e.height()) + " in " + std::to_string(scrub_last_pass_ms_ / 1000) + " s (" +
                 std::to_string(scrub_work_ms_) + " ms of work since start)");
