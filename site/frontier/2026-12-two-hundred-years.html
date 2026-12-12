@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two hundred years of money · PrimeChain Frontier</title>
+<meta name="description" content="PrimeChain Frontier, December 2026: testnet 3, a million-block test, and a 200-year model of how the Fed's levers keep the chain's economy healthy.">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="../index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="../main-chain.html">Main chain</a>
+    <a href="../rings.html">Rings</a>
+    <a href="../fed.html">Money &amp; Fed</a>
+    <a href="../monetary-policy.html">Monetary policy</a>
+    <a href="../lending.html">Lending</a>
+    <a href="../banks.html">Banks</a>
+    <a href="../cash-fx.html">Cash &amp; FX</a>
+    <a href="../security.html">Security</a>
+    <a href="../software.html">Software</a>
+    <a href="../status.html">Status</a>
+    <a class="here" href="../frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<p><a href="index.html">&larr; PrimeChain Frontier</a></p>
+<h1>Two hundred years of money</h1>
+<p class="lead">PrimeChain Frontier, 12 December 2026. Progress with numbers, and one deep dive: we
+simulated the chain's money for two centuries to see which votes keep its economy healthy.</p>
+
+<h2>Progress</h2>
+<ul>
+<li><strong>Testnet 3 is running</strong> (since 11 December), on three validators, at about 28,000
+blocks a day, with no safety faults. It is the first testnet with the validator state kept on disk.</li>
+<li><strong>One million blocks in 27 MB.</strong> A stress test built a million-block chain, every block
+carrying a signed transfer to new addresses, inside a 300 MB memory limit. All blocks were accepted
+and the full check passed. The validator's own memory was 27 MB at the end, and a restart took
+0.05 seconds. One finding to fix: checking the whole state at start-up took 88 minutes at that size,
+so the start-up check will become a fast one, with the full check running slowly in the background.</li>
+<li><strong>The Fed will have a purse</strong> (decided this week, not yet in code). A share of new
+money (5% to start, never more than 10%) will go to a keyless Fed fund. It lends to banks in a crisis and pays the people who run the network a
+salary for work done (<a href="../fed.html">Money &amp; Fed</a>).</li>
+<li><strong>This site</strong> went up, with pages on <a href="../lending.html">lending by
+promissory notes</a> and on <a href="../monetary-policy.html">monetary policy</a>.</li>
+</ul>
+
+<h2>Deep dive: which votes keep the money healthy?</h2>
+<p>PrimeChain has no fixed issuance schedule and no halvings. New money comes from a few public
+numbers that the validators vote on: <strong>α</strong>, the reward for each main-chain prime, and
+<strong>κ</strong>, how many new rings may open, each ring then issuing a fixed value for every prime
+that splits in it. The Fed's goal is to keep money in step with what the economy produces. But
+production is not on chain, so the Fed steers by what it can see: inflation, measured from the banks'
+FX trades.</p>
+<p>That raises an obvious question. Which number should move when? We built a small model to find
+out.</p>
+
+<h3>The model</h3>
+<p>Two hundred years in monthly steps. The chain follows our rules: α per prime, rings that each pay a
+fixed value per ring prime plus a share for older primes, the 50/35/15 split of ring money, and the
+Fed tax paying validators a fixed real salary. The economy follows the quantity equation,
+<em>money × velocity = prices × output</em>, with output growing fiftyfold over thirty years of
+adoption and then 2% a year. The Fed sees prices only through noisy FX data, votes every quarter,
+and each vote takes effect after notice and moves α by at most 25%. Every economic number is an
+assumption: the model shows how the levers behave, not what will happen.</p>
+
+<h3>Four Fed policies</h3>
+<table>
+<tr><th>Policy</th><th>Inflation: average / swings</th><th>Miners' lowest income</th><th>Years the chain ran slow</th><th>Years validators unpaid</th></tr>
+<tr><td>No votes (α = 1 P, 10 rings a year)</td><td>0.6% / ±2.0%</td><td>half their cost</td><td>72</td><td>195</td></tr>
+<tr><td>α steers inflation</td><td>1.3% / ±0.9%</td><td>a tenth of their cost</td><td>94</td><td>123</td></tr>
+<tr><td>α pays miners, κ steers inflation</td><td>1.0% / ±2.3%</td><td>0.96× cost</td><td>0.1</td><td>141</td></tr>
+<tr><td>the same, with the Fed tax on all new money</td><td>1.0% / ±2.3%</td><td>0.96× cost</td><td>0.1</td><td>0</td></tr>
+</table>
+<p>Inflation target 2%; normal economy, years 6 to 200. The results hold across random seeds and with
+noisier price data.</p>
+
+<h3>What we learned</h3>
+<ol>
+<li><strong>In the long run, rings become the money supply.</strong> Under every policy they produce
+80 to 100% of new money; the main chain becomes mostly the clock. It is what "rings as land" implies:
+over time, most income comes from the land.</li>
+<li><strong>The obvious lever is the wrong one.</strong> Cutting the main reward to fight inflation
+gives the most stable prices, but most new money comes from rings, so the cut falls entirely on
+main-chain miners. In the model they earn a tenth of their cost at the worst point, and the chain
+runs slow for about ninety years.</li>
+<li><strong>One lever per goal works.</strong> The Fed's mandate has three goals: miners keep mining,
+the network can be run, money holds its value. Give each its own tool: α keeps mining paid, the Fed
+tax pays validators, κ steers inflation. Miners are then never paid below cost, and inflation stays
+near target. It is looser than steering with α, because ring money cannot be taken back: each ring's
+value is fixed when it opens. The Fed can only slow the opening of new rings, as a government can
+stop opening new land but cannot shrink the fields already farmed.</li>
+<li><strong>Tax all new money, or the purse empties.</strong> A tax on the main reward alone shrinks
+to a few per cent of new money as rings take over, and the fund cannot pay validators for most of
+the two centuries. Taxing ring money as well fixes it completely.</li>
+<li><strong>The speed of the chain is a monetary decision.</strong> Make the chain ten times faster
+and every ring issues ten times as much per day. Under every policy that gives about 50% inflation
+in one year, or about 30% if the speed-up is spread over five years. α cannot fall below what mining
+costs, so the Fed cannot offset it.</li>
+</ol>
+
+<h3>What happens next</h3>
+<p>These are findings, not decisions. Three proposals follow from them and are now up for discussion:
+give each goal of the mandate its own lever; apply the Fed tax to all new money; and treat any change
+to the chain's pace as a money decision, with long notice and small steps. One deeper question is
+open: whether a ring's value should be set per unit of time rather than per prime, so that a faster
+chain does not automatically mint more.</p>
+<p>The model is about two hundred lines of Python with no dependencies, and runs in under a second:
+<a href="https://github.com/midlincoln/primechain-next/tree/main/experiments/fed_policy">experiments/fed_policy</a>.
+Change the assumptions and see what breaks.</p>
+
+<div class="new"><h3>Not modelled</h3>
+<p>The costs and income of ring mining, bank credit and the discount window, people's expectations,
+and any adoption path but one. A toy model is a way to ask better questions, not a forecast.</p></div>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>
