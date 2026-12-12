@@ -143,3 +143,45 @@ Carried over from the state store work (2026-12-11), to settle at those revisits
 - `LastPaid` (R13 payout marks) is derived from ring rows and is not checked by `verify` yet;
 - missed by this audit and fixed: opening read the whole block file into memory (about 600 MB at
   1M blocks); the certificate copy loaded at open was kept for the life of the process.
+
+## Revisit before rings and lending on testnet 3 (2026-12-12)
+
+Measured on val1 (benchmarks at low priority beside the live validator; CPU times are per thread, so
+the sharing does not inflate them). Testnet 3 runs the state store (build e28e92b).
+
+**Rings** (`primechain-next-ring-bench --hooks`, the consensus path, persistent engine):
+
+| | 10 rings to 3,000 | 50 rings to 2,000 |
+|---|---|---|
+| node CPU per block (median) | ~7 ms, flat over height | ~16 ms, flat |
+| of which checking ring works | 1.4 ms | 6.4 ms |
+| engine memory | 12–16 MB | 12–19 MB |
+| rows recorded | 30,000 | 98,000 |
+| restart / replay from the files | 1.6 s / 15 s | 1.8 s / 15 s |
+
+In November (B3.7) time per block grew with the chain's history (95 ms at 14,000 with 10 rings); with
+dry-run layers and the state store it no longer does. Cost now grows with the number of rings (the
+works to check), not with height.
+
+**Notes** (`primechain-next-tests notes_bench`, persistent engine, 50 new notes per block):
+
+- each open note adds **191 bytes to the light state**, which is written in full into the store at
+  every block: at 4,000 open notes, 0.8 MB per block (about 22 GB of writes a day at testnet pace);
+- memory about 6 KB per note while recent, mostly the signed transactions in the blocks kept in
+  memory (trimmed every 1,000 blocks);
+- a block issuing 50 notes: 270–410 ms (50 signatures checked); quiet blocks with 4,000 open: 23–70 ms
+  (noisy).
+
+**The running validator** (testnet 3 health log): 126 MB of its own memory at 24,600 blocks. Mostly
+steps: about 70 MB in the first hour (the consensus window filling with 1,000 decisions) and two more
+steps (likely allocator retention). Slow growth since height 12,000: about 0.33 KB per block, i.e.
+~330 MB per million blocks. Not in the engine (the 1M-block engine run stayed at 27 MB): to find in
+the validator (candidates: seals or certificates kept, catch-up or relay bookkeeping). **Open.**
+
+**Limits for the drill on testnet 3:** up to **20 rings** and up to **500 open notes**. Expected extra
+memory per validator: the consensus window keeps ring batch values for 1,000 blocks (about 2 MB per
+ring by the B3.7 estimate, so ~45 MB at 20 rings); under the 1,200 MB cap with a wide margin.
+
+**Before a public chain (unchanged, now with numbers):** notes move from the light state into state
+store tables (the 191 B per note per block); the ring registry likewise; the decision log should keep
+ring batch values by hash or on disk; find the validator's 0.33 KB per block.

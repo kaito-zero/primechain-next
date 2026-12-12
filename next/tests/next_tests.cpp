@@ -1864,6 +1864,57 @@ NoteTx makeNote(const Engine& e, const Miner& signer, NoteKind kind, std::uint64
     return n;
 }
 
+// Memory audit before lending (2026-12-12): a persistent engine with a growing number of open notes. Per
+// step: open notes, the light state's size (written in full into the store at every block), time per block
+// and the program's own memory. Not a ctest entry: primechain-next-tests notes_bench DIR NOTES [PER_BLOCK]
+void notesBench(const std::string& dir, std::uint64_t target, std::uint64_t per_block) {
+    namespace fs = std::filesystem;
+    fs::remove_all(dir);
+    Policy policy;
+    policy.network_id = "notesbench";
+    std::vector<Miner> payouts(3);
+    Genesis genesis;
+    for (auto& p : payouts) genesis.validators.push_back(makeValidator(policy.network_id, p));
+    std::string error;
+    auto e = Engine::open(dir, policy, genesis, error);
+    require(e.has_value(), "open: " + error);
+    const std::vector<Miner> miners{newMiner(), newMiner()};
+    while (e->height() < 300) mineOne(*e, miners);
+    const Miner& A = miners[0];
+    std::uint64_t nonce = e->nonce(A.address), issued = 0;
+    const std::size_t base_light = e->stateEncoding().size();
+    std::cout << "height " << e->height() << ": light state " << base_light << " B, RssAnon " << statusKiB("RssAnon:")
+              << " KiB" << std::endl;
+    std::uint64_t next_report = 0;
+    double t0 = seconds();
+    std::uint64_t h0 = e->height();
+    while (issued < target) {
+        const Integer fee = assetWith(*e, A, per_block + 10);
+        for (std::uint64_t k = 0; k < per_block && issued < target; ++k, ++issued) {
+            std::vector<NotePayment> schedule;
+            for (std::uint64_t j = 1; j <= 12; ++j) schedule.push_back({e->height() + 100000 * j, Amount(1000)});
+            const NoteTx n = makeNote(*e, A, NoteKind::Issue, ++nonce, fee, {}, schedule, newMiner().address);
+            require(e->submitNote(n, error), "note: " + error);
+        }
+        mineOne(*e, miners);
+        if (issued >= next_report || issued >= target) {
+            const double t1 = seconds();
+            const std::uint64_t h = e->height();
+            // Time per block with these notes open and nothing new submitted (10 empty blocks).
+            const double tq = seconds();
+            for (int i = 0; i < 10; ++i) mineOne(*e, miners);
+            const double quiet_ms = 100.0 * (seconds() - tq);
+            std::cout << "open notes " << issued << ": light state " << e->stateEncoding().size() << " B ("
+                      << (issued ? (e->stateEncoding().size() - base_light) / issued : 0) << " B per note), ms per block "
+                      << 1000.0 * (t1 - t0) / static_cast<double>(h - h0) << " issuing, " << quiet_ms << " quiet; RssAnon "
+                      << statusKiB("RssAnon:") << " KiB, state_mb " << fs::file_size(dir + "/state/data.mdb") / 1000000 << std::endl;
+            next_report = next_report ? next_report * 2 : 250;
+            t0 = seconds();
+            h0 = e->height();
+        }
+    }
+}
+
 // M3: an unsigned bank transaction; signBank signs it as `signer` and, for a founding, as every co-signer.
 BankTx makeBank(const Engine& e, const Miner& signer, BankKind kind, std::uint64_t nonce, const Integer& fee_asset) {
     BankTx b;
@@ -2862,6 +2913,7 @@ int main(int argc, char** argv) {
         else if (mode == "engine") engineTests();
         else if (mode == "transfers") { transferTests(); distributionTests(); }
         else if (mode == "persistence") persistenceTests();
+        else if (mode == "notes_bench") notesBench(argv[2], std::stoull(argv[3]), argc > 4 ? std::stoull(argv[4]) : 50);
         else if (mode == "scrub_bench") scrubBench(argv[2], argc > 3 ? std::stod(argv[3]) : 1e18);
         else if (mode == "longrun") longRun(argv[2], std::stoull(argv[3]), argc > 4 ? std::stoull(argv[4]) : 10000);
         else if (mode == "persistence_crash") persistenceCrashTests(argc > 2 ? std::stoull(argv[2]) : 60);
