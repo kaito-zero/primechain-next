@@ -1652,17 +1652,20 @@ follows is agreed as a starting point, and the full Fed discussion comes later.
 ### One purse
 
 ```
-every main block ──tax (92: 5%, at most 10%)──►  Fed fund (one keyless wallet)
+all new money ─────tax (92: 5%, at most 10%)──►  Fed fund (one keyless wallet)
 fees, ring share of 2 and 3 ──────────────────►        │
                                                        ├──► lending to banks (discount window)
                                                        └──► pay ──► validators, observers, other infrastructure
 ```
 
 **Decided (founder, 2026-12-12):**
-- **The Fed tax (parameter 92)** is a share of each main reward paid to the Fed fund. Start **5%**;
-  **no vote can set it above 10%** (a hard bound in code, rule 5). It is a money parameter (monetary
-  notice 81, the Fed's mandate). It is taken before the D8 split (at 5%: 47.5 / 47.5 / 5); total
-  issuance is unchanged, the tax is part of the reward.
+- **The Fed tax (parameter 92)** is a share of **all new money** paid to the Fed fund: each main
+  reward and each ring issuance (extended to rings 2026-12-12, after the long-run model,
+  `experiments/fed_policy`: taxing the main reward alone shrinks to a few per cent of new money as
+  rings take over, and the fund could not pay validators). Start **5%**; **no vote can set it above
+  10%** (a hard bound in code, rule 5). It is a money parameter (monetary notice 81, the Fed's
+  mandate). It is taken before the split: before D8 on the main chain (at 5%: 47.5 / 47.5 / 5) and
+  before R11 in rings (the rest splits 50/35/15). Total issuance is unchanged; the tax is part of it.
 - **All protocol income lands in one wallet, the Fed fund** (keyless, moved only by the rules):
   the tax, transfer fees, and the ring upstream share of 2 and 3. Unlike v1, nothing is split
   between validator wallets directly.
@@ -1674,10 +1677,9 @@ fees, ring share of 2 and 3 ─────────────────�
   - **an operating reserve**: a voted number of epochs of pay and dividends (parameter 96), so pay
     continues through a slow patch.
 
-  While the fund holds at least the target, the tax is 0 and the miners get the full reward (as the
+  While the fund holds at least the target, the tax is 0 and miners and ring payees get the full amounts (as the
   real Fed hands its surplus to the Treasury); it starts again when the fund falls below. Before any
   bank exists the purse simply fills.
-- **Main chain only.** Rings keep their split (R11, 50/35/15) until rings are revisited.
 
 ### Pay, like a salary (agreed 2026-12-12)
 
@@ -1742,6 +1744,32 @@ economics sustainable, so that the chain is maintained over the long run:
    cover the cost, without a share of issuance", 2026-11-24).
 3. **Money holds its value predictably:** issuance changes slowly and is known in advance, so that
    holders, and lending in this layer, can plan.
+
+**One lever per goal (founder, 2026-12-12).** Each goal has its own signal and its own lever, after the
+long-run model (`experiments/fed_policy`), where steering inflation with α starved the miners because
+most new money comes from rings:
+
+| Goal | Signal | Lever |
+|---|---|---|
+| 1. Miners keep mining | miners' income against their costs | α, the main reward (1) |
+| 2. The network can be run | the Fed fund against pay and its target | the Fed tax (92) |
+| 3. Money holds its value | inflation, from the banks' FX prices | κ, new rings per epoch (25) |
+
+- Several levers may move in the same vote; each moves only on its own signal. A vote names the
+  signal that moved and the lever that answers it. One lever is never used to fix another goal.
+- Ring money cannot be withdrawn (a ring's v is fixed when it opens), so κ can only slow new money;
+  above target it falls, and it does not rise again until inflation is back below target.
+- v (17) and the backlog share (19) stay as set; they shape each new ring, not the money supply
+  from year to year.
+
+**The chain's pace is a money decision (founder, 2026-12-12).** Ring issuance follows the main
+chain's pace, and α cannot fall below what mining costs, so a faster chain mints more and no lever
+fully offsets it (the model: a 10x speed-up gives about 50% inflation in one year, about 30% in five
+steps). Any change expected to change the block pace, whether a parameter such as the round
+timeout (13) or a software upgrade, takes the monetary notice (81), states its expected effect on
+issuance, and comes in small steps. **Open:** whether to make the pace an explicit parameter (a
+minimum block interval), and whether a ring's value should be set per unit of time rather than per
+prime.
 
 Validators vote knowing their own income (fees, services, and the ring share of 2 and 3), but never
 choose a weaker policy because it pays them more. A vote that mainly benefits validators must say

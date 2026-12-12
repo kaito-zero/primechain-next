@@ -54,7 +54,7 @@ so far. The rest is designed or planned.
 | 2 | prime finder's share (composites get the rest) | 50% | D8, engine |
 | 3 | composites per range, at most | 1,024 | D4, engine |
 | 4 | main-chain integer size, at most | 64 bytes | D14, engine |
-| 92 | 💰 **Fed tax**: share of each main reward paid to the Fed fund, taken before the split of 2 (decided 2026-12-12) | 5% (decided 2026-12-12); **at most 10%, a hard bound no vote can pass** | monetary-layer, "The Fed tax and infrastructure pay" |
+| 92 | 💰 **Fed tax**: share of all new money paid to the Fed fund, each main reward (before the split of 2) and each ring issuance (before R11) (decided 2026-12-12) | 5% (decided 2026-12-12); **at most 10%, a hard bound no vote can pass** | monetary-layer, "The Fed tax and infrastructure pay" |
 | 93 | 💰 **Fed fund target**: while the fund holds at least this, the tax of 92 is 0 | the lending core (sized to the banks' liabilities; proposed: a share of total deposits, with a fixed minimum) plus the operating reserve (96) | monetary-layer, "The Fed tax and infrastructure pay" |
 | 94 | 💰 **pay per epoch** for each paid role (validators first; observers and other infrastructure later), paid from the Fed fund's income, never below its floor | to be set; all pay together at most half the fund's income (proposed) | monetary-layer, "The Fed tax and infrastructure pay" |
 | 95 | work needed to be paid (validators: share of the epoch's blocks signed) | to be set | monetary-layer, "The Fed tax and infrastructure pay" |

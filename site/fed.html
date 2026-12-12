@@ -29,7 +29,7 @@
 <p class="lead">PrimeChain Next has no fixed issuance schedule. Validators vote a small set of public money numbers, under a written mandate, with long notice and small steps. A keyless "Fed fund" collects the protocol's income, pays the people who run the chain and lends to banks. It never creates money.</p>
 
 <div class="new"><h3>What is new</h3>
-<p>Decided 2026-12-12: a <strong>Fed tax</strong> of 5% of each main-chain reward (never more than 10%) goes to the Fed fund. <strong>All protocol income</strong> now lands in that one fund. Validators, and later other infrastructure, are paid a <strong>salary</strong> from it for work the chain can check. Payments follow a fixed order. The tax stops while the fund holds its <strong>target</strong>: a lending core plus an operating reserve. This is designed, not yet in code.</p></div>
+<p>Decided 2026-12-12: a <strong>Fed tax</strong> of 5% of all new money, main rewards and ring issuance (never more than 10%) goes to the Fed fund. <strong>All protocol income</strong> now lands in that one fund. Validators, and later other infrastructure, are paid a <strong>salary</strong> from it for work the chain can check. Payments follow a fixed order. The tax stops while the fund holds its <strong>target</strong>: a lending core plus an operating reserve. This is designed, not yet in code.</p></div>
 
 <h2>The unit</h2>
 <p>One prime (written "1 P") is 1,000,000 micro-units. This is fixed. It is a measure, like 1 bitcoin = 100,000,000 satoshi. It is not "what a block pays". If validators vote the block reward down to 800,000 micro-units, a block pays 0.8 P. <span class="tag built">built</span></p>
@@ -46,7 +46,7 @@
 <tr><td>17</td><td>Value of a new ring prime, fixed per ring when it opens</td><td>100,000 micro-units</td><td><span class="tag built">built</span></td></tr>
 <tr><td>19</td><td>Backlog share, for primes older than the ring</td><td>10%</td><td><span class="tag built">built</span></td></tr>
 <tr><td>25</td><td>κ: new rings per epoch, at most</td><td>to be set</td><td><span class="tag designed">designed</span></td></tr>
-<tr><td>92</td><td>Fed tax, share of each main reward</td><td>5%, never above 10%</td><td><span class="tag designed">designed</span></td></tr>
+<tr><td>92</td><td>Fed tax, share of all new money (main rewards and rings)</td><td>5%, never above 10%</td><td><span class="tag designed">designed</span></td></tr>
 </table>
 <p>The engine reads 1, 17 and 19 from its parameter table today. κ has a placeholder value in code; its real starting value is still open.</p>
 <p><strong>Limits, so holders can trust the numbers</strong> <span class="tag designed">designed</span></p>
@@ -66,7 +66,7 @@
 <li><strong>Money holds its value predictably</strong>: issuance changes slowly and is known in advance.</li>
 </ol>
 <p>A vote that mainly benefits validators must say why it serves these goals.</p>
-<p>What the Fed aims for and how it measures it: <a href="monetary-policy.html">Monetary policy</a>.</p>
+<p>Each goal has its own lever: α for miners, the Fed tax for the network, κ for the value of money (decided 2026-12-12). What the Fed aims for and how it measures it: <a href="monetary-policy.html">Monetary policy</a>.</p>
 
 <h2>The "algebraic Fed"</h2>
 <p>Every accepted ring adds money: each new ring prime issues a fixed value (parameter 17). So the number of rings the validators let open (κ) is the second money lever, next to the main reward. <span class="tag designed">designed</span></p>

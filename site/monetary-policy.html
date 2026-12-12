@@ -44,8 +44,9 @@ There is no fixed schedule and no halving. The numbers change only by validator 
 notice (proposed: about a week of blocks), and one vote can move α or v by at most 25%. Everyone sees
 the numbers and every pending change, so anyone can compute what issuance will be.
 <span class="tag designed">designed</span> (the vote safeguards)</p>
-<p>Of each main reward, a share (5% to start, never more than 10%) goes to the Fed fund as the Fed
-tax; the rest is split between the prime finder and the composite miners
+<p>Of all new money, main rewards and ring issuance alike, a share (5% to start, never more than
+10%) goes to the Fed fund as the Fed tax; the rest is split as usual, between the prime finder and
+the composite miners on the main chain
 (<a href="fed.html">Money &amp; Fed</a>).</p>
 
 <h2>The goal: money in step with production</h2>
@@ -67,6 +68,25 @@ from outside would only move the problem: whoever supplies the feed would steer 
 inflation</strong>, the visible result of money and production getting out of step. Real central
 banks came to the same place: in the 1980s they stopped targeting the quantity of money, because
 how often it is spent (V) kept changing, and now steer by inflation instead.</p>
+
+<h2>One lever per goal</h2>
+<p><span class="tag designed">designed</span> Decided 12 December 2026, after a 200-year model of the
+chain's money (<a href="frontier/2026-12-two-hundred-years.html">Two hundred years of money</a>).
+Each goal of the mandate has its own signal and its own lever. Several levers may move in one vote,
+but each only on its own signal, and one lever is never used to fix another goal:</p>
+<table>
+<tr><th>Goal</th><th>Signal the Fed watches</th><th>Lever</th></tr>
+<tr><td>Miners keep mining</td><td>miners' income against their costs</td><td><strong>α</strong>, the main reward</td></tr>
+<tr><td>The network can be run</td><td>the Fed fund against pay and its target</td><td>the <strong>Fed tax</strong></td></tr>
+<tr><td>Money holds its value</td><td>inflation, from the banks' FX prices</td><td><strong>κ</strong>, new rings per year</td></tr>
+</table>
+<p>Why: most new money ends up coming from rings, so cutting α to fight inflation would fall
+entirely on main-chain miners. Ring money cannot be withdrawn (each ring's value is fixed when it
+opens), so κ can only slow new money, never reverse it.</p>
+<p><strong>The chain's pace is a money decision.</strong> Rings pay for every main-chain prime, so a
+faster chain mints more, and α cannot fall below what mining costs. Any change expected to change the
+block pace, a parameter or a software upgrade, takes the long monetary notice, states its effect on
+issuance, and comes in small steps.</p>
 
 <h2>What the Fed watches</h2>
 <div class="cards">
