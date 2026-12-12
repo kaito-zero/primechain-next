@@ -1737,8 +1737,9 @@ with even if the Fed later changes 17. Changing 1 does not change 17, nor the re
 economics sustainable, so that the chain is maintained over the long run:
 1. **Miners keep mining:** main-chain and ring mining stay worth doing as prime gaps widen and
    costs change.
-2. **Validators can keep running the chain:** fees and services cover the cost of running
-   validators, without a share of issuance (decided 2026-11-24).
+2. **Validators can keep running the chain:** validators are paid a salary from the Fed fund,
+   for work done (2026-12-12, "The Fed tax and infrastructure pay"; this replaced "fees and services
+   cover the cost, without a share of issuance", 2026-11-24).
 3. **Money holds its value predictably:** issuance changes slowly and is known in advance, so that
    holders, and lending in this layer, can plan.
 
@@ -1751,6 +1752,28 @@ Each vote states which goal it serves. The explorer shows the measures the votes
 - miner income per block (main and rings);
 - the fee pool against the validators' running costs;
 - rings opened against κ.
+
+**Monetary policy: money in step with production (founder, 2026-12-12).**
+- **The issuance function:** each main-chain prime pays α micro-units (parameter 1, starting at
+  1,000,000, the same for every prime); each new ring prime pays v (parameter 17); κ rings may open
+  per epoch (25). Issuance per day is α times the primes found per day, plus the rings' issuance.
+  α, v and κ change only by validator vote, with monetary notice.
+- **The goal:** keep the amount of money in step with what the economy produces, as a central bank
+  does (MV = PY: money times how often it is spent equals prices times output). Money growing faster
+  than production shows up as rising prices; slower, as falling prices.
+- **Production is not on chain.** Output is a real economic quantity; the chain cannot measure it,
+  and a feed that claimed to would decide policy. So the Fed does not target production directly.
+- **Issuance is measured against inflation**, the visible result of money and production being out
+  of step:
+  1. **supply growth** (monetary inflation), computed exactly on chain from issuance;
+  2. **what the unit buys outside**, from actual trades at the banks' FX desks (the valuation price,
+     the median of the latest 16 settled trades per currency, built 2026-12-07), not from an
+     anonymous price feed;
+  3. **on-chain demand for money:** payment volume, loan demand and note rates, the interbank
+     reference rate, and the holders' yield.
+- **Open:** the exact measure of price inflation (which currencies and over which period, for
+  example a yearly change in the valuation price), and how far one vote should move α, v or κ in
+  response (each vote is already limited to 25%, parameter 82).
 
 **The unit: 1 prime = 1,000,000 micro-units, fixed (founder, 2026-11-30).**
 - The unit is a measure, like 1 BTC = 10⁸ satoshi. It is **not** "what a block pays".

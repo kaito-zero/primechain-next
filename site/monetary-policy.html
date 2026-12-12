@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monetary policy · PrimeChain Labs</title>
+<meta name="description" content="PrimeChain monetary policy: issuance as voted numbers (alpha per prime), the goal of money in step with production, and why it is measured against inflation.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a class="here" href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<h1>Monetary policy</h1>
+<p class="lead">How much new money PrimeChain issues, who decides, and what they aim for. The short
+version: issuance is a few public numbers that the validators vote on, and the goal is to keep the
+amount of money in step with what the economy produces, measured by inflation.</p>
+
+<h2>The issuance function</h2>
+<p>New money enters the chain in two ways, both set by voted numbers:</p>
+<table>
+<tr><th>Number</th><th>What it is</th><th>Start</th></tr>
+<tr><td><strong>α</strong> (parameter 1)</td><td>the reward for each main-chain prime, the same for every prime</td><td>1,000,000 micro-units (1 P) <span class="tag built">built</span></td></tr>
+<tr><td><strong>v</strong> (parameter 17)</td><td>the value of each new ring prime, fixed for a ring when it opens</td><td>100,000 micro-units <span class="tag built">built</span></td></tr>
+<tr><td><strong>κ</strong> (parameter 25)</td><td>how many new rings may open per epoch</td><td>to be set <span class="tag designed">designed</span></td></tr>
+</table>
+<p>So the main chain issues <strong>α for every prime it finds</strong>: issuance per day is α times
+the primes found that day. Rings add v for each prime that splits or ramifies in an open ring.
+There is no fixed schedule and no halving. The numbers change only by validator vote, after a long
+notice (proposed: about a week of blocks), and one vote can move α or v by at most 25%. Everyone sees
+the numbers and every pending change, so anyone can compute what issuance will be.
+<span class="tag designed">designed</span> (the vote safeguards)</p>
+<p>Of each main reward, a share (5% to start, never more than 10%) goes to the Fed fund as the Fed
+tax; the rest is split between the prime finder and the composite miners
+(<a href="fed.html">Money &amp; Fed</a>).</p>
+
+<h2>The goal: money in step with production</h2>
+<p>A central bank tries to keep the amount of money in line with what the economy produces. The
+reasoning is an old identity, the quantity equation:</p>
+<blockquote><strong>M × V = P × Y</strong><br>money × how often it is spent = the price level × the goods
+and services produced</blockquote>
+<p>If money grows faster than production and people spend it as usual, prices rise: inflation. If
+money grows more slowly, prices fall and the economy slows. PrimeChain's Fed, the validators voting
+α, v and κ, has the same goal: <strong>keep the money supply in step with production</strong>, so
+that money holds its value predictably and people can plan, save and lend.</p>
+
+<h2>Production is not on chain</h2>
+<p>Here is the difficulty. Production, Y, is a real economic quantity: the goods and services people
+make and sell to each other, inside and outside the chain. The chain can count primes and payments,
+but it cannot see what a payment bought or what anything is worth. A price or output figure fed in
+from outside would only move the problem: whoever supplies the feed would steer the money.</p>
+<p>So the Fed does not target production directly. <strong>It measures issuance against
+inflation</strong>, the visible result of money and production getting out of step. Real central
+banks came to the same place: in the 1980s they stopped targeting the quantity of money, because
+how often it is spent (V) kept changing, and now steer by inflation instead.</p>
+
+<h2>What the Fed watches</h2>
+<div class="cards">
+  <div class="card"><h3>Supply growth</h3><p>Monetary inflation: how fast the amount of money grows. Exact, computed on chain from issuance. <span class="tag built">built</span> (the data); shown by the explorer <span class="tag designed">designed</span></p></div>
+  <div class="card"><h3>What a unit buys</h3><p>The price of the unit in outside money, from actual trades at the banks' FX desks: the median of the latest 16 settled trades per currency. Not an anonymous feed: accountable banks, real trades. <span class="tag built">built</span> (the price); an inflation measure over time <span class="tag designed">designed</span></p></div>
+  <div class="card"><h3>Demand for money on chain</h3><p>Payment volume, loan demand and the rates on notes, the interbank reference rate, and the yield holders earn. <span class="tag designed">designed</span></p></div>
+</div>
+<p>Each vote must say which goal it serves and is judged against these measures: whether miners keep
+mining, whether the network can be run, and whether money holds its value predictably.</p>
+
+<h2>What happens without a vote</h2>
+<p>If the Fed never voted, α would stay fixed. At a steady pace the main chain would then add the
+same amount of money every year, so the <em>rate</em> of growth falls on its own as the total grows:
+about 100% in year 2, about 10% in year 11 and about 5% in year 21, from the main chain alone. That is
+Bitcoin's falling inflation without halvings, and without a cap. Rings add to it: in the project's
+model, accepting 10 rings a year gives supply growth of about 19% in year 11. These are models, not
+forecasts.</p>
+<p>Two things can change the picture, and they are why α is a vote and not a constant:</p>
+<ul>
+<li><strong>Speed.</strong> Issuance is per prime, so a chain that becomes ten times faster issues
+ten times as much per day. Arithmetic is only a gentle brake: primes thin out like 1/ln N, so near
+10<sup>12</sup> one integer in about 28 is prime, against one in about 11 today. If the pace jumps, the Fed
+lowers α.</li>
+<li><strong>The real economy.</strong> If the unit loses value against outside money while supply
+grows fast, money is outrunning production: fewer rings or a lower α. If money is scarce, with rising
+value and high lending rates, the reverse.</li>
+</ul>
+
+<h2>The base rate comes from mathematics</h2>
+<p>Holding primes earns income: when a ring opens, holders of the main-chain primes that split in it
+receive new ring assets. In the project's model this gives holders about 3.5% a year in year 11.
+Nobody lends below what simply holding money earns, so this yield is a natural floor for interest
+rates. It also makes the ring lever unusual: opening more rings raises holders' income and with it
+lending rates, the reverse of a central bank's easing. That is why κ is to be set with care.</p>
+
+<div class="new"><h3>What is new</h3>
+<p><strong>Not new:</strong> the goal. Keeping money in step with production, judged by inflation, is
+what central banks do.</p>
+<p><strong>New:</strong> the tools are a few public numbers rather than discretionary lending; the
+Fed never creates money on demand; every pending change is visible before it takes effect; and price
+information comes from accountable banks' real trades on chain, not from an oracle. Compared with
+Bitcoin, issuance can respond to the economy; compared with a central bank, it responds slowly,
+openly and within hard limits.</p></div>
+
+<h2>Open questions</h2>
+<ul>
+<li>The exact inflation measure: which currencies, and over what period (for example the yearly change
+in the FX valuation price).</li>
+<li>How far one vote should move α, v or κ in response; each vote is already capped at 25%.</li>
+<li>The value of κ, the number of new rings per epoch.</li>
+</ul>
+<p>Design: <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/monetary-layer.md">monetary-layer.md</a>
+(sections "The Fed's reward numbers" and "Monetary policy: money in step with production"), and
+<a href="https://github.com/midlincoln/primechain-next/blob/main/docs/protocol-parameters.md">protocol-parameters.md</a>.</p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>
