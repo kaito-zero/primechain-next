@@ -1,0 +1,31 @@
+scenario    policy  infl mean     sd worst yr avg |gap| min miner slow yrs no pay yrs holder yld ring share
+base        fixed        0.6%   2.0%     6.7%      2.1%     0.51x     71.9      195.4       1.2%        98%
+base        alpha        1.3%   0.9%    -5.3%      0.9%     0.11x     94.3      122.9       1.2%        78%
+base        split        1.0%   2.3%   -10.6%      1.5%     0.96x      0.1      141.2       1.2%        95%
+base        split+       1.0%   2.3%   -10.6%      1.5%     0.96x      0.1        0.0       1.2%        95%
+
+recession   fixed        0.6%   2.3%    10.3%      2.2%     0.51x     71.3      195.4       1.2%        98%
+recession   alpha        1.3%   1.4%     9.5%      1.1%     0.11x     94.6      124.4       1.2%        79%
+recession   split        1.1%   2.5%   -10.6%      1.6%     0.96x      0.1      141.2       1.2%        95%
+recession   split+       1.1%   2.5%   -10.6%      1.6%     0.96x      0.1        0.0       1.2%        95%
+
+velocity    fixed        0.4%   2.3%    -7.7%      2.3%     0.51x     71.9      195.4       1.2%        98%
+velocity    alpha        1.2%   1.4%    -6.8%      1.0%     0.11x     94.3      100.9       1.2%        72%
+velocity    split        0.9%   2.5%   -10.6%      1.6%     0.96x      0.1      141.2       1.2%        95%
+velocity    split+       0.9%   2.5%   -10.6%      1.6%     0.96x      0.1        0.0       1.2%        95%
+
+speed       fixed        1.8%   5.3%    50.1%      2.3%     0.22x    131.3      186.8       1.5%        98%
+speed       alpha        1.7%   2.6%    32.7%      0.9%     0.03x    162.1      187.0       1.6%        99%
+speed       split        2.3%   6.6%    49.3%      2.9%     0.96x      0.1        1.6       1.3%        83%
+speed       split+       2.3%   6.6%    49.3%      2.9%     0.96x      0.1        0.0       1.3%        83%
+
+speed-steps fixed        1.7%   4.1%    26.9%      2.2%     0.23x    131.3      187.0       1.5%        98%
+speed-steps alpha        1.7%   1.2%     8.8%      0.7%     0.02x    165.7      192.4       1.6%        99%
+speed-steps split        2.2%   5.5%    34.1%      2.7%     0.96x      0.1        6.4       1.3%        84%
+speed-steps split+       2.2%   5.5%    34.1%      2.7%     0.96x      0.1        0.0       1.3%        84%
+
+combined    fixed        1.6%   5.5%    50.1%      2.6%     0.22x    120.2      186.8       1.5%        98%
+combined    alpha        1.6%   3.0%    32.7%      1.3%     0.02x    151.4      174.4       1.6%        99%
+combined    split        2.2%   6.7%    49.3%      3.1%     0.96x      0.1        0.0       1.3%        83%
+combined    split+       2.2%   6.7%    49.3%      3.1%     0.96x      0.1        0.0       1.3%        83%
+
