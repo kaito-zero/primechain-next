@@ -48,3 +48,4 @@ th { color: var(--muted); font-weight: 600; }
 
 footer.site { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
 footer.site .bar { max-width: 960px; margin: 0 auto; padding: 20px 24px; }
+main img { max-width: 100%; height: auto; border-radius: 8px; display: block; }
