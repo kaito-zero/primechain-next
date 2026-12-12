@@ -2804,11 +2804,15 @@ void Daemon::serveControl(ControlClient& c) {
 // ---------------------------------------------------------------- the background scrub
 
 // State store design section 10: one slice of at most 10 ms, then a pause so the scrub uses at most
-// scrub_budget_percent of one core. Not while a consensus deadline is due (it goes first). Damage stops
+// scrub_budget_percent of one core. Not when a consensus deadline is less than 200 ms away (a slice on a
+// cold disk can take longer than its budget: up to 181 ms measured on the 1M-block data). Damage stops
 // the validator (fail-stop, as D19): a marker in the state directory keeps it from starting on that state.
 void Daemon::scrubTick(std::uint64_t now) {
     if (node_)
-        if (const auto d = node_->nextDeadline(); d && *d <= now) return;
+        if (const auto d = node_->nextDeadline(); d && *d <= now + 200) {
+            scrub_next_ = *d + 1;  // after the deadline is served
+            return;
+        }
     constexpr std::uint64_t kSliceMs = 10;
     Engine& e = engine();
     if (scrub_pass_started_ == 0) scrub_pass_started_ = now;

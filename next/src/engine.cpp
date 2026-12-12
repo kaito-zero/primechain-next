@@ -987,7 +987,9 @@ bool Engine::scrubStep(std::uint64_t budget_ms, bool& pass_done, std::string& er
         return static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
     };
-    constexpr std::uint64_t kChunk = 64;  // items between clock checks
+    // Items between clock checks: few, so a slice on a cold disk stays near its budget (64 gave 725 ms
+    // slices on the 1M-block data under a 300 MB cap).
+    constexpr std::uint64_t kChunk = 4;
     const state::StateView v = ledger_.state().committed();
     constexpr Table kTables[5] = {Table::Primes, Table::Balances, Table::Holdings, Table::Pools, Table::PoolsOpen};
     constexpr TreeId kTrees[4] = {TreeId::Primes, TreeId::Balances, TreeId::Pools, TreeId::Accounts};

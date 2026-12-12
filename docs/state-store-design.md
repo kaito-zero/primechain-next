@@ -315,3 +315,13 @@ or not the validator restarts. Damage that touches consensus is found at once in
   with the same message until the state directory is deleted and rebuilt.
 - **Status:** `scrub: 5% passes=N phase=P last_pass_ms=… last_pass_height=… work_ms=…`; a log line at the
   end of each pass.
+- **Measured on the 1M-block data (val3, 300 MB cap, 2026-12-12):**
+  - open 0.03 s; **start check 1 ms** (was 88 minutes);
+  - a full scrub pass: 6,570 s of work (balances 71 min, holdings 32 min, balances tree 4 min, block
+    frames 44 s; mostly disk waits: 29 min of CPU), about **36 hours per pass at 5%**; no damage found;
+    the program's own memory 1 MB (the rest is file cache, given back under pressure);
+  - the longest slice was 725 ms with a clock check every 64 records; with a check every 4 records,
+    181 ms (single reads stalling on the shared disk). So the loop also skips a slice when a consensus
+    deadline is less than 200 ms away.
+  - **To improve later:** holdings are checked both ways with random lookups; a pass could be made a few
+    times faster by walking balances and holdings together in key order. Not needed for the start.

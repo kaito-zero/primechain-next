@@ -1065,6 +1065,57 @@ void longRun(const std::string& dir, std::uint64_t target, std::uint64_t every) 
     std::cout << "verify ok at height " << e->height() << " in " << seconds() - tv << " s" << std::endl;
 }
 
+// State store design section 10, measured on a long-run directory (it must have finished: its genesis file
+// is next to it): the start check, then one full scrub pass in 10 ms slices back to back (the work alone;
+// a validator spreads it at scrub_budget_percent). Not a ctest entry: primechain-next-tests scrub_bench DIR [SECONDS]
+void scrubBench(const std::string& dir, double limit_s) {
+    namespace fs = std::filesystem;
+    Policy policy;
+    policy.network_id = "longrun";
+    Genesis genesis;
+    std::string error;
+    {
+        std::ifstream in(dir + ".genesis", std::ios::binary);
+        require(in.good(), "the long run's genesis file " + dir + ".genesis");
+        Bytes raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        Reader r(raw, 1 << 20);
+        std::uint64_t n = 0;
+        require(r.varint(n), "genesis file");
+        genesis.validators.assign(n, {});
+        for (auto& v : genesis.validators) {
+            Bytes b;
+            require(r.bytes(b, 1 << 20) && decode(b, v, policy.limits, error), "genesis record: " + error);
+        }
+    }
+    double t = seconds();
+    auto e = Engine::open(dir, policy, genesis, error);
+    require(e.has_value(), "open: " + error);
+    const double open_s = seconds() - t;
+    t = seconds();
+    require(e->verifyTip(error), "start check: " + error);
+    std::cout << "height " << e->height() << ": open " << open_s << " s, start check " << 1000.0 * (seconds() - t)
+              << " ms, RssAnon " << statusKiB("RssAnon:") << " KiB" << std::endl;
+    const double start = seconds();
+    double longest = 0, phase_start = start;
+    std::uint64_t slices = 0;
+    int phase = e->scrubPosition().phase;
+    for (bool done = false; !done && seconds() - start < limit_s;) {
+        const double s0 = seconds();
+        require(e->scrubStep(10, done, error), "scrub: " + error);
+        longest = std::max(longest, seconds() - s0);
+        ++slices;
+        if (e->scrubPosition().phase != phase || done) {
+            std::cout << "  phase " << phase << " " << seconds() - phase_start << " s" << std::endl;
+            phase = e->scrubPosition().phase;
+            phase_start = seconds();
+        }
+    }
+    const double work = seconds() - start;
+    std::cout << "scrub pass: " << work << " s of work in " << slices << " slices, longest slice " << 1000.0 * longest
+              << " ms; at 5% about " << work * 20 / 3600 << " h per pass; RssAnon " << statusKiB("RssAnon:")
+              << " KiB, VmHWM " << statusKiB("VmHWM:") << " KiB" << std::endl;
+}
+
 // ---------------------------------------------------------------- B3.1: parameter table (D20)
 struct Val {
     Miner consensus;
@@ -2811,6 +2862,7 @@ int main(int argc, char** argv) {
         else if (mode == "engine") engineTests();
         else if (mode == "transfers") { transferTests(); distributionTests(); }
         else if (mode == "persistence") persistenceTests();
+        else if (mode == "scrub_bench") scrubBench(argv[2], argc > 3 ? std::stod(argv[3]) : 1e18);
         else if (mode == "longrun") longRun(argv[2], std::stoull(argv[3]), argc > 4 ? std::stoull(argv[4]) : 10000);
         else if (mode == "persistence_crash") persistenceCrashTests(argc > 2 ? std::stoull(argv[2]) : 60);
         else if (mode == "parameters") parameterTests();
