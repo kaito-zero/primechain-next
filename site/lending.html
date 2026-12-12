@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lending · PrimeChain Labs</title>
+<meta name="description" content="Lending on PrimeChain Next: promissory notes on chain, the 19th-century bill of exchange rebuilt, borrowing without banks, and how banks emerge.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a class="here" href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<h1>Lending: promissory notes</h1>
+<p class="lead">On PrimeChain Next anyone can lend to anyone. A loan is not a balance in someone's
+database but a signed promise to pay, a promissory note, that lives on chain and can be passed
+from hand to hand. It is the instrument that financed 19th-century trade, rebuilt with
+cryptography. Banks grow out of it.</p>
+
+<h2>A note, in one picture</h2>
+<p><span class="tag built">built</span> A note says <em>who pays, how much, when, and to whom</em>:
+the issuer promises to pay whoever holds the note at each payment height. It never says why; the
+deal behind it stays between the parties. Three transactions do everything:</p>
+<table>
+<tr><th>Transaction</th><th>What it does</th></tr>
+<tr><td><code>issue</code></td><td>the borrower signs a schedule of 1 to 600 payments (height, amount) and names the first holder. If the holder pays a price for it, the note and the money change hands in the same transaction, or not at all.</td></tr>
+<tr><td><code>endorse</code></td><td>the holder passes the note on, with or without a price, and with or without recourse (an endorser "with recourse" answers if the issuer does not pay).</td></tr>
+<tr><td><code>pay</code></td><td>anyone pays towards the note; the chain routes the money to whoever holds it at that block, oldest payment first. Early and partial payment are allowed.</td></tr>
+</table>
+<p>A payment not covered by its height is <strong>overdue</strong>, computed by the chain and
+visible to everyone: the old "protest" of an unpaid bill, without a notary.</p>
+
+<h3>Example</h3>
+<p>A shop needs 1 P (1,000,000 micro-units) to buy stock, and expects to repay in about three
+months. In block terms, it issues a note: <em>"I pay the holder 1,060,000 micro-units at height
+H."</em> Bob buys the note for 1,000,000. The 60,000 difference is Bob's interest; nobody wrote an
+interest rate anywhere, it is in the price (a <em>discount</em> note).</p>
+<p>A month later Bob needs his money back. He endorses the note to Carol for 1,020,000. At height H
+the shop pays 1,060,000, and the chain sends it to Carol, because she holds the note at that block.
+The shop never needed to know Carol existed. Bob earned 20,000 for a month, Carol 40,000 for two.
+If the shop had not paid, the note would show as overdue to everyone, on the shop's public record.</p>
+<p>A note can also carry coupons (a bond: small payments, then the principal) or equal instalments
+(a consumer loan): any fixed schedule of up to 600 payments.</p>
+
+<h2>Bills of exchange: how the 19th century lent</h2>
+<p>For most of the 19th century, trade credit in Britain and Europe ran on <strong>bills of
+exchange</strong>: written orders or promises to pay a sum at a date, usually three months on. A
+merchant who sold goods on credit received a bill. Instead of waiting three months, he could sign
+it on the back, an <em>endorsement</em>, and pass it to someone else in payment, or sell it to a
+<em>bill broker</em> or <em>discount house</em> for a little less than its face value. A good bill
+passed through many hands, and every endorser became liable if the issuer did not pay, so a bill
+with strong names on its back was as good as cash.</p>
+<p>London's discount market bought and sold these bills, and the Bank of England stood behind it,
+rediscounting good bills for the market. In a panic it lent freely against them: Walter Bagehot
+described the rule in <em>Lombard Street</em> (1873) after the failure of the great discount house
+Overend, Gurney &amp; Co. in 1866. Britain codified the law of bills in the Bills of Exchange Act
+of 1882. Banknotes themselves began as promissory notes: a bank's promise to pay the bearer on
+demand.</p>
+<p>The same instrument is called a <em>veksel</em> in Russian (from the German <em>Wechsel</em>),
+and it is where the design started: the founder's idea that a loan should be a note, not an entry
+in an account.</p>
+
+<table>
+<tr><th>19th century</th><th>PrimeChain Next</th></tr>
+<tr><td>bill of exchange, on paper</td><td>note on chain, signed with post-quantum keys <span class="tag built">built</span></td></tr>
+<tr><td>endorsements on the back</td><td><code>endorse</code>, with or without recourse <span class="tag built">built</span> (claims on endorsers: <span class="tag designed">designed</span>)</td></tr>
+<tr><td>discount: buy the bill below face value</td><td>a priced issue or endorsement, delivery against payment <span class="tag built">built</span></td></tr>
+<tr><td>protest by a notary when unpaid</td><td>overdue, computed at every block <span class="tag built">built</span></td></tr>
+<tr><td>a bank's name on the bill (acceptance)</td><td>a bank co-signs as guarantor (aval) <span class="tag designed">designed</span></td></tr>
+<tr><td>Bank of England rediscounts good bills</td><td>the Fed's discount window lends against eligible notes <span class="tag built">built</span></td></tr>
+<tr><td>a forged or lost bill; who holds it now?</td><td>signatures checked by every validator; the holder is on chain</td></tr>
+</table>
+
+<h2>When anyone can borrow on chain</h2>
+<p>Notes need no bank, no permission and no name. Anyone may issue, hold and endorse them:</p>
+<div class="cards">
+  <div class="card"><h3>A miner</h3><p>needs a new machine now and will earn rewards over the year: issues a note with monthly instalments and sells it to someone who wants a yield. <span class="tag built">built</span></p></div>
+  <div class="card"><h3>A shop or supplier</h3><p>sells goods on credit and takes the buyer's note instead of cash, then sells the note on if it needs the money sooner. <span class="tag built">built</span></p></div>
+  <div class="card"><h3>Friends and family</h3><p>person-to-person loans with a schedule both sides can see, and payments that cannot go astray. <span class="tag built">built</span></p></div>
+  <div class="card"><h3>A ring founder</h3><p>borrows against future ring income: a note plus a lien on the ring, like a mortgage on land. <span class="tag designed">designed</span></p></div>
+  <div class="card"><h3>A public issue</h3><p>one issue divided into many equal units, a <em>note series</em>, bought by many investors and traded later, like a bond. <span class="tag designed">designed</span></p></div>
+</div>
+<p><strong>Credit without names.</strong> Every address has a public record of notes paid on time
+and notes gone overdue. A good payer borrows more cheaply even under a pseudonym; a new address
+has no history and pays more. Who stands behind an address is the lender's business, not the
+protocol's.</p>
+<p><strong>No smart contracts.</strong> Each step is a fixed transaction type with one rule for
+everyone, checked by every validator from the chain's own state. People choose prices and terms;
+nobody writes code that holds other people's money.</p>
+<p><strong>Notes are not money.</strong> They do not count in the supply and nobody must accept
+them. Their price is whatever a buyer will pay.</p>
+
+<h2>How banks emerge</h2>
+<p>Lending between strangers has three problems: judging who will pay, matching what lenders have
+with what borrowers need (amounts and dates), and waiting for your money. History solved them with
+banks, step by step. The chain lets the same steps happen in the open.</p>
+<ol>
+  <li><strong>Note buyers.</strong> Someone good at judging payers starts buying many notes, as the
+    bill brokers did. Spreading money over many notes spreads the risk. Everything they hold is
+    visible: their "loan book" is simply the open notes their addresses hold.
+    <span class="tag built">built</span></li>
+  <li><strong>Guarantors.</strong> A trusted buyer co-signs other people's notes for a fee, making
+    them as good as its own name: the banker's acceptance.
+    <span class="tag designed">designed</span></li>
+  <li><strong>Borrowing to lend.</strong> To lend more than its own capital, it issues its own notes:
+    term notes ("I pay the holder A at height H") are term deposits.
+    <span class="tag built">built</span> (as notes)</li>
+  <li><strong>Deposits on demand.</strong> A promise to pay on demand is a sight note, a current
+    account; historically, the banknote. Because it can be called at any time, only a registered
+    bank may issue it: <code>BANK_FOUND</code> with minimum capital, a reserve kept with the Fed
+    automatically, interest, and redemption with a deadline.
+    <span class="tag built">built</span> (<a href="banks.html">Banks</a>)</li>
+  <li><strong>Liquidity.</strong> A bank short of cash borrows from other banks against its notes,
+    or at the Fed's discount window, the Bank of England's role in 1866.
+    <span class="tag built">built</span> (discount window), interbank market
+    <span class="tag designed">designed</span></li>
+</ol>
+<p>On chain payments need no bank: anyone can send money anywhere. So banks are not needed for
+payments. They earn their place by <strong>judging credit, matching maturities, and FX</strong>,
+and they are free to do it in their own software, with the chain as their back office.</p>
+
+<div class="new"><h3>What is new</h3>
+<p><strong>Not new:</strong> promissory notes, endorsement, discounting and the lender of last
+resort are centuries old, on purpose.</p>
+<p><strong>New:</strong> notes as chain objects with delivery against payment in one transaction;
+payments routed automatically to whoever holds the note at that block; overdue status computed by
+every validator; a public payment record per address, without names; and loan books computed from
+the chain rather than reported. Compared with DeFi lending (Aave, Compound), which lends from pools
+against more collateral than the loan, notes allow unsecured credit priced by reputation, and every
+risk is visible.</p></div>
+
+<h2>Status</h2>
+<table>
+<tr><td>Notes: issue, endorse, pay, overdue, prices, recourse listed</td><td><span class="tag built">built</span> 2026-12-06</td></tr>
+<tr><td>Wallet commands <code>note-issue</code>, <code>note-endorse</code>, <code>note-pay</code>, <code>notes</code>; explorer view</td><td><span class="tag built">built</span></td></tr>
+<tr><td>Discount window on notes another bank answers for</td><td><span class="tag built">built</span> 2026-12-07</td></tr>
+<tr><td>Guarantors (aval), claims on endorsers, floating-rate notes, note series</td><td><span class="tag designed">designed</span></td></tr>
+<tr><td>Ring liens and mortgages with an auction, interbank market</td><td><span class="tag designed">designed</span></td></tr>
+<tr><td>Hidden amounts on consumer notes (with post-quantum proofs)</td><td><span class="tag planned">planned</span></td></tr>
+</table>
+<p>Design: <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/monetary-layer.md">monetary-layer.md</a>
+(sections "Loans as promissory notes", "Notes, part 1: as built", "Liens on rings", "Interbank lending").
+Wallet commands: <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/miner-and-wallet.md">miner-and-wallet.md</a>.</p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>
