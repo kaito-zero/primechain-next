@@ -727,6 +727,86 @@ bool AssetLedger::verifyState(std::string& error) const {
     return true;
 }
 
+bool AssetLedger::scrubTable(const state::StateView& v, state::Table t, Bytes& from, std::uint64_t limit, bool& done,
+                             std::string& error) {
+    using state::Table;
+    using state::TreeId;
+    std::optional<TreeId> tree;
+    if (t == Table::Primes) tree = TreeId::Primes;
+    else if (t == Table::Balances) tree = TreeId::Balances;
+    else if (t == Table::Pools) tree = TreeId::Pools;
+    else if (t != Table::Holdings && t != Table::PoolsOpen) throw std::logic_error("scrub: not a ledger table");
+    // Records are never erased and each has one leaf, so the counts must agree (with every record
+    // matching its own leaf, which names the record, this pairs records and leaves one to one).
+    if (from.empty() && tree && v.count(t) != state::treeSize(v, *tree)) {
+        error = "table " + std::to_string(static_cast<int>(t)) + ": " + std::to_string(v.count(t)) + " records for " +
+                std::to_string(state::treeSize(v, *tree)) + " leaves";
+        return false;
+    }
+    bool ok = true;
+    std::uint64_t n = 0;
+    done = true;
+    auto fail = [&](const std::string& why) {
+        error = why;
+        return ok = false;
+    };
+    v.scan(t, from, {}, [&](const Bytes& k, const Bytes& value) {
+        if (n == limit) return done = false;
+        ++n;
+        from = k;
+        from.push_back(0);  // the smallest key after k
+        if (t == Table::Primes) {
+            Integer p;
+            mpz_import(p.get_mpz_t(), k.at(0), 1, 1, 1, 0, k.data() + 1);
+            Reader r(value, kMaxInt);
+            std::uint64_t height = 0, index = 0;
+            Amount issued;
+            if (!r.varint(height) || !r.amount(issued) || !r.varint(index) || !r.done()) return fail("primes: bad record");
+            return ok = state::checkLeaf(v, TreeId::Primes, index, primeLeaf(p, height, issued), error);
+        }
+        if (t == Table::Balances) {
+            std::size_t at = 0;
+            const AssetId x = assetFromKey(k, at);
+            const Address a(k.begin() + static_cast<std::ptrdiff_t>(at), k.end());
+            const auto b = readBalance(value);
+            if (!state::checkLeaf(v, TreeId::Balances, b->index, balanceLeaf(x, a, b->entries), error)) return ok = false;
+            if (v.get(Table::Holdings, holdingKey(a, x)).has_value() != !b->entries.empty())
+                return fail("holdings: does not match the balance of " + a);
+            return true;
+        }
+        if (t == Table::Holdings) {  // the other way: every holding names a balance with entries
+            const std::size_t len = k.at(0);
+            const Address a(k.begin() + 1, k.begin() + 1 + static_cast<std::ptrdiff_t>(len));
+            std::size_t at = 1 + len;
+            const AssetId x = assetFromKey(k, at);
+            const auto b = readBalance(v.get(Table::Balances, balanceKey(x, a)));
+            if (at != k.size() || !b || b->entries.empty()) return fail("holdings: an entry without a balance (" + a + ")");
+            return true;
+        }
+        if (t == Table::Pools) {
+            std::size_t at = 0;
+            const AssetId x = assetFromKey(k, at);
+            Reader r(value, kMaxInt);
+            std::uint64_t index = 0;
+            Amount amount;
+            if (!r.varint(index) || !r.amount(amount) || !r.done()) return fail("pools: bad record");
+            if (!state::checkLeaf(v, TreeId::Pools, index, poolLeaf(x, amount), error)) return ok = false;
+            if (v.get(Table::PoolsOpen, k).has_value() != !(amount == Amount{}))
+                return fail("open pools: does not match the pool of " + x.str());
+            return true;
+        }
+        // PoolsOpen, the other way: every entry names a pool with a nonzero amount.
+        const auto pool = v.get(Table::Pools, k);
+        Reader r(pool ? *pool : Bytes{}, kMaxInt);
+        std::uint64_t index = 0;
+        Amount amount;
+        if (!pool || !r.varint(index) || !r.amount(amount) || amount == Amount{}) return fail("open pools: an entry without a pool");
+        return true;
+    });
+    if (!ok) done = false;
+    return ok;
+}
+
 // ---------------------------------------------------------------- rows on disk (B3.5)
 
 void AssetLedger::attachRowIndex(std::shared_ptr<RowIndex> index) { index_ = std::move(index); }

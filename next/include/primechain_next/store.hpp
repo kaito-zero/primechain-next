@@ -118,6 +118,10 @@ public:
     bool truncatedOnOpen() const { return truncated_; }
     // Every frame read and checked against its checksum and the index (streaming; for `verify`).
     bool verifyBlocks(std::string& error) const;
+    // The same check in slices (state-store design section 10, the scrub): frames from `next` on, at most
+    // `limit`, each against its checksum and its index entry, and each ending where the next begins.
+    // Moves `next`; `done` once the last frame is checked.
+    bool verifyFrames(std::uint64_t& next, std::uint64_t limit, bool& done, std::string& error) const;
     // B3.5: the rings file and the row index in the same directory.
     RingFile& rings() { return rings_; }
     const RingFile& rings() const { return rings_; }

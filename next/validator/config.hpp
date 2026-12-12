@@ -58,6 +58,10 @@ struct Config {
     std::uint64_t catchup_ban_s{600};           // a peer that served a bad block is not used this long
     std::uint64_t catchup_poll_ms{1000};        // the block peers' heights are asked this often
     std::uint64_t catchup_apply_ms{50};         // verified heights are applied for at most this long per turn
+    // State store design section 10: the start check is constant time; the background scrub checks the
+    // whole store and block file in slices, using at most this share of one core (0: off).
+    std::uint64_t scrub_budget_percent{5};
+    bool verify_on_start{false};                // also the full check at every start (slow at large sizes)
     // A3.2 N4: follower mode (`follow`): no consensus key; it syncs by block files, keeps following, serves
     // its public port (127.0.0.1:9339 unless public_listen says otherwise) and forwards submissions to
     // `upstream`, a validator's public port.

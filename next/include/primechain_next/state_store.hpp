@@ -44,6 +44,8 @@ public:
     virtual void commit(const Changes& changes) = 0;
     // A deep copy, or nullptr when the backend cannot be copied (LMDB).
     virtual std::unique_ptr<Backend> clone() const = 0;
+    // The number of committed records in a table (LMDB: from the B-tree's statistics, O(1)).
+    virtual std::uint64_t count(Table t) const = 0;
 };
 
 std::shared_ptr<Backend> memoryBackend();
@@ -69,6 +71,12 @@ public:
     void scanPrefix(Table t, const Bytes& prefix, const ScanFn& f) const { scan(t, prefix, prefix, f); }
     void put(Table t, const Bytes& key, Bytes value);
     void erase(Table t, const Bytes& key);
+
+    // A read-only view of the committed state alone (no pending layers), sharing the backend: the
+    // background scrub (design section 10) checks what is on disk, not the open block.
+    StateView committed() const;
+    // Committed records in a table; only for a view without pending changes (throws otherwise).
+    std::uint64_t count(Table t) const;
 
     void push();  // a dry-run layer
     void pop();   // discards the top layer (never layer 0)
@@ -108,6 +116,17 @@ Hash256 treeRootFromLeaves(const StateView& v, TreeId id);
 // `verify` (design section 5), streaming: add() each record's recomputed leaf at its index (it must match
 // the stored leaf, once per index); finish() checks every index was seen and every stored node above the
 // leaves against its children. Memory: one bit per leaf.
+// The scrub's pieces (design section 10), each bounded so it fits in a short slice:
+// one record's recomputed leaf against the stored leaf at its index;
+bool checkLeaf(const StateView& v, TreeId id, std::uint64_t index, const Hash256& leaf_hash, std::string& error);
+// stored nodes above the leaves against their children, from (level, parent index) on, at most `limit`
+// nodes; `done` when the top is passed. The position is updated so the next call continues.
+struct NodeCursor {
+    std::uint8_t level{0};  // the children's level
+    std::uint64_t parent{0};
+};
+bool checkTreeNodes(const StateView& v, TreeId id, NodeCursor& at, std::uint64_t limit, bool& done, std::string& error);
+
 class TreeCheck {
 public:
     TreeCheck(const StateView& v, TreeId id);

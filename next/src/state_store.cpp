@@ -37,6 +37,7 @@ public:
         }
     }
     std::unique_ptr<Backend> clone() const override { return std::make_unique<MemoryBackend>(*this); }
+    std::uint64_t count(Table t) const override { return tables_[static_cast<std::size_t>(t)].size(); }
 
 private:
     std::array<std::map<Bytes, Bytes>, kTables> tables_;
@@ -136,6 +137,13 @@ public:
 
     std::unique_ptr<Backend> clone() const override { return nullptr; }
 
+    std::uint64_t count(Table t) const override {
+        MDB_stat st{};
+        const int rc = mdb_stat(reader(), dbi_[static_cast<std::size_t>(t)], &st);
+        if (rc) throw std::runtime_error(lmdbError("state store: stat", rc));
+        return st.ms_entries;
+    }
+
 private:
     MDB_txn* reader() const {
         if (!read_) {
@@ -231,6 +239,17 @@ void StateView::scan(Table t, const Bytes& from, const Bytes& prefix, const Scan
 void StateView::put(Table t, const Bytes& key, Bytes value) { layers_.back().insert_or_assign({t, key}, std::move(value)); }
 
 void StateView::erase(Table t, const Bytes& key) { layers_.back().insert_or_assign({t, key}, std::nullopt); }
+
+StateView StateView::committed() const {
+    StateView v(backend_);
+    v.owns_ = false;
+    return v;
+}
+
+std::uint64_t StateView::count(Table t) const {
+    if (pending() != 0) throw std::logic_error("state view: count with pending changes");
+    return backend_->count(t);
+}
 
 void StateView::push() { layers_.emplace_back(); }
 
@@ -351,6 +370,49 @@ Hash256 treeRootFromLeaves(const StateView& v, TreeId id) {
     leaves.reserve(n);
     for (std::uint64_t i = 0; i < n; ++i) leaves.push_back(node(v, id, 0, i));
     return merkleRootOfLeafHashes(leaves);
+}
+
+bool checkLeaf(const StateView& v, TreeId id, std::uint64_t index, const Hash256& leaf_hash, std::string& error) {
+    const std::string name = "tree " + std::to_string(static_cast<int>(id));
+    if (index >= treeSize(v, id)) {
+        error = name + ": record index " + std::to_string(index) + " past the end";
+        return false;
+    }
+    if (node(v, id, 0, index) != leaf_hash) {
+        error = name + ": leaf " + std::to_string(index) + " does not match its record";
+        return false;
+    }
+    return true;
+}
+
+bool checkTreeNodes(const StateView& v, TreeId id, NodeCursor& at, std::uint64_t limit, bool& done, std::string& error) {
+    done = false;
+    // The width of the children's level `at.level` (a last node without a sibling is carried up).
+    std::uint64_t width = treeSize(v, id);
+    for (std::uint8_t l = 0; l < at.level && width > 1; ++l) width = (width + 1) / 2;
+    for (std::uint64_t n = 0; n < limit;) {
+        if (width <= 1) {  // the top (or an empty tree): nothing above it
+            done = true;
+            return true;
+        }
+        if (2 * at.parent >= width) {  // this level is done: the next one up
+            width = (width + 1) / 2;
+            ++at.level;
+            at.parent = 0;
+            continue;
+        }
+        const std::uint64_t p = at.parent;
+        const Hash256 left = node(v, id, at.level, 2 * p);
+        const Hash256 up = 2 * p + 1 < width ? merkleNode(left, node(v, id, at.level, 2 * p + 1)) : left;
+        if (node(v, id, static_cast<std::uint8_t>(at.level + 1), p) != up) {
+            error = "tree " + std::to_string(static_cast<int>(id)) + ": node (level " + std::to_string(at.level + 1) +
+                    ", " + std::to_string(p) + ") does not match its children";
+            return false;
+        }
+        ++at.parent;
+        ++n;
+    }
+    return true;
 }
 
 TreeCheck::TreeCheck(const StateView& v, TreeId id) : v_(v), id_(id), size_(treeSize(v, id)), seen_(size_, false) {}

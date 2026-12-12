@@ -6,6 +6,7 @@
 #include "primechain_next/merkle.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <stdexcept>
 
@@ -935,10 +936,113 @@ bool Engine::verifyState(std::string& error, bool block_file) const {
     return true;
 }
 
+bool Engine::verifyTip(std::string& error) const {
+    if (blocks_.empty() || blocks_.back().header.height != height_) {
+        error = "the tip block is not loaded";
+        return false;
+    }
+    if (blocks_.back().header.state_root != stateRoot()) {
+        error = "the state root does not match block " + std::to_string(height_);
+        return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- replay and persistence (D19)
 
 namespace {
 const Bytes kLightKey{'l', 'i', 'g', 'h', 't'};
+const Bytes kScrubKey{'s', 'c', 'r', 'u', 'b'};  // local: the scrub's position (not in the state root)
+
+Bytes encodeScrub(const Engine::ScrubPosition& p) {
+    Writer w;
+    w.varint(p.phase);
+    w.bytes(p.key);
+    w.varint(p.level);
+    w.varint(p.index);
+    w.varint(p.passes);
+    return w.data();
+}
+
+Engine::ScrubPosition decodeScrub(const Bytes& b) {  // a damaged position only restarts the pass
+    Engine::ScrubPosition p;
+    Reader r(b, 4096);
+    std::uint64_t phase = 0, level = 0;
+    if (r.varint(phase) && r.bytes(p.key, 1024) && r.varint(level) && r.varint(p.index) && r.varint(p.passes) && r.done() &&
+        phase <= 10 && level < 64) {
+        p.phase = static_cast<std::uint8_t>(phase);
+        p.level = static_cast<std::uint8_t>(level);
+        return p;
+    }
+    return {};
+}
+}  // namespace
+
+bool Engine::scrubStep(std::uint64_t budget_ms, bool& pass_done, std::string& error) {
+    using state::Table;
+    using state::TreeId;
+    pass_done = false;
+    const auto start = std::chrono::steady_clock::now();
+    auto elapsed = [&] {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+    };
+    constexpr std::uint64_t kChunk = 64;  // items between clock checks
+    const state::StateView v = ledger_.state().committed();
+    constexpr Table kTables[5] = {Table::Primes, Table::Balances, Table::Holdings, Table::Pools, Table::PoolsOpen};
+    constexpr TreeId kTrees[4] = {TreeId::Primes, TreeId::Balances, TreeId::Pools, TreeId::Accounts};
+    ScrubPosition& p = scrub_;
+    try {
+        do {
+            bool done = false;
+            if (p.phase < 5) {
+                if (!AssetLedger::scrubTable(v, kTables[p.phase], p.key, kChunk, done, error)) return false;
+            } else if (p.phase == 5) {  // accounts, as verifyState
+                if (p.key.empty() && v.count(Table::Accounts) != state::treeSize(v, TreeId::Accounts)) {
+                    error = "accounts: record count does not match the tree's leaf count";
+                    return false;
+                }
+                bool ok = true;
+                std::uint64_t n = 0;
+                done = true;
+                v.scan(Table::Accounts, p.key, {}, [&](const Bytes& k, const Bytes&) {
+                    if (n == kChunk) return done = false;
+                    ++n;
+                    p.key = k;
+                    p.key.push_back(0);
+                    const Address a(k.begin(), k.end());
+                    const auto rec = readAccount(v, a);
+                    Writer leaf;
+                    leaf.text(a);
+                    leaf.hash(sha3(rec->key));
+                    leaf.varint(rec->nonce);
+                    return ok = state::checkLeaf(v, TreeId::Accounts, rec->index, merkleLeafHash(leaf.data()), error);
+                });
+                if (!ok) return false;
+            } else if (p.phase < 10) {
+                state::NodeCursor at{p.level, p.index};
+                if (!state::checkTreeNodes(v, kTrees[p.phase - 6], at, kChunk, done, error)) return false;
+                p.level = at.level;
+                p.index = at.parent;
+            } else {  // block frames
+                if (store_ && !store_->verifyFrames(p.index, kChunk, done, error)) return false;
+                if (!store_) done = true;
+            }
+            if (done) {
+                const bool last = p.phase == 10;
+                p = ScrubPosition{last ? std::uint8_t{0} : static_cast<std::uint8_t>(p.phase + 1), {}, 0, 0, p.passes + (last ? 1 : 0)};
+                if (last) {
+                    pass_done = true;
+                    break;
+                }
+            }
+        } while (elapsed() < budget_ms);
+    } catch (const std::exception& ex) {  // a damaged record throws while it is read
+        error = ex.what();
+        return false;
+    }
+    if (persistent_state_ && ledger_.state().depth() == 1) ledger_.state().put(Table::Meta, kScrubKey, encodeScrub(p));
+    return true;
 }
 
 void Engine::commitState() {
@@ -1278,6 +1382,7 @@ std::optional<Engine> Engine::open(const std::string& directory, const Policy& p
         if (!seedStore()) return std::nullopt;
     } else {
         if (!e.decodeState(*light, error)) return std::nullopt;  // C7: another chain or format is refused here
+        if (const auto scrub = view.get(state::Table::Meta, kScrubKey)) e.scrub_ = decodeScrub(*scrub);
         e.ledger_.useState(std::move(view));
         e.persistent_state_ = true;
         e.ledger_.attachRowIndex(store->rowIndex());  // the state names the rows by count and digest

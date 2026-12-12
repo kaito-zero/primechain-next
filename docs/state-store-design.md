@@ -293,3 +293,25 @@ or not the validator restarts. Damage that touches consensus is found at once in
 - **A faster `verify`.** Most of the 88 minutes is reads out of key order (records looked up by leaf
   index); walking in key order could cut it a lot. Worth doing, but not needed once the start no
   longer depends on it.
+
+### As built (2026-12-12)
+
+- **Start check:** `Engine::verifyTip`: the state root (from the stored tops of the four trees and the
+  light state) against the tip block's header; the tip frame is checked when the block file opens.
+  `verify_on_start = on` in the validator configuration runs the full check as before.
+- **Scrub:** `Engine::scrubStep` in slices **in the validator's loop**, not a separate thread: the loop is
+  single-threaded, and a second thread would need locking around LMDB's map growth (no transaction
+  may be open while the map is enlarged). A slice is at most 10 ms, never while a consensus deadline is
+  due, followed by a pause so the scrub uses at most `scrub_budget_percent` (default 5, 0 = off) of one
+  core. Slices read the committed state through `StateView::committed()` (the open block's pending
+  changes are not seen), within the backend's read transaction, which only changes at a commit.
+- **Order of a pass:** the records of primes, balances, holdings, pools, open pools and accounts; the inner
+  nodes of the four trees; the block frames. Per tree the record count (LMDB's statistics, constant
+  time) must equal the leaf count; with every record matching its own leaf, which names the record,
+  this pairs records and leaves one to one without the per-leaf bitmap `verify` uses. Holdings and open
+  pools are checked both ways.
+- **Position:** the `scrub` key in `Meta` (not in the root), written with the next block.
+- **Damage:** the validator writes `state/damaged` (what and where) and stops (exit 2). A restart refuses
+  with the same message until the state directory is deleted and rebuilt.
+- **Status:** `scrub: 5% passes=N phase=P last_pass_ms=… last_pass_height=… work_ms=…`; a log line at the
+  end of each pass.

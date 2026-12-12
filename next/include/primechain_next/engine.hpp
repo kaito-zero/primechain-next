@@ -274,6 +274,24 @@ public:
     // State store `verify` (design section 5; LMDB has no checksums): every tree recomputed from its records,
     // the derived tables checked against them, and the state root against the tip block's header.
     bool verifyState(std::string& error, bool block_file = false) const;  // block_file: also every frame of blocks.dat  // the snapshot encoding (tests compare it)
+    // Design section 10, the start check (constant time): the state root, from the stored tops of the four
+    // trees and the light state, against the tip block's header.
+    bool verifyTip(std::string& error) const;
+    // Design section 10, the background scrub: checks the committed state and the block file for about
+    // budget_ms, continuing where the previous call stopped. A pass covers every record (against its leaf
+    // and the index tables), every tree node (against its children) and every block frame (against its
+    // checksum). False: damage found (error says what and where). pass_done: a pass ended in this call.
+    // A persistent engine keeps its position in the store's Meta table (outside the state root), written
+    // with the next block, so a restart continues the pass.
+    struct ScrubPosition {
+        std::uint8_t phase{0};  // 0-4 ledger tables, 5 accounts, 6-9 tree nodes, 10 block frames
+        Bytes key;              // records: the next key (empty: the table's start)
+        std::uint8_t level{0};  // tree nodes: the children's level and the parent index
+        std::uint64_t index{0}; // tree nodes: the parent index; block frames: the next frame
+        std::uint64_t passes{0};
+    };
+    bool scrubStep(std::uint64_t budget_ms, bool& pass_done, std::string& error);
+    const ScrubPosition& scrubPosition() const { return scrub_; }
 
     // A3.2 N4: catch-up by block files. The stored encodings of height h (from the Store; false without
     // persistence or past the tip): its block, and the ring batch applied before it, if any.
@@ -434,6 +452,7 @@ private:
     // run or a read-only copy). Memory views just fold their changes.
     void commitState();
     bool persistent_state_{false};
+    ScrubPosition scrub_;
     Block sealBlock(const Integer& prime, const std::optional<AcceptedPrime>& accepted);
 
     Policy policy_;

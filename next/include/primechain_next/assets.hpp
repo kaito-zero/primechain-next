@@ -176,6 +176,13 @@ public:
     bool verifyRowIndex(std::string& error) const;
     // State store `verify`: balances and pools trees against their records, holdings and open pools against them.
     bool verifyState(std::string& error) const;
+    // The background scrub (state-store design section 10): checks the committed records of table t
+    // (Primes, Balances, Holdings, Pools or PoolsOpen) from key `from` on (empty: the start, where the
+    // record count is checked against the tree's leaf count), at most `limit` records: each against its
+    // leaf, and the index tables both ways. Moves `from` past the last record checked; `done` at the end.
+    // v: a committed view (StateView::committed()).
+    static bool scrubTable(const state::StateView& v, state::Table t, Bytes& from, std::uint64_t limit, bool& done,
+                           std::string& error);
     std::uint64_t rowCount() const { return row_count_; }
     std::uint64_t rowsHeight() const { return rows_height_; }   // the latest block with a row
     std::size_t rowsInMemory() const { return rows_.size(); }

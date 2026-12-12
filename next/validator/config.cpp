@@ -179,6 +179,12 @@ bool readConfig(const std::string& path, Config& out, std::string& error, bool f
         } else if (key == "catchup_apply_ms") {
             if (!parseU64(value, n) || n < 1 || n > 10000) return bad("bad catchup_apply_ms (1 ms - 10 s)");
             out.catchup_apply_ms = n;
+        } else if (key == "scrub_budget_percent") {
+            if (!parseU64(value, n) || n > 50) return bad("bad scrub_budget_percent (0 - 50)");
+            out.scrub_budget_percent = n;
+        } else if (key == "verify_on_start") {
+            if (value != "on" && value != "off") return bad("verify_on_start is on or off");
+            out.verify_on_start = value == "on";
         } else return bad("unknown key '" + key + "'");
     }
     if (!out.observer_key.empty() && !follow) {

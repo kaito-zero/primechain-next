@@ -277,6 +277,36 @@ bool Store::verifyBlocks(std::string& error) const {
     return true;
 }
 
+bool Store::verifyFrames(std::uint64_t& next, std::uint64_t limit, bool& done, std::string& error) const {
+    done = false;
+    if (next >= count_) {
+        done = true;
+        return true;
+    }
+    const int fd = ::open((dir_ + "/blocks.dat").c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        error = std::string("open blocks.dat: ") + std::strerror(errno);
+        return false;
+    }
+    std::uint64_t pos = 0;
+    bool ok = offsetOf(next, pos, error);
+    for (std::uint64_t n = 0; ok && n < limit && next < count_; ++n) {
+        bool bad = false;
+        const std::uint64_t size = pos < end_ ? frameAt(fd, pos, end_, bad) : 0;
+        std::uint64_t following = end_;
+        if (size == 0 || bad || (next + 1 < count_ && !offsetOf(next + 1, following, error)) || pos + size != following) {
+            error = "block file corrupt at frame " + std::to_string(next) + (error.empty() ? "" : ": " + error);
+            ok = false;
+            break;
+        }
+        pos = following;
+        ++next;
+    }
+    ::close(fd);
+    if (ok && next >= count_) done = true;
+    return ok;
+}
+
 bool Store::offsetOf(std::uint64_t index, std::uint64_t& offset, std::string& error) const {
     const int ifd = ::open((dir_ + "/blocks.idx").c_str(), O_RDONLY | O_CLOEXEC);
     std::uint8_t entry[8];

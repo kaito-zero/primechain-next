@@ -741,6 +741,118 @@ void persistenceTests() {
         auto e = Engine::open(bad, policy, genesis, error);
         require(e && !e->verifyState(error) && error.find("level 1") != std::string::npos, "verify finds the damaged inner node: " + error);
     }
+    {   // State store design section 10: the fast start check and the background scrub.
+        auto scrubPass = [&](Engine& e, std::string& why) {  // one full pass, in small slices
+            for (int i = 0; i < 1000000; ++i) {
+                bool done = false;
+                if (!e.scrubStep(0, done, why)) return false;
+                if (done) return true;
+            }
+            why = "the pass did not end";
+            return false;
+        };
+        auto damaged = [&](const std::string& name, const std::function<void(state::StateView&)>& change) {
+            const std::string bad = (root / name).string();
+            fs::copy(dir, bad, fs::copy_options::recursive);
+            if (change) {
+                auto backend = state::openLmdb(bad + "/state", 1ull << 30, error);
+                require(backend != nullptr, "open the copy's state: " + error);
+                state::StateView v(backend);
+                change(v);
+                v.commit();
+            }
+            return bad;
+        };
+        {   // healthy: the start check passes, a pass ends without damage and counts itself
+            auto e = Engine::open(dir, policy, genesis, error);
+            require(e && e->verifyTip(error), "start check on a healthy store: " + error);
+            require(scrubPass(*e, error) && e->scrubPosition().passes == 1 && e->scrubPosition().phase == 0,
+                    "a scrub pass over a healthy store: " + error);
+            require(scrubPass(*e, error) && e->scrubPosition().passes == 2, "a second pass: " + error);
+        }
+        {   // a balance record changed behind the trees' back: the start check cannot see it, the scrub does
+            const std::string bad = damaged("scrub-record", [&](state::StateView& v) {
+                std::optional<std::pair<Bytes, Bytes>> first;
+                v.scanPrefix(state::Table::Balances, {}, [&](const Bytes& k, const Bytes& val) {
+                    if (val.size() > 3) first.emplace(k, val);
+                    return !first;
+                });
+                require(first.has_value(), "a balance record");
+                first->second.back() ^= 0x01;
+                v.put(state::Table::Balances, first->first, first->second);
+            });
+            auto e = Engine::open(bad, policy, genesis, error);
+            require(e && e->verifyTip(error), "start check passes (the record is off the tops): " + error);
+            require(!scrubPass(*e, error) && error.find("tree 1") != std::string::npos, "the scrub finds the record: " + error);
+        }
+        {   // an inner node: found by the scrub
+            const std::string bad = damaged("scrub-inner", [&](state::StateView& v) {
+                require(state::treeSize(v, state::TreeId::Balances) > 2, "a balances tree with inner nodes");
+                Bytes key{static_cast<std::uint8_t>(state::TreeId::Balances), 1};
+                state::appendU64(key, 0);
+                auto node = v.get(state::Table::Tree, key);
+                require(node.has_value(), "inner node (1, 0)");
+                (*node)[0] ^= 0x01;
+                v.put(state::Table::Tree, key, *node);
+            });
+            auto e = Engine::open(bad, policy, genesis, error);
+            require(e && e->verifyTip(error), "start check passes (an inner node): " + error);
+            require(!scrubPass(*e, error) && error.find("level 1") != std::string::npos, "the scrub finds the inner node: " + error);
+        }
+        {   // a tree's top node: refused by the start check
+            const std::string bad = damaged("scrub-top", [&](state::StateView& v) {
+                std::uint64_t width = state::treeSize(v, state::TreeId::Balances);
+                std::uint8_t level = 0;
+                for (; width > 1; ++level) width = (width + 1) / 2;
+                Bytes key{static_cast<std::uint8_t>(state::TreeId::Balances), level};
+                state::appendU64(key, 0);
+                auto node = v.get(state::Table::Tree, key);
+                require(node.has_value(), "the top node");
+                (*node)[5] ^= 0x01;
+                v.put(state::Table::Tree, key, *node);
+            });
+            auto e = Engine::open(bad, policy, genesis, error);
+            require(e && !e->verifyTip(error) && error.find("state root") != std::string::npos, "start check refuses a damaged top: " + error);
+        }
+        {   // an index entry without its record (holdings), and an open-pool entry without a pool
+            const std::string bad = damaged("scrub-holding", [&](state::StateView& v) {
+                Bytes key{3, 'z', 'z', 'z'};
+                state::appendU64(key, 0);
+                key.push_back(1);
+                key.push_back(7);
+                for (int i = 0; i < 4; ++i) key.push_back(0);
+                v.put(state::Table::Holdings, key, {});
+            });
+            auto e = Engine::open(bad, policy, genesis, error);
+            require(e && !scrubPass(*e, error) && error.find("holdings") != std::string::npos, "the scrub finds a stray holding: " + error);
+            require(!e->verifyState(error), "verify finds it too");
+            const std::string bad2 = damaged("scrub-pool", [&](state::StateView& v) {
+                Bytes key;
+                state::appendU64(key, 0);
+                key.push_back(2);  // q = 65521: no pool on this short chain
+                key.push_back(0xff);
+                key.push_back(0xf1);
+                for (int i = 0; i < 4; ++i) key.push_back(0);
+                v.put(state::Table::PoolsOpen, key, {});
+            });
+            auto e2 = Engine::open(bad2, policy, genesis, error);
+            require(e2 && !scrubPass(*e2, error) && error.find("open pools") != std::string::npos, "the scrub finds a stray open pool: " + error);
+        }
+        {   // a damaged early block frame: opening trusts the index (it checks the last frame), the scrub reads them all
+            const std::string bad = damaged("scrub-frame", nullptr);
+            Bytes idx;
+            {
+                std::ifstream in(bad + "/blocks.idx", std::ios::binary);
+                idx.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+            std::uint64_t offset = 0;
+            for (int i = 7; i >= 0; --i) offset = (offset << 8) | idx.at(8 * 3 + static_cast<std::size_t>(i));  // frame 3
+            flipByte(bad + "/blocks.dat", offset + 20);
+            auto e = Engine::open(bad, policy, genesis, error);
+            require(e && e->verifyTip(error), "opens (frame 3 is not read): " + error);
+            require(!scrubPass(*e, error) && error.find("frame 3") != std::string::npos, "the scrub finds the damaged frame: " + error);
+        }
+    }
     {   // A damaged length field in an early block frame is refused, and nothing is cut (finding 5).
         const std::string bad = (root / "length").string();
         fs::copy(dir, bad, fs::copy_options::recursive);

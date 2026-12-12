@@ -107,22 +107,33 @@ void logLine(const std::string& text) {
     std::cerr << stamp << ms << " " << text << std::endl;
 }
 
-// State store `verify` at every start (design section 5: LMDB has no checksums). It reads the whole state
-// once: at testnet sizes milliseconds; at large sizes this should run only after an unclean stop.
-bool verifyAtStart(const Engine& e, std::string& error) {
+// State store design section 10. The start check is constant time (the state root from the stored tree tops
+// against the tip block); the whole store is checked by the background scrub, and by `verify` on demand
+// (or at every start with verify_on_start). A scrub that found damage leaves a marker in the state
+// directory, so a restart refuses until the state is rebuilt.
+std::string damageMarker(const std::string& chain) { return chain + "/state/damaged"; }
+constexpr const char* kRebuild = " (stop, delete the chain's state directory, and start again: it is rebuilt from the block file)";
+
+bool verifyAtStart(const Engine& e, const std::string& chain, bool full, std::string& error) {
     const std::uint64_t t0 = nowMs();
+    if (std::ifstream marker(damageMarker(chain)); marker) {
+        std::string what;
+        std::getline(marker, what);
+        error = "the background scrub found damage in the state store: " + what + kRebuild;
+        return false;
+    }
     bool ok = false;
     try {
-        ok = e.verifyState(error);
+        ok = full ? e.verifyState(error) : e.verifyTip(error);
     } catch (const std::exception& ex) {  // a damaged record throws while it is read
         error = ex.what();
     }
     if (!ok) {
-        error = "state store check failed at height " + std::to_string(e.height()) + ": " + error +
-                " (stop, delete the chain's state directory, and start again: it is rebuilt from the block file)";
+        error = "state store check failed at height " + std::to_string(e.height()) + ": " + error + kRebuild;
         return false;
     }
-    logLine("state store verified at height " + std::to_string(e.height()) + " in " + std::to_string(nowMs() - t0) + " ms");
+    logLine(std::string("state store ") + (full ? "verified in full" : "start check passed") + " at height " +
+            std::to_string(e.height()) + " in " + std::to_string(nowMs() - t0) + " ms");
     return true;
 }
 
@@ -419,6 +430,13 @@ private:
     int listen_fd_{-1}, control_fd_{-1}, lock_fd_{-1};
     std::string control_path_;
     bool stop_{false};
+    // State store design section 10: the background scrub, in slices between the loop's other work.
+    void scrubTick(std::uint64_t now);
+    std::uint64_t scrub_next_{0};
+    std::uint64_t scrub_pass_started_{0};   // ms (monotonic)
+    std::uint64_t scrub_last_pass_ms_{0};   // how long the last full pass took
+    std::uint64_t scrub_last_pass_height_{0};
+    std::uint64_t scrub_work_ms_{0};        // time spent scrubbing since start
     std::optional<consensus::InstanceId> logged_;
     std::uint64_t decided_{0}, refused_frames_{0}, refused_handshakes_{0}, links_up_{0};
     std::uint64_t started_{0};
@@ -665,7 +683,7 @@ bool Daemon::startup(std::string& error) {
             error = std::string(ex.what()) + " (stop, delete the chain's state directory, and start again: it is rebuilt from the block file)";
         }
         if (!engine) { error = "cannot open the chain store: " + error; return false; }
-        if (!verifyAtStart(*engine, error)) return false;
+        if (!verifyAtStart(*engine, chain, config_.verify_on_start, error)) return false;
         engine_.emplace(std::move(*engine));
         mode_ = Mode::Follow;
         if (config_.index && !finishIndex(error)) return false;
@@ -699,7 +717,7 @@ bool Daemon::startup(std::string& error) {
         error = std::string(ex.what()) + " (stop, delete the chain's state directory, and start again: it is rebuilt from the block file)";
     }
     if (!engine) { error = "cannot open the chain store: " + error; return false; }
-    if (!verifyAtStart(*engine, error)) return false;
+    if (!verifyAtStart(*engine, chain, config_.verify_on_start, error)) return false;
     if (has_marker_) {
         // A3.2 N4: a catch-up was under way. The Store is ahead of the consensus state, which is kept (valid
         // up to the marker's fork height): catch up first, then join consensus.
@@ -2390,7 +2408,11 @@ std::string Daemon::statusText() const {
       << "rss_anon_kb: " << rssKb("RssAnon:") << "\n"   // the program's own memory
       << "rss_file_kb: " << rssKb("RssFile:") << "\n"   // mapped files (the state store's pages): given back under pressure
       << "peak_rss_kb: " << rssKb("VmHWM:") << "\n"
-      << "uptime_ms: " << nowMs() - started_ << "\n";
+      << "uptime_ms: " << nowMs() - started_ << "\n"
+      << "scrub: " << (config_.scrub_budget_percent ? std::to_string(config_.scrub_budget_percent) + "%" : std::string("off"))
+      << " passes=" << e.scrubPosition().passes << " phase=" << int(e.scrubPosition().phase)
+      << " last_pass_ms=" << scrub_last_pass_ms_ << " last_pass_height=" << scrub_last_pass_height_
+      << " work_ms=" << scrub_work_ms_ << "\n";
     std::size_t ready = 0;
     for (const auto& l : links_) {
         if (l->dead) continue;
@@ -2779,6 +2801,39 @@ void Daemon::serveControl(ControlClient& c) {
     c.fd = -1;
 }
 
+// ---------------------------------------------------------------- the background scrub
+
+// State store design section 10: one slice of at most 10 ms, then a pause so the scrub uses at most
+// scrub_budget_percent of one core. Not while a consensus deadline is due (it goes first). Damage stops
+// the validator (fail-stop, as D19): a marker in the state directory keeps it from starting on that state.
+void Daemon::scrubTick(std::uint64_t now) {
+    if (node_)
+        if (const auto d = node_->nextDeadline(); d && *d <= now) return;
+    constexpr std::uint64_t kSliceMs = 10;
+    Engine& e = engine();
+    if (scrub_pass_started_ == 0) scrub_pass_started_ = now;
+    bool pass_done = false;
+    std::string error;
+    const bool ok = e.scrubStep(kSliceMs, pass_done, error);
+    const std::uint64_t used = nowMs() - now;
+    scrub_work_ms_ += used;
+    if (!ok) {
+        const std::string what = "phase " + std::to_string(e.scrubPosition().phase) + ": " + error;
+        std::ofstream(damageMarker(chain_dir_)) << what << "\n";
+        throw std::runtime_error("state store scrub found damage at height " + std::to_string(e.height()) + ": " + what + kRebuild);
+    }
+    if (pass_done) {
+        scrub_last_pass_ms_ = now - scrub_pass_started_;
+        scrub_last_pass_height_ = e.height();
+        scrub_pass_started_ = 0;
+        logLine("state store scrub pass " + std::to_string(e.scrubPosition().passes) + " done at height " +
+                std::to_string(e.height()) + " in " + std::to_string(scrub_last_pass_ms_ / 1000) + " s (" +
+                std::to_string(scrub_work_ms_) + " ms of work since start)");
+    }
+    const std::uint64_t pct = config_.scrub_budget_percent;
+    scrub_next_ = nowMs() + std::max<std::uint64_t>(used, 1) * (100 - pct) / pct;
+}
+
 // ---------------------------------------------------------------- the loop
 
 void Daemon::loop() {
@@ -2794,6 +2849,7 @@ void Daemon::loop() {
             }
             if (config_.dev_miner && now >= next_mine_) mine(now);
         }
+        if (config_.scrub_budget_percent > 0 && now >= scrub_next_) scrubTick(now);
         // A3.2 N4: a validator in consensus watches its block peers' heights; one catching up joins once
         // nobody is ahead; a follower keeps its upstream connection.
         if (mode_ == Mode::Consensus) watchPeers(now);
@@ -2842,6 +2898,7 @@ void Daemon::loop() {
             if (const auto d = node_->nextDeadline()) wake = std::min(wake, *d);
         if (public_queue_items_ > 0) wake = now;  // submissions wait for their check
         if (config_.dev_miner && node_) wake = std::min(wake, next_mine_);
+        if (config_.scrub_budget_percent > 0) wake = std::min(wake, std::max(scrub_next_, now));
         for (const auto& d : dials_)
             if (!d.active && key_id_ < d.peer.key_id) wake = std::min(wake, d.next_attempt);
         for (const auto& [id, bc] : blocks_)
