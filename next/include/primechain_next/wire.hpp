@@ -78,8 +78,9 @@ enum class Type : std::uint8_t {
     QueryRefused = 64,
     NotesRequest = 65,  // M2: the open notes of an address, or one note
     BanksRequest = 66,  // M3: the banks, an address's deposits and redemptions
+    RingsRequest = 67,  // T4: the open rings (number, D, payee, mined up to)
 };
-constexpr std::uint8_t kFirstQueryType = 53, kLastQueryType = 66;
+constexpr std::uint8_t kFirstQueryType = 53, kLastQueryType = 67;
 
 // Where a type is accepted (rule 7), as a bit set. A frame of a type not allowed on the side it
 // arrived on is refused from its header.

@@ -82,6 +82,7 @@ const std::vector<TypeInfo> kTypes = {
     {Type::QueryRefused, "QUERY_REFUSED", kLocalQuery, LimitSource::Fixed, kQueryRefusedBytes},
     {Type::NotesRequest, "NOTES_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
     {Type::BanksRequest, "BANKS_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
+    {Type::RingsRequest, "RINGS_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
 };
 
 std::uint32_t clamp32(u128 v) { return v > 0xffffffffu ? 0xffffffffu : static_cast<std::uint32_t>(v); }

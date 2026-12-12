@@ -13,6 +13,10 @@
 #include "primechain_next/keys.hpp"
 #include "primechain_next/keyfile.hpp"
 #include "primechain_next/merkle.hpp"
+#include "primechain_next/rings.hpp"
+#include "../bench/quadratic_fields.hpp"
+
+#include <sys/random.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -80,6 +84,14 @@ int usage() {
                  "                                        sign a priced issue or endorsement as the holder, and send\n"
                  "  notes --query PATH --network ID [--key FILE | --address A | --note ID] [--after ID] [--json]\n"
                  "                                        open notes you issued, hold or answer for, with what is due\n"
+                 "  rings (T4):\n"
+                 "  rings --query PATH --network ID          the open rings: number, D, payee, mined up to\n"
+                 "  ring-open --network ID --connect HOST:PORT --query PATH --key FILE --d D --vectors FILE\n"
+                 "           [--deposit X (0.1)] [--yes]   commit to the ring of discriminant D (certificate from\n"
+                 "                                        the vectors file), then reveal it once the commit is in a\n"
+                 "                                        block; waits until the ring opens (rerun to resume)\n"
+                 "  ring-payee --network ID --connect HOST:PORT --key FILE --ring N --to ADDR [--fee X] [--yes]\n"
+                 "                                        as the ring's payee, name the next payee\n"
                  "  banks (M3; a deposit is a send to the bank's deposit address):\n"
                  "  bank-found --network ID --connect HOST:PORT --key FILE --founders YOU:X[,ADDR:X...]\n"
                  "           --deposit ADDR[,ADDR] --operations ADDR[,ADDR] [--name N] --out FILE [--fee X] [--yes]\n"
@@ -1698,6 +1710,207 @@ int bankCommand(BankKind kind) {
 }
 
 // A co-signer of a founding signs the file; the last one sends it.
+
+// ---------------------------------------------------------------- rings (T4)
+
+std::optional<query::RingsAnswer> askRings(std::uint64_t after, std::string& error) {
+    if (opt("query").empty()) { error = "needs --query PATH (the follower's query.sock)"; return std::nullopt; }
+    bool refused = false;
+    query::RingsRequest q;
+    q.after = after;
+    const auto ans = ask(opt("query"), opt("network"), q, error, refused);
+    const auto* a = ans ? std::get_if<query::RingsAnswer>(&*ans) : nullptr;
+    if (!a) {
+        if (error.empty()) error = "unexpected answer";
+        return std::nullopt;
+    }
+    return *a;
+}
+
+std::vector<query::RingInfo> allRings(std::uint64_t& height, std::string& error) {
+    std::vector<query::RingInfo> out;
+    for (std::uint64_t after = 0;;) {
+        const auto a = askRings(after, error);
+        if (!a) return {};
+        height = a->height;
+        out.insert(out.end(), a->rings.begin(), a->rings.end());
+        if (!a->more || a->rings.empty()) return out;
+        after = a->rings.back().number;
+    }
+}
+
+int ringsList() {
+    std::string error;
+    std::uint64_t height = 0;
+    const auto rings = allRings(height, error);
+    if (!error.empty()) { std::cerr << "rings: " << error << "\n"; return 2; }
+    std::cout << "height " << height << ": " << rings.size() << " ring(s)\n";
+    for (const auto& r : rings)
+        std::cout << "ring " << r.number << "  D=" << r.d.get_str() << "  opened " << r.opened << "  mined up to "
+                  << (r.frontier == 0 ? std::string("-") : r.frontier.get_str()) << (r.paused ? "  PAUSED" : "") << "\n  payee "
+                  << r.payee << (r.payee == r.founder ? " (founder)" : "  founder " + r.founder) << "\n  id " << hex(r.ring_id) << "\n";
+    return 0;
+}
+
+// State of an opening in progress, so a rerun resumes it: ~/.primechain-next/ring-open-<network>-<D>.
+std::string ringOpenPath(const std::string& d) {
+    const char* home = std::getenv("HOME");
+    return std::string(home ? home : ".") + "/.primechain-next/ring-open-" + opt("network") + "-" + d;
+}
+
+int ringOpen() {
+    std::string error;
+    KeyPair k;
+    if (!loadKey(opt("key"), opt("passphrase-file"), k, error)) { std::cerr << "ring-open: " << error << "\n"; return 1; }
+    const Address me = addressOfKey(k.public_key);
+    if (opt("d").empty() || opt("vectors").empty() || opt("query").empty()) {
+        std::cerr << "ring-open: needs --d D, --vectors FILE and --query PATH\n";
+        return 64;
+    }
+    std::optional<bench::Field> field;
+    try {
+        for (auto& f : bench::loadFields(opt("vectors"), 1u << 20))
+            if (f.D == Integer(opt("d"))) field = std::move(f);
+    } catch (const std::exception& ex) {
+        std::cerr << "ring-open: " << ex.what() << "\n";
+        return 1;
+    }
+    if (!field) { std::cerr << "ring-open: no certificate for D = " << opt("d") << " in " << opt("vectors") << "\n"; return 1; }
+    std::uint64_t height = 0;
+    for (const auto& r : allRings(height, error))
+        if (r.ring_id == field->id) {
+            std::cout << "ring-open: D = " << opt("d") << " is already ring " << r.number << " (payee " << r.payee << ")\n";
+            return r.founder == me ? 0 : 1;
+        }
+    if (!error.empty()) { std::cerr << "ring-open: " << error << "\n"; return 2; }
+    Connection conn(opt("network"));
+    if (!connect(conn, error)) { std::cerr << "ring-open: " << error << "\n"; return 2; }
+    // Resume: the salt and the commit already sent, if any.
+    const std::string state_path = ringOpenPath(opt("d"));
+    Bytes salt;
+    Hash256 commit_hash{};
+    RingCommit c;
+    {
+        std::ifstream in(state_path);
+        std::string salt_hex, commit_hex;
+        if (in >> salt_hex >> commit_hex) {
+            Bytes raw;
+            if (unhex(salt_hex, salt) && unhex(commit_hex, raw) && decode(raw, c, Limits{}, error)) commit_hash = sha3(raw);
+            else salt.clear();
+        }
+    }
+    if (salt.empty()) {
+        Amount deposit = Amount::fromRaw(100000), fee;
+        if (!opt("deposit").empty() && !parseAmount(opt("deposit"), deposit, error)) { std::cerr << "ring-open: bad --deposit\n"; return 64; }
+        if (!feeArg(fee, error)) { std::cerr << "ring-open: " << error << "\n"; return 64; }
+        const auto a = conn.account(me, 10, error);
+        if (!a) { std::cerr << "ring-open: " << error << "\n"; return 2; }
+        const Amount need = *deposit.add(fee);
+        const wire::AccountHolding* best = nullptr;
+        for (const auto& h : a->holdings)
+            if (h.ring == 0 && !(h.amount < need) && (!best || best->amount < h.amount)) best = &h;
+        if (!best) { std::cerr << "ring-open: no main-chain prime holding covers the deposit and fee (" << primeText(need) << " P)\n"; return 1; }
+        salt.assign(kRingSaltBytes, 0);
+        if (::getrandom(salt.data(), salt.size(), 0) != static_cast<ssize_t>(salt.size())) { std::cerr << "ring-open: no randomness\n"; return 1; }
+        c.network_id = opt("network");
+        c.discoverer = me;
+        c.commitment = ringCommitment(c.network_id, me, salt, certificateHash(kQuadraticCertificateType, kVersion1, field->certificate));
+        c.deposit_asset = best->asset;
+        c.deposit = deposit;
+        c.nonce = freeNonces(*a, readSentLog(), 1).at(0);
+        if (!a->key_registered) c.public_key = k.public_key;
+        auto sig = signWithKey(k.secret_key, ringCommitSigningPayload(c), error);
+        if (!sig) { std::cerr << "ring-open: " << error << "\n"; return 1; }
+        c.signature = *sig;
+        std::cout << "ring-open: commit to D = " << opt("d") << " (certificate " << field->certificate.size() << " bytes), deposit "
+                  << primeText(deposit) << " P of p" << best->asset.get_str() << ", refunded when the reveal is valid\n";
+        if (!confirm("ring-open")) return 1;
+        std::filesystem::create_directories(std::filesystem::path(state_path).parent_path());
+        {
+            std::ofstream out(state_path, std::ios::trunc);
+            out << hex(salt) << " " << hex(encode(c)) << "\n";
+            if (!out.flush()) { std::cerr << "ring-open: cannot write " << state_path << "\n"; return 1; }
+        }
+        commit_hash = sha3(encode(c));
+        appendSentLog("tx " + hex(commit_hash) + " " + std::to_string(c.nonce) + " " + std::to_string(std::time(nullptr)) + " ring-commit 0 " +
+                          c.deposit_asset.get_str() + "\n", error);
+        const auto r = conn.submit(c, 10, error);
+        if (!r || r->code != wire::ResultCode::Accepted) {
+            std::cerr << "ring-open: commit " << (r ? std::string(resultName(r->code)) + " " + r->reason : error) << "\n";
+            std::filesystem::remove(state_path);
+            return 1;
+        }
+        std::cout << "commit sent: " << hex(commit_hash) << "\n";
+    } else {
+        std::cout << "ring-open: resuming the commit " << hex(commit_hash) << "\n";
+    }
+    // Wait for the commit to be in a block, then reveal it.
+    query::ItemAnswer item;
+    for (int i = 0;; ++i) {
+        bool refused = false;
+        std::string why;
+        query::ItemRequest q;
+        q.hash = commit_hash;
+        const auto ans = ask(opt("query"), opt("network"), q, why, refused);
+        if (const auto* a = ans ? std::get_if<query::ItemAnswer>(&*ans) : nullptr) {
+            item = *a;
+            break;
+        }
+        if (i > 200) { std::cerr << "ring-open: the commit is not in a block after 10 minutes; rerun to keep waiting\n"; return 1; }
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+    }
+    std::cout << "commit in block " << item.height << " (position " << item.position << ")\n";
+    RingReveal v;
+    v.commit_height = item.height;
+    v.commit_index = item.position;
+    v.salt = salt;
+    v.certificate_type = kQuadraticCertificateType;
+    v.certificate = field->certificate;
+    const auto r = conn.submit(v, 10, error);
+    if (!r) { std::cerr << "ring-open: reveal: " << error << "\n"; return 2; }
+    std::cout << "reveal: " << resultName(r->code) << (r->reason.empty() ? "" : " (" + r->reason + ")") << "\n";
+    if (r->code != wire::ResultCode::Accepted && r->reason.find("already") == std::string::npos) return 1;
+    for (int i = 0; i < 200; ++i) {
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        for (const auto& ring : allRings(height, error))
+            if (ring.ring_id == field->id) {
+                std::cout << "ring " << ring.number << " opened in block " << ring.opened << ": D = " << ring.d.get_str() << ", payee "
+                          << ring.payee << (ring.founder == me ? " (you)" : " (another discoverer came first)") << "\n";
+                std::filesystem::remove(state_path);
+                return ring.founder == me ? 0 : 1;
+            }
+    }
+    std::cerr << "ring-open: revealed but not open yet (earlier commits may still be waiting); rerun to check\n";
+    return 1;
+}
+
+int ringPayee() {
+    std::string error;
+    KeyPair k;
+    if (!loadKey(opt("key"), opt("passphrase-file"), k, error)) { std::cerr << "ring-payee: " << error << "\n"; return 1; }
+    const Address me = addressOfKey(k.public_key);
+    if (opt("ring").empty() || opt("to").empty()) { std::cerr << "ring-payee: needs --ring N and --to ADDR\n"; return 64; }
+    Connection conn(opt("network"));
+    if (!connect(conn, error)) { std::cerr << "ring-payee: " << error << "\n"; return 2; }
+    const auto a = conn.account(me, 10, error);
+    if (!a) { std::cerr << "ring-payee: " << error << "\n"; return 2; }
+    RingPayee p;
+    p.network_id = opt("network");
+    p.ring = std::stoull(opt("ring"));
+    p.payee = opt("to");
+    p.nonce = freeNonces(*a, readSentLog(), 1).at(0);
+    if (!a->key_registered) p.public_key = k.public_key;
+    auto sig = signWithKey(k.secret_key, ringPayeeSigningPayload(p), error);
+    if (!sig) { std::cerr << "ring-payee: " << error << "\n"; return 1; }
+    p.signature = *sig;
+    std::cout << "ring-payee: ring " << p.ring << " pays " << p.payee << " from the next block\n";
+    if (!confirm("ring-payee")) return 1;
+    const auto r = conn.submit(p, 10, error);
+    if (!r) { std::cerr << "ring-payee: " << error << "\n"; return 2; }
+    std::cout << hex(sha3(encode(p))) << ": " << resultName(r->code) << (r->reason.empty() ? "" : " (" + r->reason + ")") << "\n";
+    return r->code == wire::ResultCode::Accepted ? 0 : 1;
+}
+
 int bankCosign() {
     std::string error;
     KeyPair k;
@@ -2044,6 +2257,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "banks") return banksList();
+        if (command == "rings") return ringsList();
         if (command == "notes") {
             if (opt("query").empty() || opt("network").empty()) {
                 std::cerr << "notes: needs --query PATH (the follower's query.sock) and --network ID\n";
@@ -2085,6 +2299,8 @@ int main(int argc, char** argv) {
             return fxCommand(command);
         if (command == "fx-orders") return fxOrders();
         if (command == "bank-cosign") return bankCosign();
+        if (command == "ring-open") return ringOpen();
+        if (command == "ring-payee") return ringPayee();
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         return 2;

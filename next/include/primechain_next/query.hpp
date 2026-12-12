@@ -171,10 +171,16 @@ struct BanksRequest {
     Hash256 redemption{};
     bool operator==(const BanksRequest&) const = default;
 };
+// T4 (type 67): the rings by number, after `after` (0: from the first), at most kDefaultPage per page.
+struct RingsRequest {
+    std::uint64_t after{0};
+    bool operator==(const RingsRequest&) const = default;
+};
 // In type order: alternative i is type 53 + i for i <= 9; NotesRequest (alternative 10) is type 65,
-// BanksRequest (alternative 11) type 66.
+// BanksRequest (alternative 11) type 66, RingsRequest (12) type 67.
 using Request = std::variant<HistoryRequest, ItemRequest, BlockRequest, LatestRequest, RewardsRequest, PoolRequest,
-                             FactorRequest, PrattRequest, ValidatorsRequest, StatusRequest, NotesRequest, BanksRequest>;
+                             FactorRequest, PrattRequest, ValidatorsRequest, StatusRequest, NotesRequest, BanksRequest,
+                             RingsRequest>;
 wire::Type typeOf(const Request& request);
 bool isRequestType(std::uint8_t type);
 Bytes encodeRequest(const Request& request);
@@ -358,9 +364,27 @@ struct BanksAnswer {
     std::vector<FxLockEntry> fx_locks;          // open locked FX trades of the banks listed (at most a page)
     bool operator==(const BanksAnswer&) const = default;
 };
-// In the order of the requests: alternative i answers type 53 + i (NotesAnswer: 65, BanksAnswer: 66).
+struct RingInfo {
+    std::uint64_t number{0};
+    Hash256 ring_id{};
+    Integer d;                  // the discriminant (negative for imaginary rings)
+    Address founder;
+    Address payee;              // at the answer's height
+    std::uint64_t opened{0};
+    Integer frontier;           // the last main-chain prime with a row (0: none yet)
+    bool paused{false};
+    bool operator==(const RingInfo&) const = default;
+};
+struct RingsAnswer {
+    std::uint64_t height{0};
+    std::uint64_t open_commits{0};  // commits not settled yet
+    std::vector<RingInfo> rings;    // by number
+    bool more{false};               // more: ask again with after = the last number
+    bool operator==(const RingsAnswer&) const = default;
+};
+// In the order of the requests: alternative i answers type 53 + i (NotesAnswer: 65, BanksAnswer: 66, RingsAnswer: 67).
 using Answer = std::variant<HistoryAnswer, ItemAnswer, BlockAnswer, LatestAnswer, RewardsAnswer, PoolAnswer, FactorAnswer,
-                            PrattAnswer, ValidatorsAnswer, StatusAnswer, NotesAnswer, BanksAnswer>;
+                            PrattAnswer, ValidatorsAnswer, StatusAnswer, NotesAnswer, BanksAnswer, RingsAnswer>;
 wire::Type requestTypeOf(const Answer& answer);
 Bytes encodeAnswer(const Answer& answer);  // the QUERY_ANSWER body: the request's type, then the answer
 bool decodeAnswer(const Bytes& body, Answer& out, std::string& error);

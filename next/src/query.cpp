@@ -138,6 +138,7 @@ struct RequestWriter {
         w.hash(q.after);
         w.hash(q.redemption);
     }
+    void operator()(const RingsRequest& q) const { w.varint(q.after); }
 };
 
 // ---------------------------------------------------------------- answers
@@ -243,6 +244,23 @@ struct AnswerWriter {
         w.varint(a.height);
         w.varint(a.notes.size());
         for (const auto& e : a.notes) encode(w, e.id, e.note);
+        w.u8(a.more ? 1 : 0);
+    }
+    void operator()(const RingsAnswer& a) const {
+        w.varint(a.height);
+        w.varint(a.open_commits);
+        w.varint(a.rings.size());
+        for (const auto& x : a.rings) {
+            w.varint(x.number);
+            w.hash(x.ring_id);
+            w.u8(x.d < 0 ? 1 : 0);
+            w.integer(x.d < 0 ? Integer(-x.d) : x.d);
+            w.text(x.founder);
+            w.text(x.payee);
+            w.varint(x.opened);
+            w.integer(x.frontier);
+            w.u8(x.paused ? 1 : 0);
+        }
         w.u8(a.more ? 1 : 0);
     }
     void operator()(const BanksAnswer& a) const {
@@ -559,6 +577,24 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         out = std::move(a);
         return true;
     }
+    case 12: {
+        RingsAnswer a;
+        std::uint64_t n = 0;
+        if (!r.varint(a.height) || !r.varint(a.open_commits) || !readCount(r, n) || n > kMaxPage) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            RingInfo x;
+            std::uint8_t negative = 0;
+            if (!r.varint(x.number) || !r.hash(x.ring_id) || !r.u8(negative) || negative > 1 || !r.integer(x.d) ||
+                !r.text(x.founder, kMaxText) || !r.text(x.payee, kMaxText) || !r.varint(x.opened) || !r.integer(x.frontier) ||
+                !readFlag(r, x.paused))
+                return false;
+            if (negative) x.d = -x.d;
+            a.rings.push_back(std::move(x));
+        }
+        if (!readFlag(r, a.more)) return false;
+        out = std::move(a);
+        return true;
+    }
     }
     return false;
 }
@@ -693,11 +729,13 @@ namespace {
 wire::Type typeAt(std::size_t index) {
     if (index == 10) return wire::Type::NotesRequest;
     if (index == 11) return wire::Type::BanksRequest;
+    if (index == 12) return wire::Type::RingsRequest;
     return static_cast<wire::Type>(wire::kFirstQueryType + index);
 }
 int indexOfType(std::uint8_t type) {
     if (type == static_cast<std::uint8_t>(wire::Type::NotesRequest)) return 10;
     if (type == static_cast<std::uint8_t>(wire::Type::BanksRequest)) return 11;
+    if (type == static_cast<std::uint8_t>(wire::Type::RingsRequest)) return 12;
     if (type >= wire::kFirstQueryType && type <= static_cast<std::uint8_t>(wire::Type::QueryStatusRequest))
         return type - wire::kFirstQueryType;
     return -1;
@@ -791,6 +829,12 @@ bool decodeRequest(wire::Type type, const Bytes& body, Request& out, std::string
         BanksRequest q;
         ok = r.hash(q.bank) && r.text(q.address, kMaxText) && r.hash(q.after) && r.hash(q.redemption);
         if (ok) out = std::move(q);
+        break;
+    }
+    case 12: {
+        RingsRequest q;
+        ok = r.varint(q.after);
+        if (ok) out = q;
         break;
     }
     default: break;

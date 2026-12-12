@@ -507,6 +507,35 @@ bool answerNotes(const QueryEnv& env, const query::NotesRequest& q, Answer& out,
     return true;
 }
 
+bool answerRings(const QueryEnv& env, const query::RingsRequest& q, Answer& out, std::string&) {
+    const Engine& engine = *env.engine;
+    const RingRegistry& reg = engine.rings();
+    query::RingsAnswer a;
+    a.height = engine.height();
+    for (const auto& [key, c] : reg.commits()) a.open_commits += 1;
+    for (auto it = reg.rings().upper_bound(q.after); it != reg.rings().end(); ++it) {
+        if (a.rings.size() >= query::kDefaultPage) {
+            a.more = true;
+            break;
+        }
+        const RingEntry& r = it->second;
+        query::RingInfo x;
+        x.number = r.number;
+        x.ring_id = r.ring_id;
+        x.d = r.d;
+        x.founder = r.founder;
+        x.payee = r.founder;
+        for (const auto& [from, who] : r.payees)
+            if (from <= a.height + 1) x.payee = who;  // the payee for the next block
+        x.opened = r.opened;
+        x.frontier = r.frontier;
+        x.paused = r.paused;
+        a.rings.push_back(std::move(x));
+    }
+    out = std::move(a);
+    return true;
+}
+
 bool answerBanks(const QueryEnv& env, const query::BanksRequest& q, Answer& out, std::string& reason) {
     const Engine& engine = *env.engine;
     const BankTable& t = engine.banks();
@@ -616,6 +645,7 @@ bool answerQuery(const QueryEnv& env, const query::Request& request, Answer& out
     if (const auto* q = std::get_if<query::ValidatorsRequest>(&request)) return answerValidators(env, *q, out, reason);
     if (const auto* q = std::get_if<query::NotesRequest>(&request)) return answerNotes(env, *q, out, reason);
     if (const auto* q = std::get_if<query::BanksRequest>(&request)) return answerBanks(env, *q, out, reason);
+    if (const auto* q = std::get_if<query::RingsRequest>(&request)) return answerRings(env, *q, out, reason);
     return answerStatus(env, out);
 }
 

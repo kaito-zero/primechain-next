@@ -12,10 +12,16 @@
 #include "primechain_next/keys.hpp"
 #include "primechain_next/keyfile.hpp"
 #include "primechain_next/mining.hpp"
+#include "primechain_next/parameters.hpp"
+#include "primechain_next/rings.hpp"
+#include "../bench/quadratic_fields.hpp"
 
 #include <csignal>
 #include <iostream>
 #include <map>
+#include <set>
+#include <sstream>
+#include <algorithm>
 #include <thread>
 
 using namespace primechain::next;
@@ -34,7 +40,11 @@ int usage() {
                  "  mine --network ID --key FILE --connect HOST:PORT [--connect HOST:PORT ...]\n"
                  "       [--bind ADDR] [--chunk N (1,000)] [--period-ms MS (200)] [--seconds S] [--height H]\n"
                  "       [--passphrase-file FILE]       for a locked key file (else PRIMECHAIN_NEXT_WALLET_PASSPHRASE)\n"
-                 "                                        mine ranges and primes, submitting on the public port\n";
+                 "                                        mine ranges and primes, submitting on the public port\n"
+                 "  ring-mine --network ID --key FILE --connect HOST:PORT --query PATH --vectors FILE\n"
+                 "       [--rings N,M,...] [--period-ms MS (3,000)] [--seconds S] [--passphrase-file FILE]\n"
+                 "                                        mine the open rings (T4): rows up to the chain frontier,\n"
+                 "                                        certificates and units from the vectors file\n";
     return 64;
 }
 
@@ -152,6 +162,123 @@ int mine(const Args& a) {
     return 0;
 }
 
+
+// T4: ring mining. For each open ring whose certificate is in the vectors file, the rows after the ring's
+// last mined prime, up to the chain frontier, in segments (R7) with the generators of the paid rows (R10),
+// signed in one RING_WORK. A work in flight is not sent again until the ring advances or a minute passes.
+std::uint64_t paramStart(Param id) { return static_cast<std::uint64_t>(findParam(static_cast<std::uint32_t>(id))->start); }
+
+int ringMine(const Args& a) {
+    const std::string network = a.options.count("network") ? a.options.at("network") : "";
+    const std::string key_path = a.options.count("key") ? a.options.at("key") : "";
+    const std::string query_path = a.options.count("query") ? a.options.at("query") : "";
+    const std::string vectors = a.options.count("vectors") ? a.options.at("vectors") : "";
+    if (network.empty() || key_path.empty() || a.connect.empty() || query_path.empty() || vectors.empty()) return usage();
+    std::string error;
+    KeyPair key;
+    const std::string pass_file = a.options.count("passphrase-file") ? a.options.at("passphrase-file") : "";
+    if (!loadKey(key_path, pass_file, key, error, true)) { std::cerr << "ring-mine: " << error << "\n"; return 1; }
+    std::set<std::uint64_t> only;
+    if (a.options.count("rings")) {
+        std::stringstream in(a.options.at("rings"));
+        for (std::string x; std::getline(in, x, ',');) only.insert(std::stoull(x));
+    }
+    std::map<Hash256, bench::Field> fields;  // by ring ID
+    for (auto& f : bench::loadFields(vectors, 1u << 20)) fields.emplace(f.id, std::move(f));
+    std::set<Hash256> tabled;
+    const std::uint64_t period = number(a, "period-ms", 3000);
+    const double deadline = a.options.count("seconds") ? seconds() + static_cast<double>(number(a, "seconds", 0)) : 0;
+    const std::uint64_t paid_limit = paramStart(Param::SegmentPaidRows), inert_limit = paramStart(Param::SegmentInertRows);
+    const std::uint64_t per_sig = paramStart(Param::SegmentsPerSignature);
+    const std::size_t max_bytes = static_cast<std::size_t>(paramStart(Param::MiningMessageBytes));
+    const Address address = addressOfKey(key.public_key);
+    std::cout << "ring miner " << address << " network " << network << ", " << fields.size() << " certificates" << std::endl;
+    Endpoint endpoint;
+    if (!parseEndpoint(a.connect[0], endpoint, error)) { std::cerr << "ring-mine: " << error << "\n"; return 1; }
+    Connection conn(network);
+    std::vector<std::uint64_t> primes;  // main-chain primes in order: every prime up to the frontier
+    std::map<std::uint64_t, std::pair<std::string, double>> in_flight;  // ring -> (frontier when sent, time)
+    std::map<std::string, std::uint64_t> counts;
+    while (!g_stop && (deadline == 0 || seconds() < deadline)) {
+        if (!conn.connected() && !conn.open(endpoint, "", 5, error)) {
+            std::cout << "connect: " << error << std::endl;
+            sleepMs(1000);
+            continue;
+        }
+        const auto status = conn.status(5, error);
+        if (!status) { std::cout << "status: " << error << std::endl; conn.close(); sleepMs(1000); continue; }
+        const std::uint64_t F = status->chain_frontier.get_ui();
+        if (primes.empty() || primes.back() < F) primes = bench::sieve(F + 1);
+        bool refused = false;
+        query::RingsRequest q;
+        const auto ans = ask(query_path, network, q, error, refused);
+        const auto* rings = ans ? std::get_if<query::RingsAnswer>(&*ans) : nullptr;
+        if (!rings) { std::cout << "rings: " << error << std::endl; sleepMs(period); continue; }
+        for (const auto& r : rings->rings) {
+            if ((!only.empty() && !only.count(r.number)) || r.paused) continue;
+            auto fit = fields.find(r.ring_id);
+            if (fit == fields.end()) continue;
+            bench::Field& f = fit->second;
+            if (f.d > 0 && !tabled.count(f.id)) {
+                bench::buildTable(f);
+                tabled.insert(f.id);
+            }
+            const std::string mined = r.frontier.get_str();
+            if (const auto it = in_flight.find(r.number); it != in_flight.end() && it->second.first == mined && seconds() - it->second.second < 60)
+                continue;
+            std::size_t at = r.frontier == 0 ? 0 : static_cast<std::size_t>(std::upper_bound(primes.begin(), primes.end(), r.frontier.get_ui()) - primes.begin());
+            const std::size_t last = static_cast<std::size_t>(std::lower_bound(primes.begin(), primes.end(), F) - primes.begin());
+            RingWork w;
+            w.network_id = network;
+            w.ring_id = r.ring_id;
+            w.miner = address;
+            w.public_key = key.public_key;
+            while (w.segments.size() < per_sig && at <= last) {
+                std::size_t end = 0;  // R7: the segment from primes[at], complete at or below primes[last]
+                std::uint64_t paid = 0;
+                for (std::size_t k = at; k <= last && end == 0; ++k) {
+                    if (mpz_kronecker_ui(f.D.get_mpz_t(), primes[k]) != -1) {
+                        if (++paid == paid_limit) end = k + 1;
+                    } else if (paid > 0 || k + 1 - at == inert_limit) {
+                        end = k + 1;
+                    }
+                }
+                if (end == 0) break;
+                Segment s;
+                s.ring_id = r.ring_id;
+                s.start = Integer(static_cast<unsigned long>(primes[at]));
+                for (std::size_t j = at; j < end; ++j) {
+                    const RowType t = rowType(f.D, Integer(static_cast<unsigned long>(primes[j])));
+                    s.rows.push_back(t);
+                    if (t != RowType::Inert) s.generators.push_back(bench::generatorFor(f, primes[j]));
+                }
+                w.segments.push_back(std::move(s));
+                if (encode(w).size() + 8000 > max_bytes) {  // room for the signature and key
+                    w.segments.pop_back();
+                    break;
+                }
+                at = end;
+            }
+            if (w.segments.empty()) continue;
+            w.start = w.segments.front().start;
+            auto sig = signWithKey(key.secret_key, ringWorkSigningPayload(w), error);
+            if (!sig) { std::cerr << "ring-mine: " << error << "\n"; return 1; }
+            w.signature = *sig;
+            const auto result = conn.submit(wire::Message(w), 10, error);
+            if (!result) { std::cout << "submit: " << error << std::endl; conn.close(); break; }
+            ++counts[std::string("work_") + resultName(result->code)];
+            std::cout << "ring " << r.number << " (D=" << f.d << "): " << w.segments.size() << " segment(s) from " << w.start.get_str()
+                      << ": " << resultName(result->code) << (result->reason.empty() ? "" : " (" + result->reason + ")") << std::endl;
+            if (result->code == wire::ResultCode::Accepted) in_flight[r.number] = {mined, seconds()};
+        }
+        sleepMs(period);
+    }
+    std::cout << "summary:";
+    for (const auto& [k, v] : counts) std::cout << " " << k << "=" << v;
+    std::cout << std::endl;
+    return 0;
+}
+
 int status(const Args& a) {
     std::string error;
     Endpoint e;
@@ -189,6 +316,7 @@ int main(int argc, char** argv) {
         }
         if (command == "status") return status(a);
         if (command == "mine") return mine(a);
+        if (command == "ring-mine") return ringMine(a);
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         return 2;
