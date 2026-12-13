@@ -138,6 +138,20 @@ is heavy, is reused, and levels off once the rings have caught up. The follower 
    wallet's `note-claim --query` first checks that the holder holds the note, that something is
    overdue, and that the ring is pledged to it.
 
+9. **The follower's index stopped at the first claim (fixed after the drill).** Found while
+   retesting problem 8: the index on val2 had been stopped since height 26,020 (05:24), where
+   lender2 first took borrower3's ring income. The ring batch at height h comes before main block h
+   and reported its rows' 15% founder share to the payee of the moment; a payee change in block h
+   (a claim, a catch-up giving the income back, or `RING_PAYEE`) counts for those rows too, so the
+   ledger paid the new payee while the reported events still named the old one, and the index's
+   per-block check (events against ledger) stopped it. The chain's balances were right throughout;
+   lookups by transaction hash, address histories and `wallet pending` on the follower were not.
+   Fix: `Engine::reportPayeeMove` reports the move of those founder shares before each payee
+   change; test `next_ring_mine_payee` (fails without the fix). The index on val2 was rebuilt with
+   `reindex` (20 minutes to height 48,642, 1.78 million events) and runs again. Lesson: the drill
+   checked the note and ring queries, which read the chain state, but not the follower's index
+   status, which said `STOPPED` the whole time.
+
 ## An unsecured default (tested 2026-12-13, 12:30–12:35 UTC)
 
 founder1 issued lender1 a note for 0.3 P, to be repaid in two payments of 0.2 P (the first due at 34,725),

@@ -113,6 +113,7 @@ bool Engine::submitNote(const NoteTx& n, std::string& error) {
 void Engine::restoreOwner(std::uint64_t ring, const Address& owner, std::uint64_t h) {
     std::string error;
     if (registry_.ring(ring)->payees.back().second == owner) return;
+    reportPayeeMove(ring, owner);
     if (!registry_.setPayee(ring, h, owner, error) || !ledger_.setPayee(ring, h, owner, error))
         throw std::logic_error("lien owner payee: " + error);
 }
@@ -264,6 +265,7 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
         const auto due = noteNextPayment(it->second);  // overdue, so not nullopt
         const bool foreclose = due && h > due->height + l->second.grace;
         if (registry_.ring(n.lien_ring)->payees.back().second != n.signer) {
+            reportPayeeMove(n.lien_ring, n.signer);
             if (!registry_.setPayee(n.lien_ring, h, n.signer, error)) throw std::logic_error("claim payee: " + error);
             if (!ledger_.setPayee(n.lien_ring, h, n.signer, error)) throw std::logic_error("claim payee: " + error);
         }

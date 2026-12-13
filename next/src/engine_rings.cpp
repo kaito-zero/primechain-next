@@ -158,12 +158,30 @@ bool Engine::submitRingPayee(const RingPayee& p, std::string& error) {
     return true;
 }
 
+// T1a. A payee change at h counts for the rows recorded at h too ("the last change in a block counts"),
+// and the ring batch at h comes before main block h: its rows' founder shares were reported to the old
+// payee. Report the move, so the index's events match the ledger (found on testnet 3, 2026-12-13: a
+// note claim at the batch's height stopped the follower's index). Call before the payee changes.
+void Engine::reportPayeeMove(std::uint64_t ring, const Address& to) {
+    if (!policy_.report_changes || last_ring_batch_ != height_ + 1) return;
+    const Address from = registry_.ring(ring)->payees.back().second;
+    if (from == to) return;
+    for (const auto& x : batch_assets_) {
+        if (x.ring != ring) continue;
+        const auto s = ledger_.split(x);
+        if (!s || s->founder == Amount{}) continue;
+        noteChange(BalanceChange::Kind::RingAward, from, x, true, s->founder, Hash256{}, Integer(0), Integer(0), /*fresh_asset=*/true);
+        noteChange(BalanceChange::Kind::RingAward, to, x, false, s->founder, Hash256{}, Integer(0), Integer(0), /*fresh_asset=*/true);
+    }
+}
+
 bool Engine::applyRingPayee(const RingPayee& p, std::string& error) {
     const std::uint64_t h = height_ + 1;
     const Address signer = registry_.ring(p.ring)->payees.back().second;  // the form check found the ring
     if (liens_.count(p.ring)) { error = "the ring is pledged: its payee is fixed until the lien ends"; return false; }
     if (p.nonce != nonce(signer) + 1) { error = "nonce out of order"; return false; }
     if (!p.public_key.empty() && !registerKey(signer, p.public_key, error)) return false;
+    reportPayeeMove(p.ring, p.payee);  // the registry check below cannot fail after the checks above
     if (!registry_.setPayee(p.ring, h, p.payee, error)) return false;
     if (!ledger_.setPayee(p.ring, h, p.payee, error)) throw std::logic_error("ledger refused a checked payee: " + error);
     setNonce(signer, p.nonce);

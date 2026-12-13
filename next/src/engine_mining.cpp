@@ -483,11 +483,13 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
         registry_.advance(p.ring, p.frontier, p.tip);
     }
     // T1a: each new ring prime's issuance, as due to each address (R11, R13: computed from the rows).
+    batch_assets_.clear();
     if (policy_.report_changes)
         for (const auto& p : plan)
             for (const auto& row : p.rows)
                 for (std::uint32_t i = 0; i < row.primes.size(); ++i) {
                     const AssetId x{row.ring, row.q, i};
+                    batch_assets_.push_back(x);
                     for (const auto& [a, amount] : ledger_.dues(x))
                         noteChange(BalanceChange::Kind::RingAward, a, x, false, amount, Hash256{}, Integer(0), Integer(0),
                                    /*fresh_asset=*/true);

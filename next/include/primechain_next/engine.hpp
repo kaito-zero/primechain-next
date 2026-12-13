@@ -400,6 +400,7 @@ private:
     bool applyRingBatch(const RingBatch& batch, bool append, std::string& error, bool segments_checked = false);
     bool checkNoteForm(const NoteTx& n, std::string& error) const;  // M2
     bool checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error) const;
+    void reportPayeeMove(std::uint64_t ring, const Address& to);  // T1a: before a payee change at h
     static bool noteStateOpen(const NoteTx& n, const std::vector<NoteTx>& waiting);
     bool applyNote(const NoteTx& n, std::string& error);
     void restoreOwner(std::uint64_t ring, const Address& owner, std::uint64_t h);  // ring mortgages
@@ -498,6 +499,7 @@ private:
     std::vector<RingPayee> pending_ring_payees_, included_ring_payees_;
     std::vector<RingReveal> pending_ring_reveals_;
     std::vector<NoteTx> pending_notes_, included_notes_;     // M2
+    std::vector<AssetId> batch_assets_;  // T1a: the ring primes the batch at last_ring_batch_ recorded (when reporting)
     NoteTable notes_;                                         // M2: open notes (state; a light member, copied by dry runs)
     std::vector<BankTx> pending_banks_, included_banks_;     // M3
     BankTable banks_;                                         // M3: banks and pending redemptions (state; light, as notes_)

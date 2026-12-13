@@ -2010,9 +2010,60 @@ void sizeTests(const Vectors& vec) {
     std::cout << "ring batch size stop: " << checks << " checks passed\n";
 }
 
+// T1a (found on testnet 3, 2026-12-13): a payee change in main block h counts for the rows the ring batch
+// at h recorded, whose founder shares were already reported to the old payee. The reported events must
+// still add up to what the ledger holds, or a follower's index stops.
+void payeeReportTests(const Vectors& vec) {
+    std::string error;
+    const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
+    Policy policy;
+    policy.report_changes = true;
+    const Val val = newVal(policy.network_id);
+    Genesis genesis;
+    genesis.validators.push_back(val.record);
+    Engine e(policy, genesis);
+    for (int k = 0; e.height() < 20; ++k) closeNext(e, k % 2 ? A : B, k % 2 ? B : A);
+    const std::uint64_t g4 = openRing(e, A, B, certificate(vec, -4), 1);  // Q(i), founder and payee A
+    while (e.height() < 60) closeNext(e, A, B);
+    auto checkSums = [&](const std::string& what) {
+        std::map<std::pair<AssetId, Address>, i128> sums;
+        for (const auto& c : e.lastChanges())
+            if (!c.asset.isMain()) sums[{c.asset, c.address}] += (c.negative ? -1 : 1) * static_cast<i128>(c.amount.raw());
+        require(!sums.empty(), what + ": ring awards reported");
+        for (const auto& [key, sum] : sums)  // every ring prime here is new in this block: it held nothing before
+            require(sum == static_cast<i128>(e.assets().owned(key.first, key.second).raw()),
+                    what + ": the events of " + key.second + " in " + key.first.str() + " match the ledger");
+    };
+    // 1. A batch at h, then a payee change in main block h: the founder shares of the batch's rows go to E.
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, 2, 3)), error), "work: " + error);
+    mineBatch(e);
+    const std::uint64_t h = e.height() + 1;
+    RingPayee p;
+    p.network_id = e.policy().network_id;
+    p.ring = g4;
+    p.payee = E.address;
+    p.nonce = e.nonce(A.address) + 1;
+    if (!e.hasKey(A.address)) p.public_key = A.key.public_key;
+    p.signature = sign(A, ringPayeeSigningPayload(p));
+    require(e.submitRingPayee(p, error), "payee: " + error);
+    const Block b = closeNext(e, B, B);
+    require(b.header.height == h && b.ring_payees.size() == 1, "the payee change is in block h");
+    const AssetId x{g4, Integer(5), 0};  // 5 splits in Q(i)
+
+    require(e.assets().owned(x, E.address) == e.assets().split(x)->founder, "the batch's founder share belongs to the new payee");
+    checkSums("payee change at the batch's height");
+    // 2. A batch at h, then no change: the founder share stays with the payee.
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, nextPrime(e.rings().ring(g4)->frontier.get_ui()), 2)), error),
+            "work 2: " + error);
+    mineBatch(e);
+    closeNext(e, B, B);
+    checkSums("no payee change");
+    std::cout << "payee report: passed\n";
+}
+
 int main(int argc, char** argv) {
     try {
-        if (argc < 3) throw std::runtime_error("usage: primechain-next-ring-mine-tests rows|compete|issuance|persistence|pause|dryrun|budget|size <a4_vectors.txt>");
+        if (argc < 3) throw std::runtime_error("usage: primechain-next-ring-mine-tests rows|compete|issuance|persistence|pause|dryrun|budget|size|payee <a4_vectors.txt>");
         const std::string mode = argv[1];
         const Vectors vec = load(argv[2]);
         if (mode == "rows") rowTests(vec);
@@ -2023,6 +2074,7 @@ int main(int argc, char** argv) {
         else if (mode == "dryrun") dryRunTests(vec);
         else if (mode == "budget") budgetTests(vec);
         else if (mode == "size") sizeTests(vec);
+        else if (mode == "payee") payeeReportTests(vec);
         else throw std::runtime_error("unknown mode " + mode);
         return 0;
     } catch (const std::exception& e) {
