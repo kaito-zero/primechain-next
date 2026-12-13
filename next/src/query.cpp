@@ -243,7 +243,10 @@ struct AnswerWriter {
     void operator()(const NotesAnswer& a) const {
         w.varint(a.height);
         w.varint(a.notes.size());
-        for (const auto& e : a.notes) encode(w, e.id, e.note);
+        for (const auto& e : a.notes) {
+            encode(w, e.id, e.note);
+            w.u8(e.account_lien ? 1 : 0);
+        }
         w.u8(a.more ? 1 : 0);
     }
     void operator()(const RingsAnswer& a) const {
@@ -263,6 +266,8 @@ struct AnswerWriter {
             w.hash(x.lien_note);
             w.varint(x.lien_grace);
             w.text(x.lien_owner);
+            w.hash(x.diverted_note);
+            w.text(x.diverted_owner);
         }
         w.u8(a.more ? 1 : 0);
     }
@@ -486,7 +491,7 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         if (!r.varint(a.height) || !readCount(r, n) || n > kMaxPage) return false;
         for (std::uint64_t i = 0; i < n; ++i) {
             NoteEntry e;
-            if (!decode(r, e.id, e.note, kMaxText)) return false;
+            if (!decode(r, e.id, e.note, kMaxText) || !readFlag(r, e.account_lien)) return false;
             a.notes.push_back(std::move(e));
         }
         if (!readFlag(r, a.more)) return false;
@@ -589,7 +594,8 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
             std::uint8_t negative = 0;
             if (!r.varint(x.number) || !r.hash(x.ring_id) || !r.u8(negative) || negative > 1 || !r.integer(x.d) ||
                 !r.text(x.founder, kMaxText) || !r.text(x.payee, kMaxText) || !r.varint(x.opened) || !r.integer(x.frontier) ||
-                !readFlag(r, x.paused) || !r.hash(x.lien_note) || !r.varint(x.lien_grace) || !r.text(x.lien_owner, kMaxText))
+                !readFlag(r, x.paused) || !r.hash(x.lien_note) || !r.varint(x.lien_grace) || !r.text(x.lien_owner, kMaxText) ||
+                !r.hash(x.diverted_note) || !r.text(x.diverted_owner, kMaxText))
                 return false;
             if (negative) x.d = -x.d;
             a.rings.push_back(std::move(x));

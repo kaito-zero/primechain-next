@@ -1421,6 +1421,55 @@ behind them.
 borrower holds in a bank (claims on the bank, not coins in the address); a limit on how many account
 liens an address may give.
 
+### Account liens: decisions and as built (2026-12-13)
+
+**Decided with the founder, 2026-12-13,** refining the proposal above:
+- **No acceleration:** only what is overdue is collected; payments not yet due stay in the schedule.
+- **Bank deposits are out of reach** for now (claims on a bank, not coins in the address).
+- **At most 8 open account-lien notes per address.**
+- **No `NOTE_COLLECT`: an automatic sweep at the end of every block.** Outgoing payments are blocked, so
+  whatever an arrested address holds is either its balance at default or what came in since; one rule
+  collects both, with no transaction and no fee for the creditor.
+- **The order (the founder: "basically the smallest"):** main-chain primes before ring primes (only they pay
+  fees and notes today); within each, the smallest prime first; at face value (all micro-units have equal
+  value). The chain cannot see liquidity, so the order is a plain rule; smallest first hands the creditor
+  the most fertile primes, one more reason to pay on time.
+- **Ring income counts at face value.** Ring income is computed from the rows, not credited, so it cannot be
+  swept as a balance. Instead, while the payee is arrested, the income of its rings goes to the holder of its
+  oldest overdue account-lien note, and the founder share of every new row counts toward that note.
+
+**As built** (`Engine::accountLienStep`, `updateDiversions`, `arrested` in `next/src/engine_notes.cpp`;
+tests `next_account_liens` and `next_ring_mine_account_lien`):
+- **Note version 3** (`NOTE`, wire type 40): an issue may set `account_lien`. Versions 1 and 2 encode as
+  before.
+- **Arrested:** an address with an account-lien note (held by someone else) that has a payment overdue at the
+  last block applied, so from the block after the one a payment fell due in. Nothing is stored; it follows
+  from the note table and the height.
+- **Refused for an arrested address,** when sent and at inclusion, with the reason: transfers, ring commits,
+  ring payee changes, bank transactions, note issues and endorsements, prices it would pay, and payments
+  other than to its own overdue account-lien notes. A claim on a ring it holds a lien on is still allowed.
+- **The sweep** (after the block's rewards and fee distributions, so they are caught too): for each arrested
+  address, its overdue account-lien notes oldest first; each takes up to its overdue amount from the address's
+  balances in the order above, at most 256 assets per address per block; the moves are note payments to the
+  holder at that block. A note paid in full leaves the table and its liens end.
+- **Ring income:** at a ring batch, before its rows are recorded, each ring whose payee is arrested (and not
+  pledged by a ring mortgage, which comes first) gets the creditor as payee; after the rows, their founder
+  shares are added to the note's paid amount (up to what is owed). When nothing is overdue any more, the
+  payee goes back, at the next batch or at the end of a block without one. While diverted, the ring's payee
+  cannot be changed and the ring cannot be pledged (the creditor cannot sell it).
+- **State:** the account-lien notes and the diverted rings, a light state section (tag 4) only when
+  non-empty, folded into `finance_root` only when non-empty, so earlier roots and snapshots are unchanged.
+- **Follower and wallet:** the notes answer marks account-lien notes; the rings answer shows a diversion;
+  `wallet note-issue --account-lien`; `wallet notes` shows "ARRESTED" while it applies; `wallet rings` shows
+  where a ring's income goes.
+- **Index:** the sweep is reported as sent and received changes, and the payee switch happens before the rows,
+  so the follower's index stays consistent (checked block by block in the ring test).
+
+**Not built yet:** ring income earned before the default stays in the arrested address (it is computed per
+row and not listed per address, so the sweep cannot find it cheaply); it is frozen with the rest until the
+arrest ends. An index of what each address is due, before main net. The arrest check scans the account-lien
+notes; before main net, an index by issuer and by due height.
+
 ### Leasing rings (agreed 2026-12-03)
 
 **The founder's view:** few owners will sell a ring unless they must; renting it out is the sensible

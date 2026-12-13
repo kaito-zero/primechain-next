@@ -163,6 +163,12 @@ public:
     bool submitRingReveal(const RingReveal& reveal, std::string& error);
     const RingRegistry& rings() const { return registry_; }
     const LienTable& liens() const { return liens_; }  // ring mortgages
+    const std::set<Hash256>& accountLiens() const { return account_liens_; }  // account liens: their notes
+    const DiversionTable& diversions() const { return diverted_; }           // rings whose income goes to a creditor
+    // Account liens: `a` has an account-lien note with a payment overdue (at the last block applied).
+    bool arrested(const Address& a) const;
+    // a's account-lien notes with a payment overdue, oldest issue first.
+    std::vector<Hash256> overdueAccountLiens(const Address& a) const;
     // What happened to commits at the latest open height: its ring batch (reveals, openings) and its
     // main block (expiry, openings). Not state.
     const std::vector<RingOutcome>& lastRingOutcomes() const { return ring_outcomes_; }
@@ -171,6 +177,8 @@ public:
     // touch before the first of them. They describe height lastChangesHeight(); a later height without
     // changes leaves them as they were. Not state.
     const std::vector<BalanceChange>& lastChanges() const { return changes_; }
+    // T1a: each (asset, address) in lastChanges() with its balance before the block (for tests and checks).
+    const std::map<std::pair<AssetId, Address>, Amount>& lastChangesBefore() const { return changes_before_; }
     std::uint64_t lastChangesHeight() const { return changes_height_; }
     const std::map<std::pair<AssetId, Address>, Amount>& lastBalancesBefore() const { return changes_before_; }
     std::size_t pendingRingCount() const {
@@ -401,6 +409,11 @@ private:
     bool checkNoteForm(const NoteTx& n, std::string& error) const;  // M2
     bool checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error) const;
     void reportPayeeMove(std::uint64_t ring, const Address& to);  // T1a: before a payee change at h
+    void notePaid(const Hash256& id, std::uint64_t h);              // after a note's paid amount grew
+    void setRingPayee(std::uint64_t ring, std::uint64_t h, const Address& payee, const char* what);
+    void accountLienStep();                                          // account liens: the end-of-block sweep
+    void updateDiversions(std::uint64_t h, const std::set<std::uint64_t>& rings, bool start);
+    std::string arrestText(const Address& a) const;
     static bool noteStateOpen(const NoteTx& n, const std::vector<NoteTx>& waiting);
     bool applyNote(const NoteTx& n, std::string& error);
     void restoreOwner(std::uint64_t ring, const Address& owner, std::uint64_t h);  // ring mortgages
@@ -504,6 +517,8 @@ private:
     std::vector<BankTx> pending_banks_, included_banks_;     // M3
     BankTable banks_;                                         // M3: banks and pending redemptions (state; light, as notes_)
     LienTable liens_;                                         // ring mortgages: pledged rings (state; light, as notes_)
+    std::set<Hash256> account_liens_;                         // account liens: notes that carry one (state; light)
+    DiversionTable diverted_;                                 // account liens: rings whose income goes to a creditor (state; light)
     std::set<Hash256> reserve_moved_;                         // M3: banks that moved primes into their reserve in the open block (not state)
     // M2: financeRoot(notes_), recomputed only after the notes change (stateRoot and the header use it).
     // Not state. Before main net: make the table a journaled heavy member (b3.7 problem 1) and its root incremental.
@@ -521,6 +536,20 @@ private:
                     w.hash(l.note);
                     w.varint(l.grace);
                     w.text(l.owner);
+                }
+                finance_root_cache_ = sha3(w.data());
+            }
+            if (!account_liens_.empty() || !diverted_.empty()) {  // account liens: absent, the root is unchanged
+                Writer w;
+                w.text("primechain-next/finance-account-liens");
+                w.hash(*finance_root_cache_);
+                w.varint(account_liens_.size());
+                for (const auto& id : account_liens_) w.hash(id);
+                w.varint(diverted_.size());
+                for (const auto& [ring, d] : diverted_) {
+                    w.varint(ring);
+                    w.hash(d.note);
+                    w.text(d.owner);
                 }
                 finance_root_cache_ = sha3(w.data());
             }

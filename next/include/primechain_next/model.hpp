@@ -294,6 +294,10 @@ struct NoteTx {
     // `lien_grace` blocks after its height, the holder may claim the ring (kind Claim). Version 1 has neither.
     std::uint64_t lien_ring{0};
     std::uint64_t lien_grace{0};
+    // Version 3 (account liens, monetary-layer.md "Account liens"; 2026-12-13): an issue may carry an account
+    // lien. While a payment of the note is overdue the issuer's address is arrested: it can only pay its
+    // overdue account-lien notes, and at the end of every block its balances go to their holders.
+    bool account_lien{false};
     Bytes signature;
     Bytes holder_key;                   // issue, endorse with a price: the (new) holder's; optional once registered;
                                         // not in the signed payload (added at co-signing; bound by the address)

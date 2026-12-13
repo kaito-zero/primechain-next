@@ -73,7 +73,7 @@ int usage() {
                  "                                        key to a hybrid address; shows the plan, sends with --yes\n"
                  "  notes (M2, promissory notes; HEIGHT may be +N, blocks from now):\n"
                  "  note-issue --network ID --connect HOST:PORT --key FILE --to HOLDER --pay HEIGHT:X[,HEIGHT:X...]\n"
-                 "           [--price X --out FILE] [--fee X] [--yes]\n"
+                 "           [--price X --out FILE] [--lien-ring N [--lien-grace G]] [--account-lien] [--fee X] [--yes]\n"
                  "                                        promise HOLDER the payments; with a price the holder pays\n"
                  "                                        it and must co-sign: written to FILE for note-cosign;\n"
                  "           [--lien-ring N [--lien-grace BLOCKS (100)]]  secure it with ring N (you are its payee)\n"
@@ -1187,6 +1187,9 @@ void printNoteTx(const NoteTx& n, std::ostream& os) {
     if (n.lien_ring != 0)
         os << "  " << (n.kind == NoteKind::Claim ? "claims ring " : "secured by ring ") << n.lien_ring
            << (n.lien_grace ? ", grace " + std::to_string(n.lien_grace) + " blocks" : std::string()) << "\n";
+    if (n.account_lien)
+        os << "  account lien: while a payment is overdue your address is arrested; it can only pay its overdue\n"
+              "  account-lien notes, and its coins, incoming coins and ring income go to the holder until it is current\n";
     for (const auto& p : n.schedule) os << "  pays " << primeText(p.amount) << " P at height " << p.height << "\n";
     if (!n.holder.empty()) os << "  " << (n.kind == NoteKind::Issue ? "to holder " : "to new holder ") << n.holder
                               << (n.recourse ? " (with recourse: you answer if the issuer does not pay)" : "") << "\n";
@@ -1349,8 +1352,12 @@ int noteCommand(NoteKind kind) {
         if (!e) { std::cerr << what << ": " << error << "\n"; return 2; }
         printNoteState(*e, h, std::cout);
     }
+    if (kind == NoteKind::Issue && flag("account-lien")) {  // account lien (note version 3)
+        n.version = 3;
+        n.account_lien = true;
+    }
     if (kind == NoteKind::Issue && !opt("lien-ring").empty()) {  // ring mortgage (note version 2)
-        n.version = 2;
+        n.version = std::max<std::uint64_t>(n.version, 2);
         n.lien_ring = std::stoull(opt("lien-ring"));
         n.lien_grace = opt("lien-grace").empty() ? 100 : std::stoull(opt("lien-grace"));
     }
@@ -1478,7 +1485,7 @@ int notesList() {
     if (json) std::cout << "{\"height\":" << a->height << ",\"notes\":[";
     else std::cout << a->notes.size() << " open note(s) at height " << a->height << (a->more ? " (more not shown)" : "") << "\n";
     for (std::size_t i = 0; i < a->notes.size(); ++i) {
-        const auto& [id, n] = a->notes[i];
+        const auto& [id, n, account_lien] = a->notes[i];
         const auto total = noteTotal(n.schedule);
         const auto next = noteNextPayment(n);
         const Amount overdue = noteOverdueAmount(n, a->height);
@@ -1487,7 +1494,8 @@ int notesList() {
             std::cout << (i ? "," : "") << "{\"id\":\"" << hex(id) << "\",\"issuer\":" << jsonString(n.issuer) << ",\"holder\":"
                       << jsonString(n.holder) << ",\"total\":\"" << (total ? total->str() : "0") << "\",\"paid\":\"" << n.paid.str()
                       << "\",\"overdue\":\"" << overdue.str() << "\",\"next_height\":" << (next ? next->height : 0) << ",\"next_amount\":\""
-                      << (next ? next->amount.str() : "0") << "\",\"issued\":" << n.issued << ",\"recourse\":[";
+                      << (next ? next->amount.str() : "0") << "\",\"issued\":" << n.issued
+                      << ",\"account_lien\":" << (account_lien ? "true" : "false") << ",\"recourse\":[";
             for (std::size_t j = 0; j < n.recourse.size(); ++j) std::cout << (j ? "," : "") << jsonString(n.recourse[j]);
             std::cout << "]}";
         } else {
@@ -1497,6 +1505,11 @@ int notesList() {
             if (next) std::cout << "; next " << primeText(next->amount) << " P at height " << next->height;
             if (overdue != Amount(0)) std::cout << "; OVERDUE " << primeText(overdue) << " P";
             std::cout << "\n";
+            if (account_lien)
+                std::cout << "  account lien" << (overdue != Amount(0) && n.holder != n.issuer
+                                                     ? ": the issuer's address is ARRESTED; its incoming coins and ring income go to the holder"
+                                                     : " (the issuer's address is arrested while a payment is overdue)")
+                          << "\n";
             for (const auto& r : n.recourse) std::cout << "  endorser with recourse " << r << "\n";
         }
     }
@@ -1929,7 +1942,10 @@ int ringsList() {
                   << r.payee << (r.payee == r.founder ? " (founder)" : "  founder " + r.founder) << "\n  id " << hex(r.ring_id) << "\n"
                   << (r.lien_note == Hash256{} ? std::string()
                                                : "  pledged: note " + hex(r.lien_note) + ", owner " + r.lien_owner + ", grace " +
-                                                     std::to_string(r.lien_grace) + " blocks\n");
+                                                     std::to_string(r.lien_grace) + " blocks\n")
+                  << (r.diverted_note == Hash256{} ? std::string()
+                                                   : "  income to a creditor (account lien): note " + hex(r.diverted_note) +
+                                                         ", owner " + r.diverted_owner + " (arrested)\n");
     return 0;
 }
 

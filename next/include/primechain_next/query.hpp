@@ -306,6 +306,7 @@ struct StatusAnswer {
 struct NoteEntry {
     Hash256 id{};
     Note note;
+    bool account_lien{false};   // account liens (2026-12-13): the issuer's address is arrested while it is overdue
     bool operator==(const NoteEntry&) const = default;
 };
 struct NotesAnswer {
@@ -376,6 +377,8 @@ struct RingInfo {
     Hash256 lien_note{};        // ring mortgages: the note the ring secures (zero: not pledged)
     std::uint64_t lien_grace{0};
     Address lien_owner;
+    Hash256 diverted_note{};    // account liens: the income goes to this note's holder (zero: not diverted)
+    Address diverted_owner;     // the arrested payee, who gets the income back
     bool operator==(const RingInfo&) const = default;
 };
 struct RingsAnswer {

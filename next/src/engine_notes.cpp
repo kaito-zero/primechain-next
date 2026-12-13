@@ -33,7 +33,8 @@ bool Engine::noteStateOpen(const NoteTx& n, const std::vector<NoteTx>& waiting) 
 }
 
 bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
-    if (n.version != kVersion1 && n.version != 2) { error = "unsupported note version"; return false; }
+    if (n.version != kVersion1 && n.version != 2 && n.version != 3) { error = "unsupported note version"; return false; }
+    if (n.account_lien && n.kind != NoteKind::Issue) { error = "only an issue carries an account lien"; return false; }
     const bool lien = n.lien_ring != 0;
     if (n.version == kVersion1 && (lien || n.lien_grace != 0)) { error = "a lien needs note version 2"; return false; }
     if (lien && n.kind != NoteKind::Issue && n.kind != NoteKind::Claim) { error = "only an issue or a claim names a ring"; return false; }
@@ -125,9 +126,24 @@ bool Engine::checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error
     const Hash256 id = n.kind == NoteKind::Issue ? noteId(n) : n.note;
     const auto it = notes_.find(id);
     const Amount money = *moneyTotal(n.money);
+    // Account liens: an arrested signer may only pay its overdue account-lien notes (or claim a ring as a
+    // holder, which moves nothing away); an arrested holder cannot pay a price.
+    if (arrested(n.signer) && n.kind != NoteKind::Claim &&
+        !(n.kind == NoteKind::Pay && it != notes_.end() && account_liens_.count(id) && it->second.issuer == n.signer &&
+          noteOverdue(it->second, h - 1))) {
+        error = arrestText(n.signer);
+        return false;
+    }
+    if (!n.money.empty() && n.kind != NoteKind::Pay && arrested(n.holder)) { error = "holder: " + arrestText(n.holder); return false; }
     switch (n.kind) {
     case NoteKind::Issue:
         if (it != notes_.end()) { error = "note already issued"; return false; }
+        if (n.account_lien) {
+            std::size_t open = 0;
+            for (const auto& a : account_liens_)
+                if (const auto x = notes_.find(a); x != notes_.end() && x->second.issuer == n.signer) ++open;
+            if (open >= kMaxAccountLiens) { error = "an address gives at most 8 open account liens"; return false; }
+        }
         if (n.schedule.front().height <= h) { error = "the first payment must fall after the issuing block"; return false; }
         break;
     case NoteKind::Endorse:
@@ -155,6 +171,7 @@ bool Engine::checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error
         if (!r) { error = "unknown ring"; return false; }
         if (r->payees.back().second != n.signer) { error = "only the ring's payee pledges it"; return false; }
         if (liens_.count(n.lien_ring)) { error = "the ring is already pledged"; return false; }
+        if (diverted_.count(n.lien_ring)) { error = "the ring's income goes to a creditor (account lien)"; return false; }
     }
     return true;
 }
@@ -244,18 +261,7 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
         break;
     case NoteKind::Pay:
         it->second.paid = *it->second.paid.add(money);
-        if (noteOutstanding(it->second) == Amount{}) {  // paid: leaves the table, and its lien ends
-            for (auto l = liens_.begin(); l != liens_.end(); ++l)
-                if (l->second.note == id) {
-                    restoreOwner(l->first, l->second.owner, h);
-                    liens_.erase(l);
-                    break;
-                }
-            notes_.erase(it);
-        } else if (!noteOverdue(it->second, height_)) {  // caught up: the income goes back to the owner
-            for (const auto& [ring, l] : liens_)
-                if (l.note == id) restoreOwner(ring, l.owner, h);
-        }
+        notePaid(id, h);
         break;
     case NoteKind::Claim: {
         // Ring mortgages (the founder, 2026-12-05). A payment overdue: the income goes to the holder until the
@@ -277,7 +283,154 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
     }
     }
     if (n.kind == NoteKind::Issue && n.lien_ring != 0) liens_.emplace(n.lien_ring, RingLien{id, n.lien_grace, n.signer});
+    if (n.kind == NoteKind::Issue && n.account_lien) account_liens_.insert(id);
     return true;
+}
+
+// After a note's paid amount grew (a payment, a sweep, ring income counted toward it). Paid in full: it
+// leaves the table and its ring lien ends (its account lien ends at the block's end). Caught up: a ring
+// mortgage gives the income back to the owner.
+void Engine::notePaid(const Hash256& id, std::uint64_t h) {
+    finance_root_cache_.reset();
+    const auto it = notes_.find(id);
+    if (it == notes_.end()) return;
+    if (noteOutstanding(it->second) == Amount{}) {
+        for (auto l = liens_.begin(); l != liens_.end(); ++l)
+            if (l->second.note == id) {
+                restoreOwner(l->first, l->second.owner, h);
+                liens_.erase(l);
+                break;
+            }
+        notes_.erase(it);
+    } else if (!noteOverdue(it->second, height_)) {
+        for (const auto& [ring, l] : liens_)
+            if (l.note == id) restoreOwner(ring, l.owner, h);
+    }
+}
+
+void Engine::setRingPayee(std::uint64_t ring, std::uint64_t h, const Address& payee, const char* what) {
+    std::string error;
+    if (registry_.ring(ring)->payees.back().second == payee) return;
+    reportPayeeMove(ring, payee);
+    if (!registry_.setPayee(ring, h, payee, error) || !ledger_.setPayee(ring, h, payee, error))
+        throw std::logic_error(std::string(what) + ": " + error);
+}
+
+// ---------------------------------------------------------------- account liens (2026-12-13)
+
+std::vector<Hash256> Engine::overdueAccountLiens(const Address& a) const {
+    std::vector<std::pair<std::uint64_t, Hash256>> found;
+    for (const auto& id : account_liens_)
+        if (const auto it = notes_.find(id); it != notes_.end() && it->second.issuer == a && it->second.holder != a &&
+                                             noteOverdue(it->second, height_))
+            found.emplace_back(it->second.issued, id);
+    std::sort(found.begin(), found.end());
+    std::vector<Hash256> out;
+    for (const auto& f : found) out.push_back(f.second);
+    return out;
+}
+
+bool Engine::arrested(const Address& a) const {
+    if (a.empty()) return false;
+    for (const auto& id : account_liens_)
+        if (const auto it = notes_.find(id); it != notes_.end() && it->second.issuer == a && it->second.holder != a &&
+                                             noteOverdue(it->second, height_))
+            return true;
+    return false;
+}
+
+std::string Engine::arrestText(const Address& a) const {
+    Amount overdue;
+    for (const auto& id : overdueAccountLiens(a)) overdue = *overdue.add(noteOverdueAmount(notes_.at(id), height_));
+    return "the address is arrested (account lien): " + overdue.str() +
+           " units overdue; it can only pay its overdue account-lien notes";
+}
+
+// Rings `rings` (those with rows about to be recorded at h, start = true; or every diverted ring at a block's
+// end, start = false): the income of a ring whose payee is arrested goes to the holder of the payee's oldest
+// overdue account-lien note; once nothing is overdue, back to the payee. A ring mortgage comes first: a
+// pledged ring is left to its lien. At a block's end only existing diversions are ended or moved.
+void Engine::updateDiversions(std::uint64_t h, const std::set<std::uint64_t>& rings, bool start) {
+    for (const std::uint64_t ring : rings) {
+        if (liens_.count(ring) || !registry_.ring(ring)) continue;
+        const auto d = diverted_.find(ring);
+        if (!start && d == diverted_.end()) continue;
+        const Address owner = d != diverted_.end() ? d->second.owner : registry_.ring(ring)->payees.back().second;
+        const auto overdue = overdueAccountLiens(owner);
+        if (!overdue.empty()) {
+            const Address& holder = notes_.at(overdue.front()).holder;
+            if (holder == owner) continue;  // its own note: nothing to divert
+            setRingPayee(ring, h, holder, "account lien payee");
+            diverted_[ring] = RingDiversion{overdue.front(), owner};
+            finance_root_cache_.reset();
+        } else if (d != diverted_.end()) {
+            setRingPayee(ring, h, owner, "account lien release");
+            diverted_.erase(d);
+            finance_root_cache_.reset();
+        }
+    }
+}
+
+// The end of every block: account liens of notes that left the table end; each arrested address's balances
+// go to the holders of its overdue account-lien notes, oldest note first, up to what is overdue on each:
+// main-chain primes, then ring primes, smallest prime first, at face value (all micro-units have equal
+// value), at most kMaxSweepMoves assets per address per block. Then diversions whose arrest ended are undone
+// (unless this block recorded ring rows: then at the next batch, before its rows).
+void Engine::accountLienStep() {
+    if (account_liens_.empty() && diverted_.empty()) return;
+    const std::uint64_t h = height_ + 1;
+    auto endPaid = [&] {  // notes that left the table (paid, foreclosed): their account liens end
+        for (auto it = account_liens_.begin(); it != account_liens_.end();)
+            if (!notes_.count(*it)) {
+                it = account_liens_.erase(it);
+                finance_root_cache_.reset();
+            } else {
+                ++it;
+            }
+    };
+    endPaid();
+    std::set<Address> debtors;
+    for (const auto& id : account_liens_) debtors.insert(notes_.at(id).issuer);
+    for (const auto& a : debtors) {
+        const auto overdue = overdueAccountLiens(a);
+        if (overdue.empty()) continue;
+        std::vector<AssetId> held = ledger_.heldBy(a);
+        std::stable_sort(held.begin(), held.end(), [](const AssetId& x, const AssetId& y) {
+            if (x.isMain() != y.isMain()) return x.isMain();
+            if (x.q != y.q) return x.q < y.q;
+            return std::make_pair(x.ring, x.i) < std::make_pair(y.ring, y.i);
+        });
+        std::size_t k = 0, moves = 0;
+        for (const auto& id : overdue) {
+            const auto it = notes_.find(id);
+            if (it == notes_.end()) continue;
+            Amount need = noteOverdueAmount(it->second, height_);
+            const Address holder = it->second.holder;
+            while (need != Amount{} && k < held.size() && moves < kMaxSweepMoves) {
+                const AssetId x = held[k];
+                const Amount have = ledger_.owned(x, a);
+                if (have == Amount{}) { ++k; continue; }
+                const Amount take = have < need ? have : need;
+                if (policy_.report_changes) {
+                    noteChange(BalanceChange::Kind::Sent, a, x, true, take, id);
+                    noteChange(BalanceChange::Kind::Received, holder, x, false, take, id);
+                }
+                const SpendRefusal r = ledger_.spend(a, {{x, take}}, {{x, holder, take}}, x, Amount{}, h);
+                if (r != SpendRefusal::None) throw std::logic_error(std::string("account lien sweep: ") + refusalText(r));
+                it->second.paid = *it->second.paid.add(take);
+                need = *need.sub(take);
+                ++moves;
+                if (take == have) ++k;
+            }
+            notePaid(id, h);
+        }
+    }
+    endPaid();
+    if (last_ring_batch_ != h && !diverted_.empty()) {
+        std::set<std::uint64_t> rings;
+        for (const auto& [ring, d] : diverted_) rings.insert(ring);
+        updateDiversions(h, rings, /*start=*/false);
+    }
 }
 
 }  // namespace primechain::next

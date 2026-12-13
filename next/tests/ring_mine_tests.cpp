@@ -2061,6 +2061,125 @@ void payeeReportTests(const Vectors& vec) {
     std::cout << "payee report: passed\n";
 }
 
+// Account liens (2026-12-13): while a ring's payee is arrested, the founder share of the ring's new rows goes
+// to the holder of its oldest overdue account-lien note and counts toward it at face value; once the note is
+// paid the income goes back to the payee.
+void accountLienRingTests(const Vectors& vec) {
+    std::string error;
+    const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
+    Policy policy;
+    policy.report_changes = true;
+    const Val val = newVal(policy.network_id);
+    Genesis genesis;
+    genesis.validators.push_back(val.record);
+    Engine e(policy, genesis);
+    for (int k = 0; e.height() < 20; ++k) closeNext(e, k % 2 ? A : B, k % 2 ? B : A);
+    const std::uint64_t g4 = openRing(e, A, B, certificate(vec, -4), 1);  // Q(i), payee A
+    while (e.height() < 60) closeNext(e, A, B);
+    // The reported events of each block add up to what the ledger did (else a follower's index stops).
+    auto consistent = [&](const std::string& what) {
+        std::map<std::pair<AssetId, Address>, i128> sums;
+        for (const auto& c : e.lastChanges()) sums[{c.asset, c.address}] += (c.negative ? -1 : 1) * static_cast<i128>(c.amount.raw());
+        for (const auto& [key, sum] : sums)
+            require(static_cast<i128>(e.lastChangesBefore().at(key).raw()) + sum ==
+                        static_cast<i128>(e.assets().owned(key.first, key.second).raw()),
+                    what + ": the events of " + key.second + " in " + key.first.str() + " match the ledger");
+    };
+    auto next = [&](const std::string& what) {
+        closeNext(e, B, B);
+        consistent(what);
+    };
+    auto held = [&](const Miner& m) {
+        Amount sum;
+        for (const auto& x : e.assets().heldBy(m.address))
+            if (x.isMain()) sum = *sum.add(e.assets().owned(x, m.address));
+        return sum;
+    };
+    auto note = [&](const Miner& signer, NoteKind kind, const Hash256& id, std::vector<NotePayment> schedule, const Address& holder,
+                    std::vector<NoteMoney> money) {
+        NoteTx n;
+        n.version = 3;
+        n.network_id = e.policy().network_id;
+        n.kind = kind;
+        n.signer = signer.address;
+        n.note = id;
+        n.schedule = std::move(schedule);
+        n.holder = holder;
+        n.money = std::move(money);
+        n.account_lien = kind == NoteKind::Issue;
+        n.fee_asset = fundedAsset(e, signer);
+        n.fee = Amount::fromRaw(e.parameter(Param::MinFee));
+        n.nonce = e.nonce(signer.address) + 1;
+        if (!e.hasKey(signer.address)) n.public_key = signer.key.public_key;
+        n.signature = sign(signer, noteSigningPayload(n));
+        return n;
+    };
+    // 1. A owes E more than it holds, with an account lien, due in two blocks.
+    const Amount big = *held(A).add(Amount(1000000));
+    const std::uint64_t due = e.height() + 2;
+    const NoteTx issue = note(A, NoteKind::Issue, {}, {{due, big}}, E.address, {});
+    const Hash256 id = noteId(issue);
+    require(e.submitNote(issue, error), "account-lien note: " + error);
+    while (e.height() <= due) next("up to the sweep");  // A mines nothing more; swept at the end of due + 1
+    require(e.arrested(A.address) && held(A) == Amount{}, "A is arrested and its primes went to E");
+    require(e.rings().ring(g4)->payees.back().second == A.address && e.diversions().empty(), "no ring rows yet: nothing diverted");
+    // 2. A ring batch: before its rows, ring 1's income goes to E; the rows' founder share counts toward the note.
+    const Amount paid0 = e.notes().at(id).paid;
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, 2, 3)), error), "work: " + error);
+    mineBatch(e);
+    const std::uint64_t h = e.height() + 1;
+    require(e.rings().ring(g4)->payees.back().second == E.address && e.diversions().count(g4) &&
+                e.diversions().at(g4).owner == A.address && e.diversions().at(g4).note == id,
+            "ring 1's income goes to E");
+    Amount founder;
+    for (std::uint64_t q = 2; q <= e.rings().ring(g4)->frontier.get_ui(); q = nextPrime(q))
+        if (const auto row = e.assets().row(g4, Integer(q)); row && row->height == h)
+            for (std::uint32_t i = 0; i < row->primes.size(); ++i) {
+                const AssetId x{g4, Integer(q), i};
+                founder = *founder.add(e.assets().split(x)->founder);
+                require(!(e.assets().owned(x, E.address) < e.assets().split(x)->founder), "E holds the founder share of " + x.str());
+                require(e.assets().due(x, A.address) == Amount{} || e.assets().split(x)->founder == Amount{} ||
+                            e.assets().due(x, A.address) < e.assets().split(x)->founder,
+                        "A does not get the founder share of " + x.str());
+            }
+    require(founder != Amount{} && e.notes().at(id).paid == *paid0.add(founder), "the founder shares count toward the note");
+    require(!e.submitRingPayee([&] {
+                RingPayee p;
+                p.network_id = e.policy().network_id;
+                p.ring = g4;
+                p.payee = B.address;
+                p.nonce = e.nonce(E.address) + 1;
+                p.public_key = E.key.public_key;
+                p.signature = sign(E, ringPayeeSigningPayload(p));
+                return p;
+            }(), error) && error.find("creditor") != std::string::npos,
+            "the creditor cannot sell the ring: " + error);
+    next("the diverted batch's block");
+    // 3. B pays the rest of the note on A's behalf: A is free and, at the block's end, its income comes back.
+    const Amount rest = noteOutstanding(e.notes().at(id));
+    Integer pay_asset = 0;
+    for (const auto& x : e.assets().heldBy(B.address))
+        if (x.isMain() && !(e.assets().owned(x, B.address) < *rest.add(Amount(1000)))) { pay_asset = x.q; break; }
+    require(pay_asset != 0, "B can pay the rest");
+    require(e.submitNote(note(B, NoteKind::Pay, id, {}, {}, {{pay_asset, rest}}), error), "B pays: " + error);
+    next("the release");
+    require(!e.notes().count(id) && !e.arrested(A.address) && e.diversions().empty() &&
+                e.rings().ring(g4)->payees.back().second == A.address,
+            "paid: A is free and ring 1 pays A again");
+    // 4. The next rows pay A.
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, nextPrime(e.rings().ring(g4)->frontier.get_ui()), 2)), error),
+            "work 2: " + error);
+    mineBatch(e);
+    const std::uint64_t h2 = e.height() + 1;
+    for (std::uint64_t q = 2; q <= e.rings().ring(g4)->frontier.get_ui(); q = nextPrime(q))
+        if (const auto row = e.assets().row(g4, Integer(q)); row && row->height == h2 && !row->primes.empty()) {
+            const AssetId x{g4, Integer(q), 0};
+            require(!(e.assets().owned(x, A.address) < e.assets().split(x)->founder), "A receives the founder share again");
+        }
+    next("after the release");
+    std::cout << "account lien on rings: income diverted and counted, the creditor cannot sell, release ok\n";
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc < 3) throw std::runtime_error("usage: primechain-next-ring-mine-tests rows|compete|issuance|persistence|pause|dryrun|budget|size|payee <a4_vectors.txt>");
@@ -2075,6 +2194,7 @@ int main(int argc, char** argv) {
         else if (mode == "budget") budgetTests(vec);
         else if (mode == "size") sizeTests(vec);
         else if (mode == "payee") payeeReportTests(vec);
+        else if (mode == "account_lien") accountLienRingTests(vec);
         else throw std::runtime_error("unknown mode " + mode);
         return 0;
     } catch (const std::exception& e) {

@@ -485,7 +485,7 @@ bool answerNotes(const QueryEnv& env, const query::NotesRequest& q, Answer& out,
             reason = "no open note with that ID (unknown, or fully paid)";
             return false;
         }
-        a.notes.push_back(query::NoteEntry{it->first, it->second});
+        a.notes.push_back(query::NoteEntry{it->first, it->second, engine.accountLiens().count(it->first) > 0});
     } else {
         // A page: at most kDefaultPage notes and about 2 MB (a note is at most ~15 KB), so anyone who issues an
         // address many notes cannot push its answer past kMaxAnswerBytes.
@@ -500,7 +500,7 @@ bool answerNotes(const QueryEnv& env, const query::NotesRequest& q, Answer& out,
                 break;
             }
             bytes += 128 + n.schedule.size() * 24 + n.recourse.size() * 64;
-            a.notes.push_back(query::NoteEntry{id, n});
+            a.notes.push_back(query::NoteEntry{id, n, engine.accountLiens().count(id) > 0});
         }
     }
     out = std::move(a);
@@ -534,6 +534,10 @@ bool answerRings(const QueryEnv& env, const query::RingsRequest& q, Answer& out,
             x.lien_note = l->second.note;
             x.lien_grace = l->second.grace;
             x.lien_owner = l->second.owner;
+        }
+        if (const auto d = engine.diversions().find(r.number); d != engine.diversions().end()) {
+            x.diverted_note = d->second.note;
+            x.diverted_owner = d->second.owner;
         }
         a.rings.push_back(std::move(x));
     }

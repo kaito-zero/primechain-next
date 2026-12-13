@@ -477,10 +477,32 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
     if (!checkReveals(batch.reveals, error)) return false;
     // Everything is checked: record the rows (R13: the row is the payout record) and advance the
     // ring records. The ledger refusing a checked row is a bug.
+    // Account liens: before the rows, the income of an arrested payee's rings goes to its creditor (or back).
+    if (!account_liens_.empty() || !diverted_.empty()) {
+        std::set<std::uint64_t> rings;
+        for (const auto& p : plan)
+            if (!p.rows.empty()) rings.insert(p.ring);
+        updateDiversions(h, rings, /*start=*/true);
+    }
     for (const auto& p : plan) {
         for (const auto& row : p.rows)
             if (!ledger_.recordRow(row, error)) throw std::logic_error("ledger refused a checked row: " + error);
         registry_.advance(p.ring, p.frontier, p.tip);
+    }
+    // ...and the founder share of each new row of a diverted ring counts toward the note, at face value.
+    for (const auto& p : plan) {
+        const auto d = diverted_.find(p.ring);
+        if (d == diverted_.end()) continue;
+        for (const auto& row : p.rows) {
+            const auto note = notes_.find(d->second.note);
+            if (note == notes_.end()) break;
+            Amount income;
+            for (std::uint32_t i = 0; i < row.primes.size(); ++i)
+                if (const auto sp = ledger_.split(AssetId{row.ring, row.q, i})) income = *income.add(sp->founder);
+            const Amount owed = noteOutstanding(note->second);
+            note->second.paid = *note->second.paid.add(income < owed ? income : owed);
+            notePaid(d->second.note, h);
+        }
     }
     // T1a: each new ring prime's issuance, as due to each address (R11, R13: computed from the rows).
     batch_assets_.clear();

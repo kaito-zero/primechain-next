@@ -39,6 +39,20 @@ struct RingLien {
 };
 using LienTable = std::map<std::uint64_t, RingLien>;  // by ring number
 
+// Account liens (monetary-layer.md, "Account liens"; 2026-12-13). While a payment of an account-lien note is
+// overdue, its issuer's address is arrested: it can only pay its overdue account-lien notes; at the end of
+// every block its balances go to their holders (oldest note first; main-chain primes, then ring primes,
+// smallest first; at face value); and the income of the rings it is payee of goes to the holder of its
+// oldest overdue account-lien note, counting toward that note, until nothing is overdue.
+constexpr std::size_t kMaxAccountLiens = 8;      // open account-lien notes per issuer
+constexpr std::size_t kMaxSweepMoves = 256;      // assets moved from one arrested address per block
+struct RingDiversion {
+    Hash256 note{};  // the account-lien note the ring's income is counted toward
+    Address owner;   // the arrested payee, who gets the income back
+    bool operator==(const RingDiversion&) const = default;
+};
+using DiversionTable = std::map<std::uint64_t, RingDiversion>;  // by ring number
+
 // The sum of the schedule (nullopt on overflow).
 std::optional<Amount> noteTotal(const std::vector<NotePayment>& schedule);
 // What falls due by the end of block `height` (payments at heights <= height).

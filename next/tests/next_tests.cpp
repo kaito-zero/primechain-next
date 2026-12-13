@@ -2683,6 +2683,153 @@ void banksTests() {
                  "checks, automatic reserves, Fed shares, the discount window and the interbank rate, the FX desk, encodings, replay and reopening ok\n";
 }
 
+// Account liens (monetary-layer.md, "Account liens"; 2026-12-13).
+NoteTx lienIssue(const Engine& e, const Miner& signer, const Integer& fee_asset, std::vector<NotePayment> schedule, const Address& holder) {
+    NoteTx n = makeNote(e, signer, NoteKind::Issue, e.nonce(signer.address) + 1, fee_asset, {}, std::move(schedule), holder);
+    n.version = 3;
+    n.account_lien = true;
+    n.signature = sign(signer, noteSigningPayload(n));
+    return n;
+}
+
+void accountLienTests() {
+    namespace fs = std::filesystem;
+    std::string tmpl = (fs::temp_directory_path() / "pcnext-alien-XXXXXX").string();
+    require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
+    const std::string dir = tmpl + "/chain";
+    Policy policy;
+    policy.epoch_length = 1000;  // no distribution during these checks
+    policy.snapshot_interval = 4;
+    const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
+    const Miner &A = miners[0], &B = miners[1], &C = miners[2];
+    const Miner D = newMiner();  // the borrower: mines nothing
+    std::string error;
+    auto opened = Engine::open(dir, policy, Genesis{}, error);
+    require(opened.has_value(), "store: " + error);
+    Engine* e = &*opened;
+    mineTo(*e, 200, miners);
+    const Integer a = assetWith(*e, A, 10000);
+    Integer b = 0;
+    for (std::uint64_t p = 5; p <= e->chainFrontier().get_ui() && b == 0; p = nextPrime(p))
+        if (Integer(p) != a && !(e->balance(B.address, p) < Amount(10000))) b = Integer(p);
+    require(b != 0, "two assets");
+    const Integer small = a < b ? a : b, large = a < b ? b : a;
+    auto send = [&](const Miner& from, const Integer& x, std::uint64_t amount, const Address& to) {
+        require(e->submitTransfer(makeTransfer(*e, from, {{x, Amount(amount + 1)}}, {{x, Amount(amount), to}}, x, 1, e->nonce(from.address) + 1), error),
+                "transfer: " + error);
+    };
+    send(A, a, 500, D.address);
+    send(B, b, 200, D.address);
+    mineOne(*e, miners);
+    require(e->balance(D.address, a) == Amount(500) && e->balance(D.address, b) == Amount(200), "D is funded");
+
+    // 1. Form: version 3 only on an issue.
+    {
+        NoteTx bad = makeNote(*e, D, NoteKind::Pay, 1, large, sha3(Bytes{1}), {}, {}, {{large, Amount(1)}});
+        bad.version = 3;
+        bad.account_lien = true;
+        bad.signature = sign(D, noteSigningPayload(bad));
+        require(!e->submitNote(bad, error) && error == "only an issue carries an account lien", "an account lien is on an issue: " + error);
+    }
+    // 2. D owes B 300 and then C 300, both with an account lien, due at h1; D holds 700 (500 + 200) less its fees.
+    const std::uint64_t h1 = e->height() + 4;
+    const NoteTx n1 = lienIssue(*e, D, large, {{h1, Amount(300)}}, B.address);
+    require(e->submitNote(n1, error), "note 1: " + error);
+    mineOne(*e, miners);
+    const NoteTx n2 = lienIssue(*e, D, large, {{h1, Amount(300)}}, C.address);
+    require(e->submitNote(n2, error), "note 2: " + error);
+    mineOne(*e, miners);
+    const Hash256 id1 = noteId(n1), id2 = noteId(n2);
+    require(e->accountLiens().size() == 2 && !e->arrested(D.address), "two account liens; nothing overdue yet");
+    // An encoding round trip of a version 3 note.
+    {
+        NoteTx back;
+        require(decode(encode(n1), back, policy.limits, error) && back == n1 && back.account_lien, "version 3 round trip: " + error);
+    }
+    while (e->height() < h1 - 1) mineOne(*e, miners);
+    require(!e->arrested(D.address), "due at h1: not overdue before it");
+    mineOne(*e, miners);  // h1: D could still pay in it
+    require(e->height() == h1 && e->arrested(D.address) && e->notes().count(noteId(n1)), "h1 is in and unpaid: arrested for the next block");
+    const Amount b_before = e->balance(B.address, small) , c_before = e->balance(C.address, small);
+    const Amount d_total = *e->balance(D.address, small).add(e->balance(D.address, large));
+    const Amount b_large = e->balance(B.address, large), c_large = e->balance(C.address, large);
+    mineOne(*e, miners);  // h1 + 1: overdue at h1, so arrested in this block; swept at its end
+    // Each creditor got 300, oldest note first, smallest prime first: D keeps only the larger prime.
+    const Amount b_got = *(*e->balance(B.address, small).sub(b_before)).add(*e->balance(B.address, large).sub(b_large));
+    const Amount c_got = *(*e->balance(C.address, small).sub(c_before)).add(*e->balance(C.address, large).sub(c_large));
+    require(b_got == Amount(300) && c_got == Amount(300), "B and C were paid 300 each: " + b_got.str() + ", " + c_got.str());
+    require(e->balance(D.address, small) == Amount{} && e->balance(D.address, large) == *d_total.sub(Amount(600)),
+            "the smaller prime went first");
+    require(!e->notes().count(id1) && !e->notes().count(id2) && e->accountLiens().empty() && !e->arrested(D.address),
+            "both notes paid by the sweep: their liens end, D is free");
+    require(*e->balance(B.address, small).sub(b_before) == (a < b ? Amount(300) : Amount(200)), "note 1 took the smaller prime first");
+
+    // 3. A debt larger than the balance: D stays arrested; what it receives goes to the holder.
+    const Amount left = e->balance(D.address, large);  // 98: 700 less two fees and 600
+    const std::uint64_t h2 = e->height() + 3;
+    const NoteTx n3 = lienIssue(*e, D, large, {{h2, Amount(500)}, {h2 + 50, Amount(5)}}, B.address);
+    require(e->submitNote(n3, error), "note 3: " + error);
+    mineOne(*e, miners);
+    const Hash256 id3 = noteId(n3);
+    while (e->height() <= h2) mineOne(*e, miners);  // swept at the end of h2 + 1
+    require(e->arrested(D.address) && e->balance(D.address, large) == Amount{} &&
+                e->notes().at(id3).paid == *left.sub(Amount(1)),
+            "D's balance (less the fee) went to B; D is still arrested: paid " + e->notes().at(id3).paid.str());
+    // Outgoing: refused when sent, with the reason.
+    require(!e->submitTransfer(makeTransfer(*e, D, {{large, Amount(2)}}, {{large, Amount(1), A.address}}, large, 1, e->nonce(D.address) + 1), error) &&
+                error.find("arrested") != std::string::npos,
+            "an arrested address cannot send: " + error);
+    require(!e->submitNote(lienIssue(*e, D, large, {{e->height() + 9, Amount(5)}}, C.address), error) && error.find("arrested") != std::string::npos,
+            "an arrested address cannot issue: " + error);
+    // Incoming: A sends D 150; at the block's end it goes to B.
+    const Amount b3 = e->balance(B.address, a);
+    send(A, a, 150, D.address);
+    mineOne(*e, miners);
+    require(e->balance(D.address, a) == Amount{} && !(*e->balance(B.address, a).sub(b3) < Amount(150)) &&
+                e->notes().at(id3).paid == *left.sub(Amount(1))->add(Amount(150)),
+            "D's incoming coins paid the note");
+    // Enough comes in: only the overdue part is taken, D keeps the rest and is free again (the last 5 is not due yet).
+    const Amount owed = noteOverdueAmount(e->notes().at(id3), e->height());
+    send(A, a, 1000, D.address);
+    mineOne(*e, miners);
+    require(!e->arrested(D.address) && e->notes().count(id3) && e->balance(D.address, a) == *Amount(1000).sub(owed),
+            "only the overdue part was taken; D is free");
+    send(D, a, 10, A.address);
+    mineOne(*e, miners);
+    require(e->nonce(D.address) == 4, "a free address sends again");  // 3 issues, then this transfer
+
+    // 4. At most 8 open account liens per address (note 3 is still open).
+    for (int i = 0; i < 7; ++i) {
+        require(e->submitNote(lienIssue(*e, D, a, {{e->height() + 500, Amount(1)}}, C.address), error), "lien " + std::to_string(i) + ": " + error);
+        mineOne(*e, miners);
+    }
+    require(e->accountLiens().size() == 8, "eight open account liens");
+    require(!e->submitNote(lienIssue(*e, D, a, {{e->height() + 500, Amount(1)}}, C.address), error) &&
+                error == "an address gives at most 8 open account liens",
+            "a ninth is refused: " + error);
+
+    // 5. Replay and reopening.
+    const Hash256 root = e->stateRoot();
+    const std::set<Hash256> liens = e->accountLiens();
+    {
+        std::vector<Block> all;
+        for (std::uint64_t h = 1; h <= e->height(); ++h) {
+            Bytes raw;
+            std::optional<Bytes> ring;
+            Block blk;
+            require(e->storedHeight(h, raw, ring, error) && decode(raw, blk, policy.limits, error), "stored block: " + error);
+            all.push_back(blk);
+        }
+        auto replayed = Engine::replay(policy, all, error);
+        require(replayed && replayed->stateRoot() == root && replayed->accountLiens() == liens, "account liens replay: " + error);
+    }
+    opened.reset();
+    auto again = Engine::open(dir, policy, Genesis{}, error);
+    require(again && again->stateRoot() == root && again->accountLiens() == liens, "account liens survive reopening: " + error);
+    fs::remove_all(tmpl);
+    std::cout << "account liens: form, arrest, sweep order and priority, incoming coins, release, the cap of 8, replay and reopening ok\n";
+}
+
 void notesTests() {
     namespace fs = std::filesystem;
     std::string tmpl = (fs::temp_directory_path() / "pcnext-notes-XXXXXX").string();
@@ -2930,6 +3077,7 @@ int main(int argc, char** argv) {
         else if (mode == "memo") memoTests();
         else if (mode == "keys") keysTests();
         else if (mode == "notes") notesTests();
+        else if (mode == "account_liens") accountLienTests();
         else if (mode == "banks") banksTests();
         else if (mode == "certificates") certificateTests();
         else throw std::runtime_error("usage: primechain-next-tests codec|engine|transfers|persistence|parameters|chain|caps|memo [limit]");

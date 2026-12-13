@@ -409,12 +409,14 @@ bool Engine::submitTransfer(const Transfer& t, std::string& error) {
     }
     if (!checkTransferForm(t, error)) return false;
     if (t.nonce <= nonce(t.sender)) { error = "nonce already used"; return false; }
+    if (arrested(t.sender)) { error = arrestText(t.sender); return false; }
     pending_transfers_.push_back(t);
     return true;
 }
 
 bool Engine::applyTransfer(const Transfer& t, std::string& error) {
     if (t.nonce != nonce(t.sender) + 1) { error = "nonce out of order"; return false; }
+    if (arrested(t.sender)) { error = arrestText(t.sender); return false; }
     for (const auto& in : t.inputs) {
         const AssetId x{in.ring, in.asset, in.index};
         if (ledger_.owned(x, t.sender) < in.amount) { error = "insufficient balance in asset " + x.str(); return false; }
@@ -849,6 +851,8 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     pending_primes_.clear();
     // 3. D17: epoch distribution when the block being sealed ends an epoch.
     if ((height_ + 1) % parameter(Param::EpochLength) == 0) distributePools();
+    // 4. Account liens: an arrested address's balances go to its creditors, after every credit of the block.
+    accountLienStep();
     return sealBlock(p, accepted);
 }
 
@@ -1227,6 +1231,17 @@ Bytes Engine::encodeState() const {
             w.text(l.owner);
         }
     }
+    if (!account_liens_.empty() || !diverted_.empty()) {  // account liens
+        w.u8(4);
+        w.varint(account_liens_.size());
+        for (const auto& id : account_liens_) w.hash(id);
+        w.varint(diverted_.size());
+        for (const auto& [ring, d] : diverted_) {
+            w.varint(ring);
+            w.hash(d.note);
+            w.text(d.owner);
+        }
+    }
     return w.data();
 }
 
@@ -1301,6 +1316,8 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
     notes_.clear();
     banks_ = BankTable{};
     liens_.clear();
+    account_liens_.clear();
+    diverted_.clear();
     finance_root_cache_.reset();
     for (std::uint8_t last = 0; !r.done();) {  // M2/M3: optional sections in tag order
         std::uint8_t tag = 0;
@@ -1322,6 +1339,20 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
                 RingLien x;
                 if (!r.varint(ring) || !r.hash(x.note) || !r.varint(x.grace) || !r.text(x.owner, l.max_text) || !notes_.count(x.note) || !liens_.emplace(ring, x).second)
                     return fail("bad lien");
+            }
+        } else if (tag == 4) {
+            std::uint64_t rings = 0;
+            if (!r.varint(count) || count > r.remaining()) return fail("bad account liens");
+            for (std::uint64_t i = 0; i < count; ++i) {
+                Hash256 id{};
+                if (!r.hash(id) || !notes_.count(id) || !account_liens_.insert(id).second) return fail("bad account lien");
+            }
+            if (!r.varint(rings) || rings > r.remaining() || (count == 0 && rings == 0)) return fail("bad ring diversions");
+            for (std::uint64_t i = 0; i < rings; ++i) {
+                std::uint64_t ring = 0;
+                RingDiversion d;
+                if (!r.varint(ring) || !r.hash(d.note) || !r.text(d.owner, l.max_text) || !diverted_.emplace(ring, d).second)
+                    return fail("bad ring diversion");
             }
         } else {
             return fail("unknown state section");

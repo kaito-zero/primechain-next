@@ -106,7 +106,7 @@ come from the validator's ACCOUNT answer (not a proof); history from the followe
 
 | Command | What it does |
 |---|---|
-| `note-issue --to HOLDER --pay HEIGHT:X[,...] [--price X --out FILE]` | promise HOLDER the payments (HEIGHT may be `+N`); with a price the holder pays it and co-signs the file |
+| `note-issue --to HOLDER --pay HEIGHT:X[,...] [--price X --out FILE] [--lien-ring N] [--account-lien]` | promise HOLDER the payments (HEIGHT may be `+N`); with a price the holder pays it and co-signs the file; `--lien-ring` pledges a ring; `--account-lien`: while a payment is overdue your address is arrested and its coins and ring income go to the holder (2026-12-13) |
 | `note-endorse --note ID --to NEW [--recourse] [--price X --out FILE]` | pass a note you hold; with recourse you answer if the issuer does not pay |
 | `note-pay --note ID --amount X` | pay towards a note; the chain pays whoever holds it |
 | `note-cosign --file FILE` | sign a priced issue or endorsement as the holder, and send it; refused if the price needs coins held for your transactions still waiting |

@@ -205,6 +205,7 @@ bool Engine::submitBank(const BankTx& b, std::string& error) {
     }
     if (!checkBankForm(b, error)) return false;
     if (b.nonce <= nonce(b.signer)) { error = "nonce already used"; return false; }
+    if (arrested(b.signer)) { error = arrestText(b.signer); return false; }
     pending_banks_.push_back(b);
     return true;
 }
@@ -417,6 +418,8 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
             if (!sum) { error = "amount overflow"; return false; }
             slot = *sum;
         }
+    for (const auto& [who, assets] : need)
+        if (arrested(who)) { error = arrestText(who); return false; }
     for (const auto& [who, assets] : need)
         for (const auto& [x, amount] : assets)
             if (ledger_.owned(x, who) < amount) { error = who + ": insufficient balance in asset " + x.str(); return false; }

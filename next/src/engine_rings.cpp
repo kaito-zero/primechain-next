@@ -87,12 +87,14 @@ bool Engine::submitRingCommit(const RingCommit& c, std::string& error) {
     }
     if (!checkRingCommitForm(c, error)) return false;
     if (c.nonce <= nonce(c.discoverer)) { error = "nonce already used"; return false; }
+    if (arrested(c.discoverer)) { error = arrestText(c.discoverer); return false; }
     pending_ring_commits_.push_back(c);
     return true;
 }
 
 bool Engine::applyRingCommit(const RingCommit& c, std::uint64_t index, std::string& error) {
     const std::uint64_t h = height_ + 1;
+    if (arrested(c.discoverer)) { error = arrestText(c.discoverer); return false; }
     if (parameter(Param::RingGateOpen) == 0) { error = "gate 1 is closed: no new rings"; return false; }
     if (openRingsFull(h, error)) return false;  // B3.8: a proposer must not include it either
     const std::uint64_t epoch = static_cast<std::uint64_t>(parameter(Param::EpochLength));
@@ -143,6 +145,8 @@ bool Engine::checkRingPayeeForm(const RingPayee& p, std::string& error) const {
     const RingEntry* r = registry_.ring(p.ring);
     if (!r) { error = "unknown ring"; return false; }
     if (liens_.count(p.ring)) { error = "the ring is pledged: its payee is fixed until the lien ends"; return false; }
+    if (diverted_.count(p.ring)) { error = "the ring's income goes to a creditor (account lien): its payee is fixed"; return false; }
+    if (arrested(r->payees.back().second)) { error = arrestText(r->payees.back().second); return false; }
     // Signed by the current payee (R6).
     return checkSigned(ringPayeeSigningPayload(p), r->payees.back().second, p.public_key, p.signature, error);
 }
@@ -179,6 +183,7 @@ bool Engine::applyRingPayee(const RingPayee& p, std::string& error) {
     const std::uint64_t h = height_ + 1;
     const Address signer = registry_.ring(p.ring)->payees.back().second;  // the form check found the ring
     if (liens_.count(p.ring)) { error = "the ring is pledged: its payee is fixed until the lien ends"; return false; }
+    if (diverted_.count(p.ring)) { error = "the ring's income goes to a creditor (account lien): its payee is fixed"; return false; }
     if (p.nonce != nonce(signer) + 1) { error = "nonce out of order"; return false; }
     if (!p.public_key.empty() && !registerKey(signer, p.public_key, error)) return false;
     reportPayeeMove(p.ring, p.payee);  // the registry check below cannot fail after the checks above

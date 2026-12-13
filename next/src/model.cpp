@@ -160,6 +160,7 @@ void writeNoteFields(Writer& w, const NoteTx& n) {
         w.varint(n.lien_ring);
         w.varint(n.lien_grace);
     }
+    if (n.version >= 3) w.u8(n.account_lien ? 1 : 0);  // account liens: versions 1 and 2 are unchanged
     // holder_key is not signed: the holder adds it when co-signing, after the signer; it must still be
     // the key of the holder's address (checked), so leaving it out of the payload gives nothing away.
 }
@@ -401,7 +402,7 @@ bool readNote(Reader& r, NoteTx& n, const Limits& l) {
     std::uint8_t kind = 0, recourse = 0;
     std::uint64_t count = 0;
     std::uint64_t tag = 0;
-    if (!r.varint(tag) || tag != kNoteTag || !r.varint(n.version) || n.version < 1 || n.version > 2) return false;
+    if (!r.varint(tag) || tag != kNoteTag || !r.varint(n.version) || n.version < 1 || n.version > 3) return false;
     if (!r.text(n.network_id, l.max_text) || !r.u8(kind) || kind < 1 || kind > (n.version >= 2 ? 4 : 3) ||
         !r.text(n.signer, l.max_text) || !r.hash(n.note) || !r.varint(count) || count > kMaxNoteSchedule || count > r.remaining())
         return false;
@@ -423,8 +424,11 @@ bool readNote(Reader& r, NoteTx& n, const Limits& l) {
         n.money.push_back(std::move(m));
     }
     n.lien_ring = n.lien_grace = 0;
+    n.account_lien = false;
+    std::uint8_t account_lien = 0;
     return r.integer(n.fee_asset) && r.amount(n.fee) && r.varint(n.nonce) && r.bytes(n.public_key, l.max_key_bytes) &&
            (n.version < 2 || (r.varint(n.lien_ring) && r.varint(n.lien_grace))) &&
+           (n.version < 3 || (r.u8(account_lien) && account_lien <= 1 && ((n.account_lien = account_lien == 1), true))) &&
            r.bytes(n.holder_key, l.max_key_bytes) && r.bytes(n.signature, l.max_signature_bytes) &&
            r.bytes(n.holder_signature, l.max_signature_bytes);
 }

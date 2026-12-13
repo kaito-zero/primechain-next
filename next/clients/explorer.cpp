@@ -323,14 +323,14 @@ int note() {
     int rc = 0;
     const auto a = askFor<query::NotesAnswer>(q, rc);
     if (!a) return rc;
-    const auto& [id, n] = a->notes.at(0);
+    const auto& [id, n, account_lien] = a->notes.at(0);
     const auto total = noteTotal(n.schedule);
     const auto next = noteNextPayment(n);
     const Amount overdue = noteOverdueAmount(n, a->height);
     if (json()) {
         std::cout << "{\"id\":" << js(id) << ",\"height\":" << a->height << ",\"issuer\":" << js(n.issuer) << ",\"holder\":" << js(n.holder)
                   << ",\"issued\":" << n.issued << ",\"total\":" << js(total ? *total : Amount{}) << ",\"paid\":" << js(n.paid)
-                  << ",\"overdue\":" << js(overdue) << ",\"payments\":[";
+                  << ",\"overdue\":" << js(overdue) << ",\"account_lien\":" << (account_lien ? "true" : "false") << ",\"payments\":[";
         for (std::size_t j = 0; j < n.schedule.size(); ++j)
             std::cout << (j ? "," : "") << "{\"height\":" << n.schedule[j].height << ",\"amount\":" << js(n.schedule[j].amount) << "}";
         std::cout << "],\"recourse\":[";
@@ -343,6 +343,8 @@ int note() {
     if (next) std::cout << "next       " << primeText(next->amount) << " P at height " << next->height << "\n";
     std::cout << "status     " << (overdue != Amount{} ? "OVERDUE " + primeText(overdue) + " P" : std::string("in order")) << " at height "
               << a->height << "\n";
+    if (account_lien)
+        std::cout << "lien       account lien" << (overdue != Amount{} && n.holder != n.issuer ? ": the issuer's address is ARRESTED" : "") << "\n";
     for (const auto& p : n.schedule) std::cout << "  pays " << primeText(p.amount) << " P at height " << p.height << "\n";
     for (const auto& r : n.recourse) std::cout << "  endorser with recourse " << r << "\n";
     return 0;
