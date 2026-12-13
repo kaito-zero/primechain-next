@@ -134,8 +134,10 @@ is heavy, is reused, and levels off once the rings have caught up. The follower 
 - Roll-outs must stop at the first host that fails to come up. The restart script went on to the
   next host while val3 was down.
 - Miners must not depend on validators remembering their work across a restart.
-- Fault-model note: the quorum is 2 of 3 (⌈2n/3⌉). One validator down should not stop the chain,
-  but this was not tested during the drill; worth a short test.
+- Fault model, tested after the drill: the quorum is 2 of 3 (⌈2n/3⌉). On 2026-12-13 val3's
+  validator was stopped for 5.5 minutes (11:00:52–11:06:18 UTC, heights 32,940–33,058). val1 and
+  val2 kept deciding at about 24 blocks a minute with no safety faults, and val3 was back at the
+  tip within 30 seconds of starting. One validator down does not stop the chain.
 
 ## Not built yet (from the mortgage design)
 
