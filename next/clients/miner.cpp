@@ -106,6 +106,7 @@ int mine(const Args& a) {
     std::size_t at = 0;
     std::map<std::string, std::uint64_t> counts;
     std::pair<Hash256, std::string> last{};  // (tip, accepted frontier) of the last submission
+    double last_at = 0;                       // when it was accepted
     std::uint64_t height = 0;
     while (!g_stop && (deadline == 0 || seconds() < deadline)) {
         if (!conn.connected()) {
@@ -129,7 +130,10 @@ int mine(const Args& a) {
         height = status->height;
         if (until_height && height >= until_height) break;
         const std::pair<Hash256, std::string> view_key{status->tip, status->accepted_frontier.get_str()};
-        if (view_key == last) {  // nothing new decided since the last submission
+        // Nothing new decided since the last submission: wait, but not forever. A validator that restarts
+        // loses its pool of submissions, so after a minute without a decision the work is sent again
+        // (testnet 3, 2026-12-13: all three restarted and no miner resubmitted, so no block was proposed).
+        if (view_key == last && seconds() - last_at < 60) {
             sleepMs(period);
             continue;
         }
@@ -153,7 +157,10 @@ int mine(const Args& a) {
         std::cout << "submitted " << what << " at height " << height << ": " << resultName(result->code)
                   << (result->reason.empty() ? "" : " (" + result->reason + ")") << " in " << static_cast<long>(took_ms) << " ms"
                   << std::endl;
-        if (result->code == wire::ResultCode::Accepted) last = view_key;
+        if (result->code == wire::ResultCode::Accepted) {
+            last = view_key;
+            last_at = seconds();
+        }
         sleepMs(result->code == wire::ResultCode::Busy ? 1000 : period);
     }
     std::cout << "summary: height " << height;

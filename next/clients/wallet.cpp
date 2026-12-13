@@ -1066,7 +1066,7 @@ bool planMoney(const wire::Account& a, const Amount& amount, const Amount& fee, 
         fee_asset = best->asset;
         return true;
     }
-    auto p = plan(a.holdings, {Line{"-", amount, 0}}, fee, 1, kMaxNoteMoney, {1}, a.address, opt("asset"), error);
+    auto p = plan(a.holdings, {Line{"-", amount, 0}}, fee, kMaxNoteMoney, kMaxNoteMoney, {1}, a.address, opt("asset"), error);
     if (p.size() != 1) {
         if (error.empty()) error = "the holdings do not cover " + primeText(amount) + " P";
         return false;

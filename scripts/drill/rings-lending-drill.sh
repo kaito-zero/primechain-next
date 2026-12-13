@@ -68,7 +68,7 @@ loans)
         wal note-issue --network "$NET" --connect "$CONNECT" --key "$(key $B)" --to "$(addr $L)" \
             --pay +150:0.4,+300:0.4,+450:0.4 --price 1 --lien-ring "$ring" --lien-grace 100 \
             --out "$DRILL/loan-$B.note" --yes >"$DRILL/loan-$B.issue" 2>&1
-        grep -o "note ID [0-9a-f]*" "$DRILL/loan-$B.issue" | head -1 | awk '{print $3}' >"$DRILL/loan-$B.id"
+        grep -oE "note ID will be [0-9a-f]+" "$DRILL/loan-$B.issue" | head -1 | awk '{print $5}' >"$DRILL/loan-$B.id"
         say "loan $L -> $B on ring $ring: note $(cat "$DRILL/loan-$B.id")"
         send wal note-cosign --network "$NET" --connect "$CONNECT" --key "$(key $L)" --file "$DRILL/loan-$B.note" --yes | tail -1 | tee -a "$LOG"
     done ;;
