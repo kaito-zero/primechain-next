@@ -2427,7 +2427,7 @@ int main(int argc, char** argv) {
         }
         const std::string name = a.substr(2);
         if (name == "plain" || name == "yes" || name == "execute" || name == "dry-run" || name == "new-batch" || name == "json" ||
-            name == "all" || name == "recourse") {
+            name == "all" || name == "recourse" || name == "account-lien") {
             g[name] = "1";
             continue;
         }  // flags without a value
