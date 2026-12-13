@@ -128,6 +128,35 @@ is heavy, is reused, and levels off once the rings have caught up. The follower 
    25,704, so rebuilding its state did not help. Moving its `chain` directory aside and catching
    up from a peer took about 3 minutes for 25,000 blocks (kept as `chain.broken-20261213`).
 
+8. **A claim on a ring the note held no lien on waited for ever (fixed after the drill).** Found in
+   the unsecured-default test (below). Validators checked a note transaction's form when it arrived
+   and its state only at inclusion, so an impossible claim was "accepted", then left out of every
+   block while holding the holder's next nonce and a mempool slot. Now validators check the note
+   state when a note transaction arrives (`Engine::checkNoteState`, shared with inclusion) and refuse
+   it with the reason; after each block they drop waiting note transactions the new state refuses.
+   A note whose issue or endorsement is still waiting is judged at inclusion only, as before. The
+   wallet's `note-claim --query` first checks that the holder holds the note, that something is
+   overdue, and that the ring is pledged to it.
+
+## An unsecured default (tested 2026-12-13, 12:30–12:35 UTC)
+
+founder1 issued lender1 a note for 0.3 P, to be repaid in two payments of 0.2 P (the first due at 34,725),
+with no ring pledged. lender1 endorsed it to lender2 with recourse.
+
+| Height | What the chain showed |
+|---|---|
+| 34,686 | note open, 0.4 P owed |
+| 34,690 | holder lender2; lender1 listed as endorser with recourse |
+| 34,729 | OVERDUE 0.2 P, in founder1's public list of notes |
+| 34,768 | OVERDUE 0.4 P; founder1 paid 0.4 P late; the note closed and lender2 was paid |
+
+- An unsecured default has no remedy on chain: the note stays open and overdue, visible to all (the
+  credit record), with no expiry or write-off. Recourse is listed, not enforced. No interest accrues
+  on the arrears. The issuer can cure it at any time by paying; the payment goes to the holder then.
+- lender2's claim on founder1's unpledged ring 1 was accepted when sent and dropped at inclusion
+  (problem 8); ring 1 still paid founder1. The stuck transaction was forgotten in lender2's wallet.
+- Proposed answer, not built: account liens (`monetary-layer.md`, "Account liens", 2026-12-13).
+
 ## Lessons
 
 - A check that stops the node on damage is only as good as the check. A bug in it stopped every

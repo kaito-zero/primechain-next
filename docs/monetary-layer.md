@@ -1336,6 +1336,10 @@ transaction (step 1 above) and version 1 notes encode exactly as before.
     settled by the ring.
 - **State:** a lien table (ring → note, grace, owner), a light state section (tag 3), only when non-empty,
   and folded into `finance_root` only when non-empty, so earlier roots and snapshots are unchanged.
+- **State checked when sent (2026-12-13):** a note transaction's state rules (the note, its holder, what is
+  owed, the lien, the ring) are checked when it reaches a validator, not only at inclusion, so one that
+  cannot succeed is refused with its reason. After each block, waiting note transactions the new state
+  refuses are dropped. A note whose issue or endorsement is still waiting is judged at inclusion only.
 - **Clients:** `wallet note-issue --lien-ring N [--lien-grace G]`, `wallet note-claim --note ID --ring N`;
   `wallet rings` shows the pledge (follower query type 67).
 

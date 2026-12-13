@@ -22,6 +22,16 @@ std::optional<Amount> moneyTotal(const std::vector<NoteMoney>& money) {
 
 }  // namespace
 
+// True if a waiting transaction may still change the note `n` names (its issue or an endorsement is
+// waiting): then its state is judged at inclusion only, as before.
+bool Engine::noteStateOpen(const NoteTx& n, const std::vector<NoteTx>& waiting) {
+    if (n.kind == NoteKind::Issue) return false;
+    for (const auto& w : waiting)
+        if (&w != &n && ((w.kind == NoteKind::Issue && noteId(w) == n.note) || (w.kind == NoteKind::Endorse && w.note == n.note)))
+            return true;
+    return false;
+}
+
 bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
     if (n.version != kVersion1 && n.version != 2) { error = "unsupported note version"; return false; }
     const bool lien = n.lien_ring != 0;
@@ -95,6 +105,7 @@ bool Engine::submitNote(const NoteTx& n, std::string& error) {
     }
     if (!checkNoteForm(n, error)) return false;
     if (n.nonce <= nonce(n.signer)) { error = "nonce already used"; return false; }
+    if (!noteStateOpen(n, pending_notes_) && !checkNoteState(n, height_ + 1, error)) return false;
     pending_notes_.push_back(n);
     return true;
 }
@@ -106,9 +117,10 @@ void Engine::restoreOwner(std::uint64_t ring, const Address& owner, std::uint64_
         throw std::logic_error("lien owner payee: " + error);
 }
 
-bool Engine::applyNote(const NoteTx& n, std::string& error) {
-    const std::uint64_t h = height_ + 1;  // the block being sealed
-    if (n.nonce != nonce(n.signer) + 1) { error = "nonce out of order"; return false; }
+// The rules on the note table, the liens and the rings, for a block at height h: used at inclusion, and at
+// submission so a transaction that cannot succeed is refused with its reason instead of waiting in the
+// mempool (the unsecured-default test, 2026-12-13). Nonce and balances are checked at inclusion only.
+bool Engine::checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error) const {
     const Hash256 id = n.kind == NoteKind::Issue ? noteId(n) : n.note;
     const auto it = notes_.find(id);
     const Amount money = *moneyTotal(n.money);
@@ -134,7 +146,7 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
             error = "the note holds no lien on that ring";
             return false;
         }
-        if (!noteOverdue(it->second, height_)) { error = "nothing is overdue"; return false; }
+        if (!noteOverdue(it->second, h - 1)) { error = "nothing is overdue"; return false; }
         break;
     }
     if (n.kind == NoteKind::Issue && n.lien_ring != 0) {  // ring mortgages: the issuer pledges a ring it is payee of
@@ -143,6 +155,16 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
         if (r->payees.back().second != n.signer) { error = "only the ring's payee pledges it"; return false; }
         if (liens_.count(n.lien_ring)) { error = "the ring is already pledged"; return false; }
     }
+    return true;
+}
+
+bool Engine::applyNote(const NoteTx& n, std::string& error) {
+    const std::uint64_t h = height_ + 1;  // the block being sealed
+    if (n.nonce != nonce(n.signer) + 1) { error = "nonce out of order"; return false; }
+    if (!checkNoteState(n, h, error)) return false;
+    const Hash256 id = n.kind == NoteKind::Issue ? noteId(n) : n.note;
+    const auto it = notes_.find(id);
+    const Amount money = *moneyTotal(n.money);
     // Who pays the money, and to whom: a price goes from the holder to the signer; a payment from the
     // signer to the note's holder at this block.
     const Address payer = n.kind == NoteKind::Pay ? n.signer : n.holder;

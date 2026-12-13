@@ -81,7 +81,7 @@ int usage() {
                  "           [--price X --out FILE] [--fee X] [--yes]   pass a note you hold to NEW\n"
                  "  note-pay --network ID --connect HOST:PORT --key FILE --note ID --amount X [--fee X] [--yes]\n"
                  "                                        pay towards a note; the chain pays whoever holds it\n"
-                 "  note-claim --network ID --connect HOST:PORT --key FILE --note ID --ring N [--fee X] [--yes]\n"
+                 "  note-claim --network ID --connect HOST:PORT --key FILE --note ID --ring N [--query PATH] [--fee X] [--yes]\n"
                  "                                        as the holder of an overdue secured note: take the ring's\n"
                  "                                        income; past the grace, take the ring (the note is settled)\n"
                  "  note-cosign --network ID --connect HOST:PORT --key FILE --file FILE [--yes]\n"
@@ -1292,6 +1292,29 @@ bool scheduleArg(std::uint64_t now, std::vector<NotePayment>& out, std::string& 
     return true;
 }
 
+std::optional<query::RingsAnswer> askRings(std::uint64_t after, std::string& error);
+
+// note-claim with --query: the note must be held by `me`, overdue, and pledged by `ring`, before a fee is
+// spent on a claim the validators would refuse.
+bool claimPossible(const Hash256& note, std::uint64_t ring, const Address& me, std::string& error) {
+    std::uint64_t h = 0;
+    const auto e = askNote(note, &h, error);
+    if (!e) return false;
+    printNoteState(*e, h, std::cout);
+    if (e->note.holder != me) { error = "you do not hold this note (" + e->note.holder + " does)"; return false; }
+    if (noteOverdueAmount(e->note, h) == Amount{}) { error = "nothing is overdue on this note yet"; return false; }
+    const auto a = askRings(ring - 1, error);
+    if (!a) return false;
+    if (a->rings.empty() || a->rings[0].number != ring) { error = "no ring " + std::to_string(ring); return false; }
+    if (a->rings[0].lien_note != note) {
+        error = "ring " + std::to_string(ring) + " is not pledged to this note" +
+                (a->rings[0].lien_note == Hash256{} ? std::string(" (it is not pledged at all)") : " (it secures note " + hex(a->rings[0].lien_note) + ")") +
+                "; an unsecured note gives no claim on a ring";
+        return false;
+    }
+    return true;
+}
+
 int noteCommand(NoteKind kind) {
     const std::string what = std::string("note-") + noteKindName(kind);
     std::string error;
@@ -1335,6 +1358,8 @@ int noteCommand(NoteKind kind) {
         if (opt("ring").empty()) { std::cerr << what << ": --ring N is needed\n"; return 64; }
         n.version = 2;
         n.lien_ring = std::stoull(opt("ring"));
+        if (n.lien_ring == 0) { std::cerr << what << ": rings are numbered from 1\n"; return 64; }
+        if (!opt("query").empty() && !claimPossible(n.note, n.lien_ring, me, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     }
     if (kind != NoteKind::Pay && kind != NoteKind::Claim) {
         n.holder = opt("to");

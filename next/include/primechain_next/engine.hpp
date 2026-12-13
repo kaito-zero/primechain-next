@@ -399,6 +399,8 @@ private:
     // so the segment check is not repeated (the rows are still built from the chain's primes).
     bool applyRingBatch(const RingBatch& batch, bool append, std::string& error, bool segments_checked = false);
     bool checkNoteForm(const NoteTx& n, std::string& error) const;  // M2
+    bool checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error) const;
+    static bool noteStateOpen(const NoteTx& n, const std::vector<NoteTx>& waiting);
     bool applyNote(const NoteTx& n, std::string& error);
     void restoreOwner(std::uint64_t ring, const Address& owner, std::uint64_t h);  // ring mortgages
     bool checkMoneyForm(const std::vector<NoteMoney>& money, std::string& error) const;  // M3

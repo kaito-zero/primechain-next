@@ -1744,11 +1744,20 @@ std::optional<Block> Engine::applyDecidedPrime(const PrimeSubmission& prime, con
     // M2: drop included notes and stale nonces.
     std::set<Hash256> included_notes;
     for (const auto& n : block->notes) included_notes.insert(sha3(encode(n)));
+    // Also drop those the new state refuses (a claim on a note that was paid meanwhile, ...), unless a
+    // waiting issue or endorsement may still change their note: they would wait forever and hold a slot.
+    std::set<Hash256> refused_notes;
+    for (const auto& n : pending_notes_) {
+        std::string reason;
+        if (!included_notes.count(sha3(encode(n))) && !noteStateOpen(n, pending_notes_) && !checkNoteState(n, height_ + 1, reason))
+            refused_notes.insert(sha3(encode(n)));
+    }
     std::erase_if(pending_notes_, [&](const NoteTx& n) {
-        if (included_notes.count(sha3(encode(n)))) return true;
-        const bool stale = n.nonce <= nonce(n.signer);
-        drops_.notes += stale ? 1 : 0;
-        return stale;
+        const Hash256 hash = sha3(encode(n));
+        if (included_notes.count(hash)) return true;
+        const bool drop = n.nonce <= nonce(n.signer) || refused_notes.count(hash);
+        drops_.notes += drop ? 1 : 0;
+        return drop;
     });
     std::set<Hash256> included_banks;  // M3: as notes
     for (const auto& b : block->banks) included_banks.insert(sha3(encode(b)));

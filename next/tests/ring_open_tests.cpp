@@ -656,11 +656,11 @@ void lienTests() {
             require(!e.submitNote(v1, error) && error == "a lien needs note version 2", "version 1 carries no lien: " + error);
             NoteTx nograce = lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, sched, w.A.address, {}, 1, 0);
             require(!e.submitNote(nograce, error), "a lien needs a grace");
-            require(e.submitNote(lienNote(e, w.C, NoteKind::Issue, w.c_asset, {}, sched, w.A.address, {}, 1, 3), error),
-                    "a non-payee's pledge passes the form: " + error);
-            const std::uint64_t nc = e.nonce(w.C.address);
+            require(!e.submitNote(lienNote(e, w.C, NoteKind::Issue, w.c_asset, {}, sched, w.A.address, {}, 1, 3), error) &&
+                        error == "only the ring's payee pledges it",
+                    "a non-payee's pledge is refused when sent: " + error);
             w.next();
-            require(e.liens().empty() && e.nonce(w.C.address) == nc, "only the ring's payee pledges it");
+            require(e.liens().empty(), "only the ring's payee pledges it");
         }
         const Hash256 root0 = e.blocks().back().header.finance_root;
         const std::uint64_t h1 = e.height();
@@ -677,24 +677,26 @@ void lienTests() {
         // The payee is fixed while the lien stands; the ring cannot be pledged twice.
         require(!e.submitRingPayee(makePayee(e, w.B, 1, w.C), error) && error.find("pledged") != std::string::npos,
                 "no payee change while pledged: " + error);
-        require(e.submitNote(lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, {{e.height() + 9, Amount(5)}}, w.C.address, {}, 1, 3), error),
-                "a second pledge passes the form: " + error);
-        const std::uint64_t nb = e.nonce(w.B.address);
-        w.next();
-        require(e.nonce(w.B.address) == nb && e.liens().size() == 1, "a pledged ring is not pledged again");
+        // Refused when sent, with the reason, not left waiting (the unsecured-default test, 2026-12-13).
+        require(!e.submitNote(lienNote(e, w.B, NoteKind::Issue, w.b_asset, {}, {{e.height() + 9, Amount(5)}}, w.C.address, {}, 1, 3), error) &&
+                    error == "the ring is already pledged",
+                "a pledged ring is not pledged again: " + error);
         // Nothing overdue: no claim.
-        require(e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "claim form: " + error);
-        const std::uint64_t na = e.nonce(w.A.address);
-        w.next();
-        require(e.nonce(w.A.address) == na && e.rings().ring(1)->payees.back().second == w.B.address, "no claim before a payment is overdue");
+        require(!e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error) && error == "nothing is overdue",
+                "no claim before a payment is overdue: " + error);
         // Only the holder claims; a claim names the ring.
-        require(e.submitNote(lienNote(e, w.C, NoteKind::Claim, w.c_asset, id, {}, {}, {}, 1, 0), error), "C's claim passes the form");
+        require(!e.submitNote(lienNote(e, w.C, NoteKind::Claim, w.c_asset, id, {}, {}, {}, 1, 0), error) && error == "only the holder claims",
+                "C's claim is refused: " + error);
         {
             NoteTx noring = lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 0, 0);
             require(!e.submitNote(noring, error), "a claim names the ring");
         }
         while (e.height() <= h1 + 4) w.next();  // the first payment is overdue
-        require(e.rings().ring(1)->payees.back().second == w.B.address, "C's claim was refused");
+        require(e.rings().ring(1)->payees.back().second == w.B.address && e.pendingNoteCount() == 0, "nothing claimed, nothing waiting");
+        // A ring the note holds no lien on: refused when sent, so the holder's wallet is not stuck behind it.
+        require(!e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 2, 0), error) &&
+                    error == "the note holds no lien on that ring",
+                "no claim on a ring the note does not hold: " + error);
         // 2. Overdue, within the grace: the holder takes the income; the lien stands.
         require(e.submitNote(lienNote(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "claim: " + error);
         w.next();

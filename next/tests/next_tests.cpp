@@ -2452,9 +2452,10 @@ void banksTests() {
             "600u lent (less O's fee), owed with interest for the term");
     {
         NoteTx pass = makeNote(e, O, NoteKind::Endorse, o_nonce + 1, big, nid, {}, F1.address);
-        require(e.submitNote(pass, error), "form ok: " + error);
+        require(!e.submitNote(pass, error) && error == "the note is pledged to the Fed fund",
+                "a pledged note cannot be endorsed (refused when sent): " + error);
         mineOne(e, miners);
-        require(e.nonce(O.address) == o_nonce && e.notes().at(nid).holder == O.address, "a pledged note cannot be endorsed");
+        require(e.nonce(O.address) == o_nonce && e.notes().at(nid).holder == O.address, "the note stays with O");
     }
     {
         const bool queued = e.submitTransfer(makeTransfer(e, C1, {{big, Amount(1001)}}, {{big, Amount(1000), O.address}}, big, 1, ++c1_nonce), error);
@@ -2752,9 +2753,10 @@ void notesTests() {
         NoteTx stale = makeNote(e, C, NoteKind::Endorse, 1, a, id, {}, A.address);
         stale.paid = Amount(1);  // signed against another state
         stale.signature = sign(C, noteSigningPayload(stale));
-        require(e.submitNote(stale, error), "queued: " + error);
+        require(!e.submitNote(stale, error) && error == "the note was paid since the endorsement was signed",
+                "an endorsement signed for another paid amount is refused when sent: " + error);
         mineOne(e, miners);
-        require(e.notes().at(id).holder == C.address && e.nonce(C.address) == 0, "an endorsement signed for another paid amount is refused");
+        require(e.notes().at(id).holder == C.address && e.nonce(C.address) == 0, "the note is unchanged");
         NoteTx issue_paid = makeNote(e, A, NoteKind::Issue, 2, a, {}, {{h0, Amount(5)}}, B.address);
         issue_paid.paid = Amount(1);
         issue_paid.signature = sign(A, noteSigningPayload(issue_paid));
@@ -2773,13 +2775,18 @@ void notesTests() {
     require(e.balance(C.address, a) == *c_before.add(Amount(400)) && e.notes().at(id).paid == Amount(400) &&
                 noteOverdueAmount(e.notes().at(id), e.height()) == Amount(600),
             "400 reached the holder; 600 still overdue");
-    require(e.submitNote(makeNote(e, A, NoteKind::Pay, 3, a, id, {}, {}, {{a, Amount(601)}}), error), "overpay queued");
-    mineOne(e, miners);
-    require(e.notes().at(id).paid == Amount(400) && e.nonce(A.address) == 2, "paying more than is owed is refused");
+    require(!e.submitNote(makeNote(e, A, NoteKind::Pay, 3, a, id, {}, {}, {{a, Amount(601)}}), error) &&
+                error == "payment exceeds what is still owed",
+            "paying more than is owed is refused when sent: " + error);
+    require(e.notes().at(id).paid == Amount(400) && e.nonce(A.address) == 2, "nothing paid");
     const Amount pool_before = e.feePoolBalance(a);
     require(e.submitNote(makeNote(e, A, NoteKind::Pay, 3, a, id, {}, {}, {{a, Amount(600)}}), error), "pay the rest: " + error);
+    // The same payment twice: both pass when sent; the second cannot succeed once the first is in, and leaves the
+    // mempool instead of waiting there for ever.
+    require(e.submitNote(makeNote(e, A, NoteKind::Pay, 4, a, id, {}, {}, {{a, Amount(600)}}), error), "a second payment waits: " + error);
     mineOne(e, miners);
     require(e.notes().empty() && e.balance(C.address, a) == *c_before.add(Amount(1000)), "fully paid: the note leaves the table");
+    require(e.nonce(A.address) == 3 && e.pendingNoteCount() == 0, "the second payment was left out and dropped");
     require(e.blocks().back().header.finance_root == Hash256{} && e.feePoolBalance(a) == *pool_before.add(Amount(1)),
             "finance_root is zero again; the payer's fee went to the pool");
 
