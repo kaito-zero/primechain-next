@@ -1344,6 +1344,79 @@ is replaced by a plain foreclosure for now; income taken by the lender does not 
 arrears; the 30-day minimum grace (the drill uses short ones); repay-and-sell in one transaction; owner
 versus payee (leasing); bank capital checks on secured notes.
 
+### Account liens: arresting a defaulter's account (proposed 2026-12-13)
+
+**Why:** the unsecured-default test on testnet 3 (`testnet3-rings-lending-drill.md`, 2026-12-13) showed
+that a note without a ring pledge has no teeth. It goes overdue and stays open, visible to all, and the
+holder can do nothing on chain. **The founder's question:** can the chain arrest the borrower's account
+and collect on the note? It can: every note names its issuer's address, and the chain already computes
+overdue status from the height.
+
+**The term.** A note may carry an **account lien**, written into `NOTE_ISSUE` and signed by the issuer,
+as a ring pledge is. The lien follows the note: whoever holds it is the creditor. Notes without the term
+behave as today.
+
+**Arrest.** From the first block in which a payment of such a note is overdue, the issuer's address is
+**arrested**. No transaction starts or ends it; it follows from the note table and the height.
+- **Outgoing:** the address may only pay its overdue notes (`NOTE_PAY`), and the fee for it. Every
+  other spend from it is refused: transfers, prices of notes it buys, bank deposits, ring purchases,
+  and endorsing away notes it holds (they are value too). It can still sign what moves no value away
+  from it.
+- **Incoming (the founder, 2026-12-13): every credit to an arrested address goes to collecting the note
+  first, before anything else.** This covers transfers to it, ring income where it is the payee, block
+  rewards, note payments it receives as a holder, and bank payouts. The chain moves the credit straight
+  to the note's holder as a payment on the note, in the same block. Only what is left after the arrears
+  are covered reaches the address.
+- **The balance at the moment of default:** the holder sends `NOTE_COLLECT`, a note kind signed by the
+  holder, naming the note. It takes from the issuer's balance up to the overdue amount, counted as a
+  payment. A collect sent while nothing is overdue is refused at admission.
+- **Release:** once nothing is overdue on any account-lien note of the address, the arrest ends by
+  itself. Later payments that fall due may arrest the address again.
+
+**Priority between creditors.** Several overdue account-lien notes on one address are served in order
+of issue (the oldest note first), both for incoming credits and for collects. That is the same rule as a
+mortgage queue: the earlier lender lent against an account that had no prior claims on it.
+
+**Collecting only the arrears.** The lien takes what is overdue, not the whole note. Payments not yet due
+stay in the schedule, so a borrower who has caught up is free again. Whether a lender may call the whole
+note due (acceleration) after a long default is left open for now.
+
+**How it meets the other liens.**
+- **A ring pledge comes first for its own ring.** Income the ring lender has taken under the assignment
+  of rents (`RING_LIEN_RENTS`, or a claim within the grace) never reaches the address. Only income that
+  does reach it falls under the account lien.
+- **Unsecured notes have no claim** on the arrested address. They are paid only from what is left after
+  the account-lien notes are current.
+
+**The honest limit.** Addresses are free. A borrower who plans to default can move value to a fresh
+address before the due date, and nothing is frozen before default. The decision is deliberate: freezing
+an account for the whole life of a loan would make borrowing too costly. The arrest therefore catches a
+borrower who will not pay, or who is careless, and whatever the address keeps receiving: ring income,
+validator and founder pay, rewards, deposits paid out. **Ring pledges stay the strong form of security,**
+since ring income cannot be moved to another address. A lender can see the borrower's address, its
+rings, its income and its credit record before lending, and price the loan to match.
+
+**What the protocol needs** (deterministic, from state already committed in each block):
+- the account-lien flag in the note (version 2 `NOTE_ISSUE`, alongside `lien_ring`);
+- an index from address to its account-lien notes, ordered by issue, kept with the note table;
+- a check at every debit of an address: if one of its account-lien notes is overdue, only `NOTE_PAY` to
+  those notes and its fee pass;
+- a step at every credit to an address: if it is arrested, the credit first pays the overdue notes in
+  order (a note payment, recorded so explorers and wallets show where the coins went);
+- `NOTE_COLLECT`, a new note kind signed by the holder.
+
+**Clients.** The wallet shows an arrested address plainly ("arrested: 0.4 P overdue on note …; incoming
+coins go to its holder first"), and warns a sender that a payment to an arrested address goes to its
+creditor. `note-issue --account-lien`.
+
+**Depends on** the stateful admission check proposed after the default test: an arrested address's
+transfers must be refused when they arrive, not dropped at inclusion, or the borrower's wallet is stuck
+behind them.
+
+**Open:** acceleration after a long default; whether an account lien may also cover deposits the
+borrower holds in a bank (claims on the bank, not coins in the address); a limit on how many account
+liens an address may give.
+
 ### Leasing rings (agreed 2026-12-03)
 
 **The founder's view:** few owners will sell a ring unless they must; renting it out is the sensible
