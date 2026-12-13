@@ -452,6 +452,7 @@ bool decodeTyped(Type type, const Bytes& body, Message& out, const Limits& limit
     case Type::HistoryRequest: case Type::ItemRequest: case Type::BlockRequest: case Type::LatestRequest:
     case Type::RewardsRequest: case Type::PoolRequest: case Type::FactorRequest: case Type::PrattRequest:
     case Type::ValidatorsRequest: case Type::QueryStatusRequest: case Type::QueryAnswer: case Type::QueryRefused:
+    case Type::NotesRequest: case Type::BanksRequest: case Type::RingsRequest:
         return fail("a local query message (decoded by query.hpp)");  // T1a: never a wire::Message
     }
     return fail("unknown type");
