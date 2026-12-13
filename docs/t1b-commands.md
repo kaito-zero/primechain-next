@@ -134,7 +134,8 @@ checkpoints (`validator-program.md`, "Observer checkpoints"). Output below is il
 - **Later:** offline signing (sign on an offline machine, broadcast from another), with T2.
 
 **`sent.log`** is kept next to the key (mode 0600). It holds one line per sent transfer:
-`hash nonce time to amount asset`. No key material goes in it.
+`hash nonce time to amount asset`, and the coins each transaction holds until it is included or
+forgotten (`spend` lines; see `miner-and-wallet.md`, "Held coins"). No key material goes in it.
 
 ## Explorer (`primechain-next-explorer`)
 

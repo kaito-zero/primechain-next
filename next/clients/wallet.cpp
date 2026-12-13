@@ -368,7 +368,13 @@ std::string sentLogPath() { return opt("key") + ".sent.log"; }
 
 struct SentLog {
     struct Tx { std::string hash; std::uint64_t nonce{0}; bool forgotten{false}; };
+    // "spend HASH SIGNER NONCE ASSET:AMOUNTu ...": the coins a sent transaction takes from this wallet's
+    // holdings. SIGNER's nonce orders it: the coins are held until SIGNER's chain nonce reaches NONCE
+    // (included, or the nonce used by another transaction) or the hash is forgotten.
+    struct Spend { std::string hash; Address signer; std::uint64_t nonce{0}; std::map<Integer, Amount> coins; };
     std::vector<Tx> txs;
+    std::vector<Spend> spends;
+    std::set<std::string> forgotten;
     std::map<std::pair<std::string, std::size_t>, std::vector<std::string>> lines;  // (batch, line) -> every tx that carried it
     std::map<std::string, std::string> files;                          // file path -> batch
 };
@@ -395,9 +401,24 @@ SentLog readSentLog() {
             ls >> batch;
             std::getline(ls >> std::ws, path);
             log.files[path] = batch;
+        } else if (kind == "spend") {
+            SentLog::Spend sp;
+            ls >> sp.hash >> sp.signer >> sp.nonce;
+            std::string coin;
+            while (ls >> coin) {
+                const auto colon = coin.find(':');
+                Amount x;
+                std::string ignored;
+                if (colon == std::string::npos || !parseAmount(coin.substr(colon + 1), x, ignored)) continue;
+                Integer asset;
+                if (asset.set_str(coin.substr(0, colon), 10) != 0) continue;
+                sp.coins[asset] = *sp.coins[asset].add(x);
+            }
+            log.spends.push_back(std::move(sp));
         } else if (kind == "forget") {
             std::string hash;
             ls >> hash;
+            log.forgotten.insert(hash);
             for (auto& t : log.txs)
                 if (t.hash == hash) t.forgotten = true;
         }
@@ -457,6 +478,67 @@ std::vector<std::uint64_t> freeNonces(const wire::Account& a, const SentLog& log
     return out;
 }
 
+// The sent-log line that holds `coins` for a transaction signed by `signer` with `nonce`.
+std::string spendLine(const std::string& hash, const Address& signer, std::uint64_t nonce, const std::map<Integer, Amount>& coins) {
+    std::ostringstream os;
+    os << "spend " << hash << " " << signer << " " << nonce;
+    for (const auto& [asset, x] : coins)
+        if (x != Amount(0)) os << " " << asset.get_str() << ":" << x.str() << "u";
+    os << "\n";
+    return os.str();
+}
+
+std::map<Integer, Amount> coinsOf(const std::vector<NoteMoney>& money, const Integer& fee_asset, const Amount& fee) {
+    std::map<Integer, Amount> c;
+    for (const auto& m : money) c[m.asset] = *c[m.asset].add(m.amount);
+    if (fee != Amount(0)) c[fee_asset] = *c[fee_asset].add(fee);
+    return c;
+}
+
+// The spends of this wallet still waiting: not forgotten, and their signer's chain nonce below theirs.
+// The wallet's own nonce comes from `me`; another signer's (a co-signed note) is asked for, and if the
+// answer does not come the coins stay held.
+std::vector<SentLog::Spend> waitingSpends(const SentLog& log, const wire::Account& me, Connection& conn) {
+    std::map<Address, std::uint64_t> nonces{{me.address, me.nonce}};
+    std::vector<SentLog::Spend> out;
+    for (const auto& sp : log.spends) {
+        if (log.forgotten.count(sp.hash)) continue;
+        auto it = nonces.find(sp.signer);
+        if (it == nonces.end()) {
+            std::string error;
+            const auto a = conn.account(sp.signer, 10, error);
+            it = nonces.emplace(sp.signer, a ? a->nonce : 0).first;
+        }
+        if (it->second < sp.nonce) out.push_back(sp);
+    }
+    return out;
+}
+
+// Your account with the coins of waiting transactions taken out of its holdings, so that two
+// transactions sent before either is included never plan the same coins (2026-12-13 drill).
+std::optional<wire::Account> spendableAccount(Connection& conn, const Address& me, std::string& error) {
+    auto a = conn.account(me, 10, error);
+    if (!a) return a;
+    std::map<Integer, Amount> held;
+    std::size_t n = 0;
+    for (const auto& sp : waitingSpends(readSentLog(), *a, conn)) {
+        ++n;
+        for (const auto& [asset, x] : sp.coins) held[asset] = *held[asset].add(x);
+    }
+    Amount total;
+    for (auto& h : a->holdings) {
+        if (h.ring != 0) continue;
+        const auto it = held.find(h.asset);
+        if (it == held.end()) continue;
+        const Amount take = h.amount < it->second ? h.amount : it->second;
+        h.amount = *h.amount.sub(take);
+        total = *total.add(take);
+    }
+    if (total != Amount(0))
+        std::cerr << primeText(total) << " P held for " << n << " transaction(s) not yet included (see `pending`)\n";
+    return a;
+}
+
 bool confirm(const std::string& what) {
     if (flag("yes")) return true;
     if (!::isatty(STDIN_FILENO)) {
@@ -492,6 +574,9 @@ int sendPlan(std::vector<Planned>& plan, const KeyPair& k, bool key_registered, 
             << total.str() << " " << p.t.fee_asset.get_str() << "\n";
         for (auto n : p.lines)
             if (n) rec << "line " << batch << " " << n << " " << hash << "\n";
+        std::map<Integer, Amount> coins;
+        for (const auto& in : p.t.inputs) coins[in.asset] = *coins[in.asset].add(in.amount);
+        rec << spendLine(hash, p.t.sender, p.t.nonce, coins);
         if (!appendSentLog(rec.str(), error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         const auto r = conn.submit(p.t, 10, error);
         if (!r) {  // it may or may not have reached the validator: kept as pending (see `pending`)
@@ -535,7 +620,7 @@ int transfer() {
         std::cerr << "transfer: warning: the memo is public and permanent; anyone can read it in the chain\n";
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "transfer: " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "transfer: " << error << "\n"; return 2; }
     const SentLog log = readSentLog();
     auto p = plan(a->holdings, {Line{to, amount, 0}}, fee, 1000, number("max-inputs", 256), freeNonces(*a, log, 1), me, opt("asset"),
@@ -576,7 +661,7 @@ int bulkSend() {
     }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
     auto p = plan(a->holdings, {Line{opt("to"), amount, 0}}, fee, 1000, number("max-inputs", 256), freeNonces(*a, readSentLog(), 1), me,
                   "", error);
@@ -674,7 +759,7 @@ int sendMany() {
     if (!feeArg(fee, error)) { std::cerr << "send-many: " << error << "\n"; return 64; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "send-many: " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "send-many: " << error << "\n"; return 2; }
     if (resend) {  // the follower must have indexed every block the validator's nonce counts
         bool refused = false;
@@ -861,6 +946,17 @@ int pending() {
         ++waiting;
         std::cout << "nonce " << t.nonce << "  " << t.hash << "  pending\n";
     }
+    std::set<std::string> mine;
+    for (const auto& t : log.txs) mine.insert(t.hash);
+    for (const auto& sp : log.spends) {  // co-signed notes: your coins, another signer's transaction
+        if (mine.count(sp.hash) || log.forgotten.count(sp.hash)) continue;
+        std::uint64_t height = 0;
+        const Seen s = lookup(sp.hash, height, error);
+        if (s == Seen::NoFollower) { std::cerr << "pending: " << error << "\n"; return 2; }
+        if (s == Seen::Included) continue;
+        ++waiting;
+        std::cout << "co-signed (" << sp.signer << " nonce " << sp.nonce << ")  " << sp.hash << "  pending\n";
+    }
     if (!waiting) std::cout << "no pending transfers\n";
     return 0;
 }
@@ -984,7 +1080,7 @@ int upgrade() {
     const std::uint64_t fee = number("fee", 1);
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "upgrade: " << error << "\n"; return 1; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "upgrade: " << error << "\n"; return 1; }
     std::vector<wire::AccountHolding> hs;
     for (const auto& h : a->holdings)
@@ -1115,12 +1211,16 @@ int finishNote(NoteTx& n, const KeyPair& k, bool key_registered, Connection& con
         f << hex(encode(n)) << "\n";
         if (!f.flush()) { std::cerr << what << ": cannot write " << out << "\n"; return 1; }
         std::cout << "signed; give " << out << " to the holder " << n.holder << " for note-cosign"
-                  << (n.kind == NoteKind::Issue ? "; the note ID will be " + hex(noteId(n)) : std::string()) << "\n";
+                  << (n.kind == NoteKind::Issue ? "; the note ID will be " + hex(noteId(n)) : std::string()) << "\n"
+                  << "transaction " << hex(sha3(encode(n))) << " (nonce " << n.nonce << "); if the holder does not send it, "
+                  << "free the nonce with: pending --forget " << hex(sha3(encode(n))) << "\n";
     }
     const std::string hash = hex(sha3(encode(n)));
     std::ostringstream rec;
     rec << "tx " << hash << " " << n.nonce << " " << static_cast<std::uint64_t>(std::time(nullptr)) << " note-" << noteKindName(n.kind)
         << " " << moneyTotal(n.money).str() << " " << n.fee_asset.get_str() << "\n";
+    // A price is the holder's money (held by note-cosign in the holder's wallet); the signer pays the fee.
+    rec << spendLine(hash, n.signer, n.nonce, coinsOf(n.kind == NoteKind::Pay ? n.money : std::vector<NoteMoney>{}, n.fee_asset, n.fee));
     if (!appendSentLog(rec.str(), error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     if (cosign) return 0;  // sent by the holder
     const auto r = conn.submit(n, 10, error);
@@ -1202,7 +1302,7 @@ int noteCommand(NoteKind kind) {
     if (!feeArg(fee, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << what << ": " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << what << ": " << error << "\n"; return 2; }
     NoteTx n;
     n.network_id = opt("network");
@@ -1282,7 +1382,7 @@ int noteCosign() {
     }  // without the signer's key in the file (a registered signer), the validators check the signature
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "note-cosign: " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "note-cosign: " << error << "\n"; return 2; }
     std::cout << "note-cosign: you pay " << primeText(moneyTotal(n.money)) << " P and receive the note:\n";
     printNoteTx(n, std::cout);
@@ -1296,16 +1396,43 @@ int noteCosign() {
             return 1;
         }
     }
+    // The price was planned by the signer from your public balance, which does not show what your
+    // waiting transactions will spend: refuse a price that needs coins already held for one of them.
+    for (const auto& m : n.money) {
+        Amount have;
+        for (const auto& h : a->holdings)
+            if (h.ring == 0 && h.asset == m.asset) have = *have.add(h.amount);
+        if (have < m.amount) {
+            std::cerr << "note-cosign: the price takes " << primeText(m.amount) << " P of p" << m.asset.get_str() << ", but only "
+                      << primeText(have) << " P of it is not held for your transactions still waiting:\n";
+            for (const auto& sp : waitingSpends(readSentLog(), *a, conn))
+                if (sp.coins.count(m.asset)) std::cerr << "  " << sp.hash << "\n";
+            std::cerr << "note-cosign: not signing; once those are included (or forgotten with `pending --forget`), ask "
+                      << n.signer << " to forget this one (pending --forget " << hex(sha3(encode(n)))
+                      << ", which frees its nonce " << n.nonce << ") and sign again; the price is then planned from your balance\n";
+            return 1;
+        }
+    }
     if (!confirm("note-cosign")) return 1;
     if (!a->key_registered) n.holder_key = k.public_key;
     auto sig = signWithKey(k.secret_key, noteSigningPayload(n), error);
     if (!sig) { std::cerr << "note-cosign: " << error << "\n"; return 1; }
     n.holder_signature = *sig;
+    const std::string hash = hex(sha3(encode(n)));
+    // Held before it is sent (a crash cannot lose it); ordered by the signer's nonce, not yours.
+    if (!appendSentLog(spendLine(hash, n.signer, n.nonce, coinsOf(n.money, n.fee_asset, Amount(0))), error)) {
+        std::cerr << "note-cosign: " << error << "\n";
+        return 1;
+    }
     const auto r = conn.submit(n, 10, error);
-    if (!r) { std::cerr << "note-cosign: " << error << "\n"; return 1; }
-    std::cout << hex(sha3(encode(n))) << ": " << resultName(r->code) << (r->reason.empty() ? "" : " (" + r->reason + ")")
+    if (!r) { std::cerr << "note-cosign: " << error << " (its coins stay held until it is included or forgotten)\n"; return 1; }
+    std::cout << hash << ": " << resultName(r->code) << (r->reason.empty() ? "" : " (" + r->reason + ")")
               << (n.kind == NoteKind::Issue ? "\nnote ID " + hex(noteId(n)) : std::string()) << std::endl;
-    return r->code == wire::ResultCode::Accepted ? 0 : 1;
+    if (r->code != wire::ResultCode::Accepted) {
+        appendSentLog("forget " + hash + "\n", error);
+        return 1;
+    }
+    return 0;
 }
 
 int notesList() {
@@ -1560,6 +1687,13 @@ int finishBank(BankTx& b, const KeyPair& k, bool key_registered, Connection& con
     std::ostringstream rec;
     rec << "tx " << hex(sha3(encode(b))) << " " << b.nonce << " " << static_cast<std::uint64_t>(std::time(nullptr)) << " bank-"
         << bankKindName(b.kind) << " " << moneyTotal(b.money).str() << " " << b.fee_asset.get_str() << "\n";
+    {   // the signer's coins: the fee, its own founding contribution, and the money it pays (not a release,
+        // which comes out of the reserve account)
+        std::vector<NoteMoney> mine = b.kind == BankKind::Release ? std::vector<NoteMoney>{} : b.money;
+        if (b.kind == BankKind::Found && !b.founders.empty() && b.founders.front().address == b.signer)
+            mine.insert(mine.end(), b.founders.front().contribution.begin(), b.founders.front().contribution.end());
+        rec << spendLine(hex(sha3(encode(b))), b.signer, b.nonce, coinsOf(mine, b.fee_asset, b.fee));
+    }
     if (b.kind == BankKind::Found && !b.cosigners.empty()) {
         const std::string out = opt("out");
         if (out.empty()) { std::cerr << what << ": a founding needs --out FILE (every founder and role address co-signs it)\n"; return 64; }
@@ -1599,7 +1733,7 @@ int bankCommand(BankKind kind) {
     if (!feeArg(fee, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << what << ": " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << what << ": " << error << "\n"; return 2; }
     BankTx b;
     b.network_id = opt("network");
@@ -1624,7 +1758,7 @@ int bankCommand(BankKind kind) {
                 return 64;
             }
             f.address = part.substr(0, colon);
-            const auto fa = conn.account(f.address, 10, error);
+            const auto fa = f.address == me ? spendableAccount(conn, me, error) : conn.account(f.address, 10, error);
             if (!fa) { std::cerr << what << ": " << error << "\n"; return 2; }
             // The first founder (you) pays the fee too: planned together, so one holding is not counted twice.
             const bool mine = b.founders.empty();
@@ -1825,7 +1959,7 @@ int ringOpen() {
         Amount deposit = Amount::fromRaw(100000), fee;
         if (!opt("deposit").empty() && !parseAmount(opt("deposit"), deposit, error)) { std::cerr << "ring-open: bad --deposit\n"; return 64; }
         if (!feeArg(fee, error)) { std::cerr << "ring-open: " << error << "\n"; return 64; }
-        const auto a = conn.account(me, 10, error);
+        const auto a = spendableAccount(conn, me, error);
         if (!a) { std::cerr << "ring-open: " << error << "\n"; return 2; }
         const Amount need = *deposit.add(fee);
         const wire::AccountHolding* best = nullptr;
@@ -1914,7 +2048,7 @@ int ringPayee() {
     if (opt("ring").empty() || opt("to").empty()) { std::cerr << "ring-payee: needs --ring N and --to ADDR\n"; return 64; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "ring-payee: " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "ring-payee: " << error << "\n"; return 2; }
     RingPayee p;
     p.network_id = opt("network");
@@ -1957,7 +2091,7 @@ int bankCosign() {
     }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "bank-cosign: " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "bank-cosign: " << error << "\n"; return 2; }
     std::cout << "bank-cosign: you sign this founding";
     for (const auto& fd : b.founders)
@@ -2030,7 +2164,7 @@ int fxCommand(const std::string& what) {
     if (with_quote && !readQuote(opt("quote"), q, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << what << ": " << error << "\n"; return 2; }
-    const auto a = conn.account(me, 10, error);
+    const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << what << ": " << error << "\n"; return 2; }
     BankTx b;
     b.network_id = opt("network");

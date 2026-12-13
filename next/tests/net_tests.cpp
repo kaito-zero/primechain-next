@@ -3041,6 +3041,41 @@ void indexTest(const std::string& binary, std::uint16_t base) {
         std::cout << "  notes: a priced issue co-signed by the holder, an endorsement with recourse, partial and full payment to "
                      "the holder, via the wallet and the explorer\n";
 
+        // Two loans at once (2026-12-13 drill): Alice signs two priced notes for Carol before either is
+        // included, so both prices are planned from the same coins of Carol's public balance. Carol's wallet
+        // holds the coins of the first once she co-signs it and refuses the second; signed again after the
+        // first is included, a smaller second goes through. (Carol holds about 1,499u: 800u twice does not fit;
+        // she keeps about 650u for the bank below.)
+        {
+        const std::string loan1 = net.root + "/loan1.hex", loan2 = net.root + "/loan2.hex", loan3 = net.root + "/loan3.hex";
+        const auto [l1, o1] = send({"note-issue", "--key", key, "--to", carol, "--pay", "+80:900u", "--price", "800u", "--out", loan1}, "loan1");
+        const auto [l2, o2] = send({"note-issue", "--key", key, "--to", carol, "--pay", "+80:900u", "--price", "800u", "--out", loan2}, "loan2");
+        require(l1 == 0 && l2 == 0, "Alice signs two priced notes for Carol:\n" + o1 + o2);
+        const auto [c1, k1] = send({"note-cosign", "--key", keys[0], "--file", loan1}, "loan1-cosign");
+        require(c1 == 0 && k1.find(": accepted") != std::string::npos, "Carol co-signs the first:\n" + k1);
+        const std::string idtag = "note ID ", first = k1.substr(k1.find(idtag) + idtag.size(), 64);
+        const auto [c2, k2] = send({"note-cosign", "--key", keys[0], "--file", loan2}, "loan2-cosign");
+        require(c2 != 0 && k2.find("not signing") != std::string::npos, "Carol's wallet refuses the second (coins held):\n" + k2);
+        const std::string ftag = "pending --forget ", second = k2.substr(k2.find(ftag) + ftag.size(), 64);
+        require(k2.find(ftag) != std::string::npos, "the refusal names the transaction to forget:\n" + k2);
+        std::string seen;
+        require(waitFor([&] { seen = notesOf(carol, "loan1-notes").second; return seen.find(first) != std::string::npos; }),
+                "the first loan is included:\n" + seen);
+        // Alice forgets the refused one, so its nonce is used again (else her next transactions would wait for it).
+        const auto [rf2, fo2] = run(g_wallet, {"pending", "--forget", second, "--key", key, "--query", qs, "--network", net.network},
+                                    "loan2-forget");
+        require(rf2 == 0 && fo2.find("forgotten") != std::string::npos, "Alice forgets the refused note:\n" + fo2);
+        const auto [l3, o3] = send({"note-issue", "--key", key, "--to", carol, "--pay", "+80:60u", "--price", "50u", "--out", loan3}, "loan3");
+        require(l3 == 0, "Alice signs the second again:\n" + o3);
+        const auto [c3, k3] = send({"note-cosign", "--key", keys[0], "--file", loan3}, "loan3-cosign");
+        require(c3 == 0 && k3.find(": accepted") != std::string::npos, "Carol co-signs it now:\n" + k3);
+        const std::string third = k3.substr(k3.find(idtag) + idtag.size(), 64);
+        require(waitFor([&] { seen = notesOf(carol, "loan3-notes").second; return seen.find(third) != std::string::npos; }),
+                "the second loan is included (its nonce reused):\n" + seen);
+        std::cout << "  notes: two loans at once: the holder's wallet holds the first price's coins and refuses a second "
+                     "planned on them; the issuer forgets it, signs again with the same nonce, and it is included\n";
+        }
+
         // M3: a bank end to end. Alice founds it with 2,000u; Frank's key takes deposits, Erin's operates; both
         // co-sign the founding file and Erin, the last, sends it. Carol deposits 500u, redeems 200u to Dave, and
         // the bank (Erin) settles.

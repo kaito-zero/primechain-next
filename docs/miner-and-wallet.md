@@ -75,6 +75,17 @@ a forgotten transfer's nonce is reused first: a forgotten transfer and its repla
 land. A refused transfer is marked forgotten at once; one sent without an answer stays pending until
 included or forgotten. `pending --forget` refuses a transfer already included.
 
+**Held coins (2026-12-13).** Every sent transaction that spends your holdings also writes
+`spend HASH SIGNER NONCE ASSET:AMOUNTu ...`: transfers their inputs, notes and bank transactions their
+fee and the money you pay, `note-cosign` the price you pay (with the note signer's nonce). Until
+SIGNER's chain nonce reaches NONCE (included, or the nonce used by another transaction) or the hash
+is forgotten, those coins are taken out of your holdings when the wallet plans anything, so two
+transactions sent before either is included never plan the same coins (the testnet 3 drill: a lender
+with two loans at once). The wallet prints how much it holds back. A price is planned by the note's
+signer from your public balance, which does not show what you have promised; `note-cosign` refuses a
+price that needs held coins and names the transaction the signer should forget (`pending --forget`,
+which frees its nonce) before signing again. `pending` also lists co-signed notes still waiting.
+
 **send-many.** The batch ID is a hash of the file. A rerun skips every line already sent in that batch
 (paid if any transfer that carried it is included; skipped while one is still waiting) and sends only
 the rest. A line whose transfers were all forgotten is sent again only with `--query`, after the
@@ -98,7 +109,7 @@ come from the validator's ACCOUNT answer (not a proof); history from the followe
 | `note-issue --to HOLDER --pay HEIGHT:X[,...] [--price X --out FILE]` | promise HOLDER the payments (HEIGHT may be `+N`); with a price the holder pays it and co-signs the file |
 | `note-endorse --note ID --to NEW [--recourse] [--price X --out FILE]` | pass a note you hold; with recourse you answer if the issuer does not pay |
 | `note-pay --note ID --amount X` | pay towards a note; the chain pays whoever holds it |
-| `note-cosign --file FILE` | sign a priced issue or endorsement as the holder, and send it |
+| `note-cosign --file FILE` | sign a priced issue or endorsement as the holder, and send it; refused if the price needs coins held for your transactions still waiting |
 | `notes [--key K \| --address A \| --note ID] --query PATH` | open notes you issued, hold or answer for: paid, next payment, overdue |
 
 The explorer shows one note with `note ID` and lists notes in `block H --full`.

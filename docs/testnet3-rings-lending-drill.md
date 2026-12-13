@@ -116,9 +116,11 @@ is heavy, is reused, and levels off once the rings have caught up. The follower 
    only one output; a price spanning several holdings failed.
 4. **Lost transfers.** Funding transfers sent just before the halt were never included. The
    wallet kept them pending; they were forgotten (`wallet pending --forget`) and sent again.
-5. **A lender with two loans at once reuses the same coins (open, client).** The second loan is
-   refused at inclusion, and the retries then leave a nonce gap. Work-around: one loan at a time,
-   or forget the refused hashes. The wallet should reserve coins for pending transactions.
+5. **A lender with two loans at once reused the same coins (fixed after the drill, client).** The
+   second loan was refused at inclusion, and the retries then left a nonce gap. The wallet now holds
+   the coins of every transaction still waiting (`spend` lines in `sent.log`); `note-cosign` refuses
+   a price that needs held coins and names the transaction the borrower should forget, which frees
+   its nonce. Tested in `next_net_index` (two loans at once).
 6. **System updates restart our services (fixed 2026-12-13).** The daily unattended updates
    restarted the validator and miners on each host (06:02–06:33). The updates no longer restart
    any `pcnext-` service (`/etc/needrestart/conf.d/pcnext-no-restart.conf` on each host).
