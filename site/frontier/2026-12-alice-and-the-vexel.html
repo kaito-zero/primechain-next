@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alice and the Vexel · PrimeChain Frontier</title>
+<meta name="description" content="A cautionary tale from testnet 3: a promissory note, a sick cat, a lost miner, a copied cash note, a default, an auction, and a debt prison where the prisoners tabulate elliptic curves.">
+<link rel="canonical" href="https://primechainlabs.com/frontier/2026-12-alice-and-the-vexel.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="PrimeChain Labs">
+<meta property="og:title" content="Alice and the Vexel: a cautionary tale from testnet 3">
+<meta property="og:description" content="She pledged her ring, her cat got sick, her disk died, Bob kept a copy of the cash. What the chain did next, and what the validators made her do about it.">
+<meta property="og:url" content="https://primechainlabs.com/frontier/2026-12-alice-and-the-vexel.html">
+<meta property="article:published_time" content="2026-12-14">
+<meta name="twitter:card" content="summary">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="../index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="../main-chain.html">Main chain</a>
+    <a href="../rings.html">Rings</a>
+    <a href="../fed.html">Money &amp; Fed</a>
+    <a href="../monetary-policy.html">Monetary policy</a>
+    <a href="../lending.html">Lending</a>
+    <a href="../banks.html">Banks</a>
+    <a href="../cash-fx.html">Cash &amp; FX</a>
+    <a href="../security.html">Security</a>
+    <a href="../software.html">Software</a>
+    <a href="../status.html">Status</a>
+    <a class="here" href="../frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<p><a href="index.html">&larr; PrimeChain Frontier</a></p>
+<h1>Alice and the Vexel</h1>
+<p class="lead">A cautionary tale from testnet 3.</p>
+<p><em>Satire. The debt prison does not exist. Yet. PrimeChain Frontier, 14 December 2026</em></p>
+
+<p>At block prime 1,775,549, Alice did something very grown up: she issued a vexel. (The next
+prime, 1,775,551, is its twin. Alice took this as a good omen. It was not.)</p>
+<p>A vexel, for readers without a Russian grandmother, is a bill of exchange: a promise on paper.
+Hers lived on the chain, signed with a <a href="../security.html">post-quantum key</a>, and it
+promised Bob 0.2 P by a certain height. As collateral she pledged the income of her
+<a href="../rings.html">ring</a>, a modest little quadratic ring she had founded months ago. It
+threw off a trickle of founder shares every time a prime split in it.</p>
+<p>The plan was flawless. Her mother needed help with the rent. Alice would mine, her ring would
+earn, and the vexel would quietly pay itself off. &ldquo;It's basically a mortgage on
+mathematics,&rdquo; she told her mother, who nodded the way mothers nod.</p>
+
+<h2>The week of small disasters</h2>
+<p>On Monday the cat got sick. The vet called it &ldquo;something with the kidneys&rdquo; and named
+a number that also had something to do with kidneys. Alice paid it. Fine. One unexpected cost. Life
+has those.</p>
+<p>On Tuesday her mining rig's fan died with a sound like a tiny jet engine giving up on life. She
+replaced it, and decided this was a sign: it was time to stop using other people's software and
+write her own miner.</p>
+<p>She spent the rest of the week on it. It was beautiful. It tested every candidate with
+Miller&ndash;Rabin, forty rounds, in hand-tuned assembly. Then she pointed it at the
+<a href="../main-chain.html">main chain</a> and submitted her first prime.</p>
+<p>Refused.</p>
+<p>The validators do not accept &ldquo;probably prime&rdquo;. Every block on PrimeChain is a prime
+with a proof: a Pratt certificate, a witness whose powers run through the whole of p&nbsp;&minus;&nbsp;1,
+checked against factors the chain already knows. Miller&ndash;Rabin had told her the number was prime
+with a confidence of one in 2<sup>80</sup>. The validators had replied, in effect, &ldquo;lovely, now
+prove it&rdquo;.</p>
+<p>So she added Pratt certificates. Then she submitted a range of composites and was refused again,
+because for every composite the chain wants its smallest divisor, not just any divisor. Her client
+had cheerfully reported that 1,775,557 was divisible by 253,651, which is true, when its smallest
+divisor is 7. &ldquo;Technically correct,&rdquo; she muttered. The validators do not grade on
+technically.</p>
+<p>By Thursday it all worked. By Thursday night her disk failed.</p>
+<p>The code was gone. A week of assembly, gone. The key, at least, survived: the wallet had shown
+her <a href="../software.html">24 backup words</a> exactly once, and she had written them on the
+back of the vet's bill, which was the one piece of paper in the house she was certain never to
+lose.</p>
+<p>On Friday she restored her key, synced a fresh follower from the genesis file on
+<a href="https://github.com/midlincoln/primechain-next">GitHub</a>, and downloaded the reference
+miner.</p>
+<p>The reference miner is honest, careful and slow. It asks a validator for the status, waits for
+the answer, sends its work, waits for the answer, does it all again, and then takes a polite
+200&nbsp;millisecond nap between rounds. Four round trips per block. Alice watched it the way you
+watch a kettle.</p>
+<p>Also on Friday, the cat, now fully recovered and feeling generous, knocked the new fan into a
+glass of water.</p>
+<p>On Saturday she learned why her income had become what economists call
+&ldquo;theoretical&rdquo;. A faster miner from across the ocean was winning nearly nine blocks out
+of ten. His miner sent its work to all the validators at once, one round trip per block, and checked
+for news every 60 milliseconds. Distance, it turned out, mattered less than not taking naps. (He has
+since published it, as <code>pipeline-mine</code>, which Alice found deeply unhelpful in
+hindsight.)</p>
+<p>On Sunday her tooth cracked on a walnut. She did not even like walnuts. It was her mother's
+walnut. And the roof developed opinions about rain, loud ones, expressed mostly directly above her
+bed.</p>
+<p>So Alice did what people do. She asked Bob for some cash.</p>
+
+<h2>Cash</h2>
+<p>Bob, who is a good friend and a careful one, sent her a <a href="../cash-fx.html">cash note</a>.
+He also, being careful, saved a copy.</p>
+<p>Here is the thing about digital cash: whoever redeems a note first owns it. Alice meant to
+exchange hers for fresh cash right away. Then the cat needed its pills, the roof needed a bucket,
+and her mother needed a call. By the time she pressed the button, Bob's copy had already been
+redeemed. &ldquo;I was just testing the double-spend protection,&rdquo; said Bob, which was
+technically true.</p>
+<p>The protection worked perfectly. Alice did not find this comforting.</p>
+
+<h2>Default</h2>
+<p>The vexel came due. Alice's ring had earned something, but not 0.2 P of something. The chain,
+which has no feelings, recorded the default.</p>
+<p><a href="../lending.html">The rules</a> give a borrower 30 days of grace: 345,600 blocks, at the
+planned 7.5 seconds per block. Alice relaxed. A month is a long time. She could fix the roof, sell
+the walnuts, and talk to the cat about its choices.</p>
+<p>What Alice did not know is that testnet 3 does not take 7.5 seconds per block. It takes about
+0.75. Her month of grace lasted three days.</p>
+<p>On the fourth day Bob filed his claim, and the auction opened: seven days of bidding, or about
+seventeen hours on testnet 3.</p>
+<p>The bids went to a keyless escrow address, an address nobody controls, which is the blockchain's
+way of saying &ldquo;nobody touch anything&rdquo;. A ring founder bid 0.3 P. Bob made his credit bid
+of 0.1 P, which is the lender's way of saying &ldquo;I'll take it myself if nobody pays more&rdquo;.
+Another founder raised to 0.5. In the last block of the auction, nobody may bid at all. This rule
+exists so that nobody can snipe in the final second, and so that Alice could spend that block staring
+at the screen in peace.</p>
+<p>The ring was sold. Bob was paid. And Alice was sent, as the chain's rules have it in this story,
+to the Debt Prison.</p>
+
+<h2>The Debt Prison</h2>
+<p>The Debt Prison is run by the validators, who are totalitarian in the specific way that
+<a href="../fed.html">three servers agreeing by two-of-three quorum</a> can be.</p>
+<p>There are no bars. There is only work.</p>
+<p>Every morning the prisoners receive a conductor. &ldquo;Today,&rdquo; says the warden validator,
+&ldquo;you will find every elliptic curve of conductor 500,113.&rdquo;</p>
+<p>&ldquo;Every one?&rdquo; asks Alice.</p>
+<p>&ldquo;Every one.&rdquo;</p>
+<p>&ldquo;How will you know I found them all?&rdquo;</p>
+<p>&ldquo;We won't,&rdquo; says the validator. &ldquo;That's why tomorrow, Bob in cell four will
+check your list.&rdquo;</p>
+<p>Bob is there too. The double-spend test had a sequel.</p>
+<p>This is the cruelty of the place. The validators could check the curves themselves. A curve's
+conductor takes them microseconds to verify: discriminant, Tate's algorithm, done. But proving that
+no curve is missing takes heavy modular-symbol linear algebra. So the validators do what management
+does everywhere: they make two people do the same work and compare.</p>
+<p>Alice learns the language of the place. &ldquo;Rank zero&rdquo; is said with respect. &ldquo;Sha
+four&rdquo; is said in a whisper, like a ghost story about curve 571a, which has no points but four
+invisible ones. Once a week the prisoners are allowed out into the yard to watch the main chain walk
+past another prime power, and somebody gets the honour of writing down a generator for the field
+with 1361<sup>2</sup> elements.</p>
+<p>Some prisoners take up class groups as a hobby. They are not well.</p>
+
+<h2>Freedom</h2>
+<p>Years passed. Or, on testnet 3, a long weekend.</p>
+<p>Alice's curve lists piled up, each confirmed by a second prisoner, each one stretching the
+world's tables a little further past conductor 500,000. Somewhere in a university, a mathematician
+downloaded them and said &ldquo;huh&rdquo;. It was the highest praise the field allows.</p>
+<p>Then one day the warden validator called her in.</p>
+<p>&ldquo;Your note,&rdquo; it said, &ldquo;is covered. Your work has paid what you owed. In fact,
+you overpaid.&rdquo;</p>
+<p>&ldquo;I overpaid?&rdquo;</p>
+<p>&ldquo;Yesterday that would have gone to Bob,&rdquo; said the validator. &ldquo;But we patched
+it. The excess comes back to you.&rdquo;</p>
+<p>Alice walked out into the sunlight. The roof had been fixed by her mother. The cat had grown fat.
+Bob was still inside, checking someone's list.</p>
+<p>She did not issue another vexel. Not right away. But she did found a new ring, a better one,
+rewrote her miner with Pratt certificates from day one, kept it on two disks, and taught the cat
+not to touch the fan.</p>
+
+<div class="new"><h3>What's real and what isn't</h3>
+<p>On <a href="../status.html">testnet 3</a>, notes really can pledge ring income as collateral.
+Default really opens a 30-day grace, counted in blocks, which on today's fast testnet is about three
+days. A claim really opens a 7-day auction, with bids at a keyless escrow, the lender's credit bid,
+and no bids in the final block. Income past the debt really returns to the owner; that fix landed
+this week. Validators really refuse &ldquo;probably prime&rdquo; and want a Pratt certificate, and
+ranges really need each composite's smallest divisor. The reference miner really is that polite, and
+<code>pipeline-mine</code> really is that fast. Keys really come back from 24 words.
+<a href="../cash-fx.html">Cash</a> is still being designed, and yes, refreshing first is the whole
+game. The elliptic-curve tables beyond conductor 500,000 are an idea we're sketching as background
+work for miners. There is no debt prison and no warden. Nobody will be locked up to do it.</p></div>
+
+<p><em>PrimeChain Next is in testnet. Testnet coins have no value. The code is open:
+<a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>.</em></p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>
