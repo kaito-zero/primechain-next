@@ -1,0 +1,229 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024">
+<style>
+.c{font-family:"Comic Sans MS","Comic Neue","Chalkboard SE",cursive}
+.m{font-family:ui-monospace,Menlo,Consolas,monospace}
+.t{font-family:Georgia,"Times New Roman",serif}
+</style>
+<defs>
+<clipPath id="pc"><rect width="720" height="430" rx="6"/></clipPath>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<g id="alice">
+  <path d="M-42,6 Q-48,56 -30,60 L30,60 Q48,56 42,6 Q40,-44 0,-44 Q-40,-44 -42,6 Z" fill="#7a3220"/>
+  <rect x="-34" y="158" width="22" height="48" fill="#2b3550"/><rect x="12" y="158" width="22" height="48" fill="#2b3550"/>
+  <ellipse cx="-26" cy="208" rx="16" ry="7" fill="#151515"/><ellipse cx="26" cy="208" rx="16" ry="7" fill="#151515"/>
+  <path d="M-38,40 Q0,30 38,40 L50,160 L-50,160 Z" fill="#2f8f8a"/>
+  <rect x="-8" y="24" width="16" height="16" fill="#e8bb92"/>
+  <circle r="32" fill="#f2c9a0"/>
+  <path d="M-34,-2 Q-32,-40 0,-38 Q32,-40 34,-2 Q22,-22 6,-20 Q-14,-26 -34,-2 Z" fill="#7a3220"/>
+  <circle cx="-11" cy="2" r="3.6" fill="#1b1b1b"/><circle cx="11" cy="2" r="3.6" fill="#1b1b1b"/>
+  <circle cx="-19" cy="12" r="5" fill="#f0a090" opacity="0.6"/><circle cx="19" cy="12" r="5" fill="#f0a090" opacity="0.6"/>
+</g>
+<g id="bob">
+  <rect x="-34" y="158" width="22" height="48" fill="#30343c"/><rect x="12" y="158" width="22" height="48" fill="#30343c"/>
+  <ellipse cx="-26" cy="208" rx="16" ry="7" fill="#151515"/><ellipse cx="26" cy="208" rx="16" ry="7" fill="#151515"/>
+  <path d="M-40,40 Q0,30 40,40 L50,160 L-50,160 Z" fill="#4a6fb5"/>
+  <rect x="-8" y="24" width="16" height="16" fill="#d9a77e"/>
+  <circle r="32" fill="#e3b48c"/>
+  <path d="M-33,-6 Q-32,-42 0,-40 Q32,-42 33,-6 Q24,-26 0,-24 Q-24,-26 -33,-6 Z" fill="#3a2a1e"/>
+  <circle cx="-12" cy="2" r="9" fill="none" stroke="#111" stroke-width="2.5"/><circle cx="12" cy="2" r="9" fill="none" stroke="#111" stroke-width="2.5"/>
+  <path d="M-3,2 h6" stroke="#111" stroke-width="2.5"/>
+  <circle cx="-9" cy="2" r="3" fill="#1b1b1b"/><circle cx="15" cy="2" r="3" fill="#1b1b1b"/>
+</g>
+<g id="cat">
+  <path d="M22,-8 Q66,-8 54,-56" stroke="#e0893a" stroke-width="11" fill="none" stroke-linecap="round"/>
+  <ellipse cx="0" cy="-30" rx="30" ry="32" fill="#e0893a"/>
+  <path d="M-22,-44 q8,6 0,12 M22,-44 q-8,6 0,12 M-26,-24 q8,6 0,12 M26,-24 q-8,6 0,12" stroke="#b8692a" stroke-width="4" fill="none"/>
+  <ellipse cx="-14" cy="-2" rx="11" ry="6" fill="#f1a35c"/><ellipse cx="14" cy="-2" rx="11" ry="6" fill="#f1a35c"/>
+  <path d="M-21,-82 L-16,-108 L-3,-92 Z M21,-82 L16,-108 L3,-92 Z" fill="#e0893a"/>
+  <path d="M-15,-86 L-13,-100 L-7,-91 Z M15,-86 L13,-100 L7,-91 Z" fill="#f4b6a0"/>
+  <circle cx="0" cy="-72" r="24" fill="#e0893a"/>
+  <path d="M-13,-75 q5,-3 9,0 M4,-75 q5,-3 9,0" stroke="#1b1b1b" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path d="M-3,-66 h6 l-3,4 Z" fill="#e87a8a"/>
+  <path d="M-3,-60 q3,4 6,0" stroke="#1b1b1b" stroke-width="2" fill="none"/>
+  <path d="M-8,-64 h-20 M-8,-61 l-18,5 M8,-64 h20 M8,-61 l18,5" stroke="#f4e6d0" stroke-width="1.5"/>
+</g>
+<g id="srv">
+  <rect width="110" height="270" rx="8" fill="#232b3a" stroke="#3b4760" stroke-width="3"/>
+  <path d="M12,80 h86 M12,110 h86 M12,140 h86 M12,170 h86 M12,200 h86 M12,230 h86" stroke="#3b4760" stroke-width="3"/>
+  <circle cx="20" cy="95" r="3" fill="#3fb950"/><circle cx="20" cy="125" r="3" fill="#3fb950"/><circle cx="20" cy="155" r="3" fill="#3fb950"/><circle cx="20" cy="185" r="3" fill="#3fb950"/>
+  <circle cx="35" cy="40" r="8" fill="#ff4d4d" filter="url(#glow)"/><circle cx="75" cy="40" r="8" fill="#ff4d4d" filter="url(#glow)"/>
+  <path d="M24,26 l20,6 M86,26 l-20,6" stroke="#9aa3b2" stroke-width="3" stroke-linecap="round"/>
+</g>
+</defs>
+
+<rect width="1536" height="1024" fill="#0f1115"/>
+<text x="32" y="78" class="t" font-size="50" font-weight="bold" fill="#e3b341">Alice in the Ring Land</text>
+<text x="1504" y="76" text-anchor="end" class="t" font-size="21" fill="#9aa3b2">She borrowed on a note and ended up serving time under conductor 500,113.</text>
+
+<!-- Panel 1: the week of small disasters -->
+<g transform="translate(32,118)">
+<g clip-path="url(#pc)">
+  <rect width="720" height="430" fill="#1c2636"/>
+  <rect y="360" width="720" height="70" fill="#151b26"/>
+  <rect width="720" height="26" fill="#2a3446"/>
+  <path d="M120,26 l12,-10 l8,10 l10,-12" stroke="#151b26" stroke-width="4" fill="none"/>
+  <path d="M140,46 q-6,10 0,14 q6,-4 0,-14 Z M136,84 q-6,10 0,14 q6,-4 0,-14 Z" fill="#7fb4ff"/>
+  <g transform="rotate(4,265,95)">
+    <rect x="228" y="58" width="78" height="86" fill="#f4f1e8"/>
+    <text x="267" y="88" text-anchor="middle" class="c" font-size="14" font-weight="bold" fill="#111">VET BILL</text>
+    <text x="267" y="120" text-anchor="middle" class="c" font-size="22" fill="#c0392b">$$$$</text>
+  </g>
+  <use href="#alice" transform="translate(140,150)"/>
+  <ellipse cx="140" cy="170" rx="7" ry="9" fill="#5a1a1a"/>
+  <path d="M100,198 Q76,186 108,166" stroke="#2f8f8a" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <path d="M180,198 Q204,186 172,166" stroke="#2f8f8a" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <circle cx="110" cy="166" r="9" fill="#f2c9a0"/><circle cx="170" cy="166" r="9" fill="#f2c9a0"/>
+  <rect x="300" y="300" width="400" height="16" fill="#7a5232"/>
+  <rect x="316" y="316" width="14" height="44" fill="#5e3f26"/><rect x="668" y="316" width="14" height="44" fill="#5e3f26"/>
+  <rect x="540" y="190" width="132" height="110" rx="6" fill="#2a3140" stroke="#46536d" stroke-width="3"/>
+  <text x="556" y="214" class="m" font-size="15" fill="#9aa3b2">MINER</text>
+  <circle cx="606" cy="256" r="27" fill="#0b0d12" stroke="#46536d" stroke-width="3" stroke-dasharray="6 5"/>
+  <circle cx="654" cy="206" r="5" fill="#ff4d4d" filter="url(#glow)"/>
+  <path d="M420,228 L472,228 L465,300 L427,300 Z" fill="#7fb4ff" fill-opacity="0.28" stroke="#cfe3ff" stroke-width="2.5"/>
+  <path d="M423,250 L469,250" stroke="#cfe3ff" stroke-width="1.5"/>
+  <g transform="translate(446,276)">
+    <circle r="16" fill="#8b949e"/>
+    <ellipse rx="5" ry="14" fill="#c9d1d9" transform="rotate(20)"/><ellipse rx="5" ry="14" fill="#c9d1d9" transform="rotate(80)"/><ellipse rx="5" ry="14" fill="#c9d1d9" transform="rotate(140)"/>
+    <circle r="4" fill="#30363d"/>
+  </g>
+  <circle cx="436" cy="262" r="3" fill="#cfe3ff"/><circle cx="458" cy="258" r="2.5" fill="#cfe3ff"/><circle cx="448" cy="254" r="2" fill="#cfe3ff"/>
+  <path d="M410,218 q-4,8 0,10 q4,-2 0,-10 Z M484,212 q-4,8 0,10 q4,-2 0,-10 Z" fill="#7fb4ff"/>
+  <use href="#cat" transform="translate(366,300)"/>
+  <ellipse cx="404" cy="290" rx="10" ry="6" fill="#f1a35c"/>
+  <rect x="300" y="120" width="118" height="50" rx="18" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M352,168 L362,196 L372,168" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M354,167 L370,167" stroke="#f4f1e8" stroke-width="4"/>
+  <text x="359" y="152" text-anchor="middle" class="c" font-size="22" fill="#111">mrrp.</text>
+  <rect x="14" y="380" width="460" height="38" fill="#e3b341"/>
+  <text x="26" y="406" class="c" font-size="21" font-weight="bold" fill="#111">The cat recovered. The fan did not.</text>
+</g>
+<rect width="720" height="430" rx="6" fill="none" stroke="#e8e8e8" stroke-width="4"/>
+</g>
+
+<!-- Panel 2: probably prime -->
+<g transform="translate(784,118)">
+<g clip-path="url(#pc)">
+  <rect width="720" height="430" fill="#1a2230"/>
+  <rect y="360" width="720" height="70" fill="#141a24"/>
+  <rect x="150" y="300" width="360" height="16" fill="#7a5232"/>
+  <rect x="166" y="316" width="14" height="44" fill="#5e3f26"/><rect x="480" y="316" width="14" height="44" fill="#5e3f26"/>
+  <rect x="200" y="118" width="244" height="172" rx="8" fill="#0b0f14" stroke="#46536d" stroke-width="6"/>
+  <rect x="307" y="290" width="30" height="10" fill="#46536d"/>
+  <text x="214" y="148" class="m" font-size="15" fill="#3fb950">$ ./alice-miner --fast</text>
+  <text x="214" y="174" class="m" font-size="15" fill="#3fb950">1,775,563 ... PRIME</text>
+  <text x="214" y="198" class="m" font-size="15" fill="#3fb950">(probably: 1 in 2^80)</text>
+  <text x="214" y="222" class="m" font-size="15" fill="#3fb950">submitting...</text>
+  <g transform="rotate(-12,322,252)">
+    <rect x="236" y="228" width="172" height="46" rx="4" fill="#0b0f14" fill-opacity="0.6" stroke="#ff4d4d" stroke-width="4"/>
+    <text x="322" y="262" text-anchor="middle" class="m" font-size="30" font-weight="bold" fill="#ff4d4d">REFUSED</text>
+  </g>
+  <use href="#alice" transform="translate(80,150)"/>
+  <path d="M71,166 Q80,176 89,166" stroke="#5a1a1a" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path d="M118,198 Q156,176 190,170" stroke="#2f8f8a" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <circle cx="194" cy="169" r="9" fill="#f2c9a0"/>
+  <path d="M42,198 Q30,240 46,262" stroke="#2f8f8a" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <circle cx="47" cy="266" r="9" fill="#f2c9a0"/>
+  <use href="#srv" transform="translate(570,92)"/>
+  <text x="625" y="350" text-anchor="middle" class="m" font-size="14" fill="#9aa3b2">VALIDATOR</text>
+  <rect x="10" y="12" width="262" height="72" rx="18" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M70,82 L80,108 L96,82" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M72,81 L94,81" stroke="#f4f1e8" stroke-width="4"/>
+  <text x="141" y="42" text-anchor="middle" class="c" font-size="21" fill="#111">Forty rounds of</text>
+  <text x="141" y="70" text-anchor="middle" class="c" font-size="21" fill="#111">Miller–Rabin!</text>
+  <rect x="470" y="12" width="236" height="72" rx="18" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M600,82 L612,100 L624,82" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M602,81 L622,81" stroke="#f4f1e8" stroke-width="4"/>
+  <text x="588" y="42" text-anchor="middle" class="c" font-size="21" fill="#111">Lovely.</text>
+  <text x="588" y="70" text-anchor="middle" class="c" font-size="21" fill="#111">Now prove it.</text>
+  <rect x="14" y="380" width="420" height="38" fill="#e3b341"/>
+  <text x="26" y="406" class="c" font-size="21" font-weight="bold" fill="#111">“Probably prime” is not prime.</text>
+</g>
+<rect width="720" height="430" rx="6" fill="none" stroke="#e8e8e8" stroke-width="4"/>
+</g>
+
+<!-- Panel 3: Bob kept a copy -->
+<g transform="translate(32,572)">
+<g clip-path="url(#pc)">
+  <rect width="720" height="430" fill="#1d2535"/>
+  <rect y="360" width="720" height="70" fill="#151b26"/>
+  <g transform="rotate(-8,130,262)">
+    <rect x="70" y="236" width="118" height="56" rx="4" fill="#d7e8c9" stroke="#4b7a3a" stroke-width="3"/>
+    <text x="129" y="260" text-anchor="middle" class="m" font-size="15" font-weight="bold" fill="#24401b">CASH 0.1 P</text>
+    <text x="129" y="282" text-anchor="middle" class="m" font-size="14" fill="#24401b">#4471</text>
+  </g>
+  <path d="M158,200 Q132,232 150,252" stroke="#4a6fb5" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <use href="#bob" transform="translate(210,150)"/>
+  <circle cx="148" cy="256" r="9" fill="#e3b48c"/>
+  <path d="M198,168 Q212,176 226,166" stroke="#3a1f12" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path d="M250,198 Q290,204 318,192" stroke="#4a6fb5" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <g transform="rotate(-4,376,190)">
+    <rect x="318" y="162" width="118" height="56" rx="4" fill="#d7e8c9" stroke="#4b7a3a" stroke-width="3"/>
+    <text x="377" y="186" text-anchor="middle" class="m" font-size="15" font-weight="bold" fill="#24401b">CASH 0.1 P</text>
+    <text x="377" y="208" text-anchor="middle" class="m" font-size="14" fill="#24401b">#4471</text>
+  </g>
+  <circle cx="322" cy="192" r="9" fill="#e3b48c"/>
+  <text x="22" y="338" class="c" font-size="20" font-weight="bold" fill="#e3b341">the copy</text>
+  <path d="M64,320 L84,296" stroke="#e3b341" stroke-width="3"/><path d="M76,296 L84,296 L84,304" stroke="#e3b341" stroke-width="3" fill="none"/>
+  <use href="#alice" transform="translate(580,150)"/>
+  <path d="M572,170 h16" stroke="#5a1a1a" stroke-width="3" stroke-linecap="round"/>
+  <path d="M620,198 Q646,176 616,150" stroke="#2f8f8a" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <rect x="604" y="124" width="18" height="36" rx="3" fill="#111" stroke="#46536d" stroke-width="2"/>
+  <path d="M540,198 Q500,206 462,198" stroke="#2f8f8a" stroke-width="15" fill="none" stroke-linecap="round"/>
+  <circle cx="458" cy="198" r="9" fill="#f2c9a0"/>
+  <text x="640" y="118" class="c" font-size="16" fill="#9aa3b2">Mom ☎</text>
+  <rect x="10" y="12" width="330" height="72" rx="18" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M200,82 L212,110 L226,82" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M202,81 L224,81" stroke="#f4f1e8" stroke-width="4"/>
+  <text x="175" y="42" text-anchor="middle" class="c" font-size="20" fill="#111">Just testing the double-</text>
+  <text x="175" y="70" text-anchor="middle" class="c" font-size="20" fill="#111">spend protection.</text>
+  <ellipse cx="584" cy="50" rx="124" ry="40" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <circle cx="566" cy="100" r="7" fill="#f4f1e8" stroke="#111" stroke-width="2.5"/>
+  <circle cx="572" cy="116" r="4" fill="#f4f1e8" stroke="#111" stroke-width="2"/>
+  <text x="584" y="44" text-anchor="middle" class="c" font-size="19" fill="#111">I'll refresh it</text>
+  <text x="584" y="68" text-anchor="middle" class="c" font-size="19" fill="#111">after this call...</text>
+  <rect x="420" y="380" width="286" height="38" fill="#e3b341"/>
+  <text x="434" y="406" class="c" font-size="21" font-weight="bold" fill="#111">Bob kept a copy.</text>
+</g>
+<rect width="720" height="430" rx="6" fill="none" stroke="#e8e8e8" stroke-width="4"/>
+</g>
+
+<!-- Panel 4: the debt prison -->
+<g transform="translate(784,572)">
+<g clip-path="url(#pc)">
+  <rect width="720" height="430" fill="#121822"/>
+  <rect y="360" width="720" height="70" fill="#0d1219"/>
+  <rect x="150" y="10" width="420" height="62" rx="4" fill="#2a1d1d" stroke="#ff4d4d" stroke-width="3"/>
+  <text x="360" y="38" text-anchor="middle" class="t" font-size="26" font-weight="bold" fill="#ff8080">DEBT PRISON</text>
+  <text x="360" y="62" text-anchor="middle" class="m" font-size="15" fill="#e8e8e8">conductor of the day: 500,113</text>
+  <use href="#srv" transform="translate(468,168) scale(0.62)"/>
+  <use href="#srv" transform="translate(548,158) scale(0.62)"/>
+  <use href="#srv" transform="translate(628,168) scale(0.62)"/>
+  <text x="600" y="352" text-anchor="middle" class="m" font-size="13" fill="#9aa3b2">2-of-3 quorum</text>
+  <use href="#bob" transform="translate(380,222) scale(0.7)"/>
+  <path d="M374,236 h12" stroke="#3a1f12" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M410,200 q-5,9 0,12 q5,-3 0,-12 Z" fill="#7fb4ff"/>
+  <rect x="316" y="300" width="132" height="12" fill="#5e3f26"/>
+  <path d="M336,300 L346,262 L412,262 L404,300 Z" fill="#0b0f14" stroke="#46536d" stroke-width="2"/>
+  <text x="352" y="284" class="m" font-size="11" fill="#3fb950">checking</text>
+  <use href="#alice" transform="translate(150,196) scale(0.85)"/>
+  <ellipse cx="150" cy="213" rx="6" ry="7" fill="#5a1a1a"/>
+  <rect x="50" y="300" width="250" height="14" fill="#7a5232"/>
+  <path d="M168,300 L180,236 L292,236 L282,300 Z" fill="#0b0f14" stroke="#46536d" stroke-width="2"/>
+  <text x="190" y="256" class="m" font-size="12" fill="#3fb950">N = 500,113</text>
+  <text x="190" y="272" class="m" font-size="12" fill="#3fb950">curve 1  ✓</text>
+  <text x="190" y="288" class="m" font-size="12" fill="#e3b341">curve 2  ?</text>
+  <rect x="10" y="86" width="270" height="70" rx="18" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M130,154 L142,172 L156,154" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M132,153 L154,153" stroke="#f4f1e8" stroke-width="4"/>
+  <text x="145" y="114" text-anchor="middle" class="c" font-size="20" fill="#111">You could check it</text>
+  <text x="145" y="142" text-anchor="middle" class="c" font-size="20" fill="#111">yourselves!</text>
+  <rect x="472" y="88" width="200" height="50" rx="18" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M572,136 L582,156 L594,136" fill="#f4f1e8" stroke="#111" stroke-width="3"/>
+  <path d="M574,135 L592,135" stroke="#f4f1e8" stroke-width="4"/>
+  <text x="572" y="121" text-anchor="middle" class="c" font-size="22" fill="#111">We could.</text>
+  <rect x="14" y="380" width="500" height="38" fill="#e3b341"/>
+  <text x="26" y="406" class="c" font-size="21" font-weight="bold" fill="#111">There are no bars. There is only work.</text>
+</g>
+<rect width="720" height="430" rx="6" fill="none" stroke="#e8e8e8" stroke-width="4"/>
+</g>
+</svg>
