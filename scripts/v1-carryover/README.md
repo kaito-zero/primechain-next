@@ -14,13 +14,28 @@ Python 3, standard library only.
 primechain-client update-reward-index  WORKDIR
 primechain-client update-address-index WORKDIR
 
-# 2. build the table (up to a record height, or the indexes' end)
-python3 v1_balance_table.py WORKDIR --height 43997 --out table/
+# 2. list each validator reward pool, from epoch 0 to the current one (v1 client; without
+#    EPOCH it prints the current one). Run it on a copy of the record store: loading it
+#    can write recovery files beside it.
+for e in 0 1 2 3; do primechain-client validator-reward-pool STORE $e > pool-$e.txt; done
+
+# 3. build the tables (up to a record height, or the indexes' end)
+python3 v1_balance_table.py WORKDIR --height 43997 --out table/ \
+    --pool-holdings pool-0.txt --pool-holdings pool-1.txt --pool-holdings pool-2.txt --pool-holdings pool-3.txt
 ```
 
-`table/holdings.csv` is the canonical list (`address,prime,micro_units`, sorted by
-address, then prime as a number, `\n` line ends). `summary.txt` gives its hash, the
-number of holders, the supply and the largest holders. `totals.csv` sums each address.
+Two canonical lists are written (`address,prime,micro_units`, sorted by address, then
+prime as a number, `\n` line ends), each with its own hash in `summary.txt`:
+
+| File | Pools | Reserves | For |
+|---|---|---|---|
+| `holdings.csv` | one per epoch, as in v1 | own lines, `pcreserve_validator_<address>` | publishing, for anyone to check against v1 |
+| `holdings-genesis.csv` | as `holdings.csv` | counted with their validator | the genesis table |
+
+`--pools merged` puts all epoch pools on one line, `pcpool_validator_rewards`, and
+`--reserves validator` counts reserves with their validator in `holdings.csv` too.
+`summary.txt` also gives the number of holders, the supply and the largest holders;
+`totals.csv` sums each address.
 
 ## What it reads
 
@@ -31,20 +46,28 @@ number of holders, the supply and the largest holders. `totals.csv` sums each ad
 
 v1 holdings are labelled by prime, so each credit and debit applies to (address, prime).
 
-Two v1 state changes are in neither index and are rebuilt:
+Two v1 state changes need more than the index lines say:
 
 - **Validator pool credits.** Each prime's 1,000,000 micro-units, less what its record
-  paid miners, go to `pcpool_validator_rewards_epoch_<n>`. All epoch pools are one line,
-  `pcpool_validator_rewards`; their payouts are in the address index.
-- **Reserve releases.** `pcreserve_validator_<address>` is counted with `<address>`:
-  deposits to a reserve are transactions, its release back to the validator is not.
+  paid miners, go to `pcpool_validator_rewards_epoch_<n>`, `n` the validator epoch in
+  force at that record. A prime's epoch comes from the pool that paid it out (address
+  index); for primes a pool never paid out, from v1's own pool listing
+  (`--pool-holdings`), or from its neighbours when both are in one epoch. Without
+  listings, the tool stops if any prime is left unplaced (or use `--pools merged`).
+- **Reserve unlocks.** An unlock (transaction version 8) is signed by the validator,
+  but v1 takes the coins from `pcreserve_validator_<address>`. The index lists it as
+  sent by the validator, so the tool moves that debit (and its fee) to the reserve.
 
 ## Checks
 
 On a v1 workdir synced to integer 32165 (height 32163):
 
-- no negative holding;
+- no negative holding, with pools per epoch and reserves on their own lines (the form
+  in which a wrong pool or reserve rule would show);
 - the supply is 3450.000000, exactly one prime unit for each of the 3,450 primes up to 32165;
+- every holding left in the four epoch pools (381 holdings, 38.1 P) equals v1's own
+  `validator-reward-pool` listing at that height;
+- `--pools merged --reserves validator` gives the same hash as the first version of this tool;
 - at an earlier height, a wallet's total and number of holdings equal what
   `primechain-client address-report` printed for it at that height.
 
@@ -57,3 +80,5 @@ the copies differ (or the indexes do); `holdings.csv` can then be compared line 
   records or certificates.
 - The pool and reserve rules above follow v1 as launched (45% / 45% / 10%). If v1 changed
   its split or its reserve handling at some height, the table needs the same change.
+- What happens to the balances left in the pools is not decided here: the tables list
+  them under the pool addresses, as v1 holds them.
