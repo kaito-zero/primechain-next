@@ -127,17 +127,94 @@ pay only the backlog share (parameter 19).
   Opening stays PID-only.
 - **Finite fields beyond degree 2 (§4.2), and primitive elements.** Degree 1
   is already on chain: each prime's Pratt witness a is a primitive root of
-  F_p*. A sketch for later, not decided: a "tower record" for (p, n) would give
-  a polynomial f of degree n with constant term (−1)^n·a, so that N(x) = a,
-  together with the prime factors of M = (p^n − 1)/(p − 1). It is checked by
-  x^((p^n−1)/r) ≢ 1 mod f for each prime r dividing M, which also proves f
-  irreducible. Example: F_49 = F_7[x]/(x² + x + 3), where x has order 48 and
-  N(x) = 3, the witness of 7.
+  F_p*. Higher degrees: see "Evidence beyond rings" below (replaces the
+  earlier "tower record" sketch).
 - **Weak asymmetry for quadratics.** Generators of quadratic prime ideals are
   cheap to find (Cornacchia; continued fractions with the unit). So quadratic
   rings are a complete, canonical, verified record rather than
   hard-to-find work. The asymmetry grows with degree and in finite-field
   towers.
+
+## Evidence beyond rings: fields, curves, class groups (sketch, 2026-12-14)
+
+Status: direction agreed in discussion with the founder; a sketch, not decided
+in detail, no code. Pace is not the purpose: the chain's pace comes from the
+validators' cycle (measured ~0.75 s per block on testnet 3), and a minimum
+block interval is the planned brake. This is content.
+
+The chain walks the integers and factors every composite (smallest divisor
+per composite, full factorizations by recursion). Three kinds of evidence grow
+out of that.
+
+**A. Finite fields at prime powers (a block duty).** Every prime power
+q = t^n lies inside exactly one gap between consecutive block primes, and a
+field with q elements exists exactly when q is a prime power. The block that
+closes a gap containing q carries a field record for F_q:
+
+- t, n, and a monic f of degree n over F_t; x is its root in F_t[x]/(f);
+- check 1: x^M ≡ a mod f, where M = (t^n − 1)/(t − 1) and a is t's Pratt
+  witness (the norm of x is the witness one floor down);
+- check 2: x^((t^n − 1)/r) ≢ 1 mod f for each prime r dividing M;
+- M < q, so its factorization is already on chain; primes r dividing t − 1
+  are covered by t's Pratt check, since x^((t^n−1)/r) = a^((t−1)/r).
+
+Together these give x order exactly t^n − 1, so F_t[x]/(f) is a field and f
+is irreducible. Check 1 must be explicit: the constant term of f alone does
+not prove the norm before f is known to be irreducible. Example:
+F_49 = F_7[x]/(x² + x + 3): x has order 48 and x^8 = 3, the witness of 7.
+Frequency: 294 prime powers below 1.775 million; 99 between 1.78 and 4
+million (about one per 1,500 blocks, nearly all squares of primes). Finding
+f takes milliseconds or less. Open: any valid f or a canonical one (Conway
+polynomials are canonical and compatible across subfields but costly to prove
+minimal); reward or plain duty. Changes the block format: next reset, no
+activation height.
+
+Not chosen: requiring a generator of F_{p^n} for the block's own prime with
+a validator-set n. Factoring M at p ≈ 1.77 million was measured: n ≤ 7 takes
+milliseconds, n = 11 ranged from 24 ms to over 20 s on consecutive primes.
+Difficulty jumps with the luck of M's factors, so it can't pace the chain and
+could stall it.
+
+**B. Elliptic curves by conductor (an open track behind the chain).**
+Every elliptic curve over Q has a conductor N; for each N there are finitely
+many curves (sometimes none) in finitely many isogeny classes. Cremona's
+complete tables reach N = 500,000 (about 3.06 million curves in 2.16 million
+classes, from memory). The track hands out conductors in order from 500,001,
+never past the frontier:
+
+- work: modular symbols at level N (e.g. Cremona's eclib, GPL, run as a
+  separate program, not linked into next/), all rational newforms, their
+  curves;
+- check per curve (cheap): the discriminant uses only the primes of N (on
+  chain), Tate's algorithm at each, the product of local conductors is N;
+- completeness is not cheaply checkable: a list for N is accepted when 2 or 3
+  independent miners agree (quorum evidence, never a block rule);
+- byproducts per curve: torsion, rank bounds, and for rank 0 the analytic
+  order of Sha from the BSD formula (e.g. 571a: rank 0, Sha 4).
+
+Speed: the frontier moves roughly 160,000 integers a day at 7.5 s blocks;
+the track will fall far behind it, and that is fine. Cost per N at our sizes
+must be measured. A plain search over small equations is not enough: near
+1.775 million it hit 26 of 1,000 conductors in 60 s.
+
+**C. Class groups of non-PID imaginary quadratic rings (an open track
+behind the chain).** In |D| order, the structure of the class group of each
+non-PID field. Why it belongs with B:
+
+- CM: only 13 imaginary quadratic orders (the 9 PIDs and −12, −16, −27, −28)
+  have CM curves over Q. For class number h > 1 the h j-values are conjugate
+  over the ring class field, whose Galois group is the class group.
+- Heegner points: for a rank-1 curve of conductor N from B, the standard
+  construction of its rational point uses an imaginary quadratic ring where
+  the primes of N split, summed over that ring's class group.
+
+Certificate: generators and relations (Minkowski generation, genus theory
+for the 2-part) are cheap to check; an unconditional class number is the
+costly part (counting reduced forms; GRH methods are fast but conditional).
+
+Open for all three: rewards (A as duty or bonus; B and C perhaps a founder
+style share), quorum size for B, how C certifies class numbers, and how
+miners pick work.
 
 ## Instruments
 
