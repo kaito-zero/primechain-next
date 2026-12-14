@@ -43,6 +43,10 @@ struct Policy {
     // T1a: report the balance changes of every height applied (Engine::lastChanges), for a follower's
     // index. A local setting, not a protocol parameter: not in the digest, and it changes no state.
     bool report_changes{false};
+    // Ring mortgages: the shortest grace and the auction's length, protocol values (30 days, a week). Tests may
+    // shorten them; a value other than the protocol's is part of digest(), so every node of a network agrees.
+    std::uint64_t lien_min_grace{kLienMinGrace};
+    std::uint64_t auction_blocks{kAuctionBlocks};
     ParameterValues genesisParameters() const;
     Hash256 digest() const;                     // genesis configuration: network, limits, starting table
 };
@@ -165,6 +169,10 @@ public:
     const LienTable& liens() const { return liens_; }  // ring mortgages
     const std::set<Hash256>& accountLiens() const { return account_liens_; }  // account liens: their notes
     const DiversionTable& diversions() const { return diverted_; }           // rings whose income goes to a creditor
+    const AuctionTable& auctions() const { return auctions_; }               // ring mortgages: rings at auction
+    // Ring mortgages, part 2: liens from a version 3 issue (30-day grace, auction, income counted toward the
+    // arrears); version 2 liens keep the part 1 rules, so earlier blocks replay as they were applied.
+    const std::set<std::uint64_t>& auctionLiens() const { return auction_liens_; }
     // Account liens: `a` has an account-lien note with a payment overdue (at the last block applied).
     bool arrested(const Address& a) const;
     // a's account-lien notes with a payment overdue, oldest issue first.
@@ -412,6 +420,10 @@ private:
     void notePaid(const Hash256& id, std::uint64_t h);              // after a note's paid amount grew
     void setRingPayee(std::uint64_t ring, std::uint64_t h, const Address& payee, const char* what);
     void accountLienStep();                                          // account liens: the end-of-block sweep
+    void auctionStep();                                              // ring mortgages: auctions ending in this block
+    void restoreLenders(std::uint64_t h);                            // ring mortgages, part 2: income back to the owner
+    void moveEscrow(const std::vector<NoteMoney>& cash, const Address& to, Amount limit, const Hash256& item,
+                    std::vector<NoteMoney>* rest);                   // up to `limit` of `cash` from the auction escrow
     void updateDiversions(std::uint64_t h, const std::set<std::uint64_t>& rings, bool start);
     std::string arrestText(const Address& a) const;
     static bool noteStateOpen(const NoteTx& n, const std::vector<NoteTx>& waiting);
@@ -519,10 +531,32 @@ private:
     LienTable liens_;                                         // ring mortgages: pledged rings (state; light, as notes_)
     std::set<Hash256> account_liens_;                         // account liens: notes that carry one (state; light)
     DiversionTable diverted_;                                 // account liens: rings whose income goes to a creditor (state; light)
+    AuctionTable auctions_;                                   // ring mortgages: rings at auction (state; light)
+    std::set<std::uint64_t> auction_liens_;                   // rings pledged by a version 3 issue: part 2 rules (state; light)
     std::set<Hash256> reserve_moved_;                         // M3: banks that moved primes into their reserve in the open block (not state)
     // M2: financeRoot(notes_), recomputed only after the notes change (stateRoot and the header use it).
     // Not state. Before main net: make the table a journaled heavy member (b3.7 problem 1) and its root incremental.
     mutable std::optional<Hash256> finance_root_cache_;
+    void encodeAuctions(Writer& w) const {
+        w.varint(auction_liens_.size());
+        for (const auto ring : auction_liens_) w.varint(ring);
+        w.varint(auctions_.size());
+        for (const auto& [ring, x] : auctions_) {
+            w.varint(ring);
+            w.hash(x.note);
+            w.text(x.lender);
+            w.text(x.owner);
+            w.amount(x.debt);
+            w.varint(x.end);
+            w.text(x.best);
+            w.amount(x.best_amount);
+            w.varint(x.cash.size());
+            for (const auto& m : x.cash) {
+                w.integer(m.asset);
+                w.amount(m.amount);
+            }
+        }
+    }
     Hash256 cachedFinanceRoot() const {
         if (!finance_root_cache_) {
             finance_root_cache_ = financeRoot(notes_, banks_);
@@ -551,6 +585,13 @@ private:
                     w.hash(d.note);
                     w.text(d.owner);
                 }
+                finance_root_cache_ = sha3(w.data());
+            }
+            if (!auctions_.empty() || !auction_liens_.empty()) {  // ring mortgages, part 2: absent, the root is unchanged
+                Writer w;
+                w.text("primechain-next/finance-auctions");
+                w.hash(*finance_root_cache_);
+                encodeAuctions(w);
                 finance_root_cache_ = sha3(w.data());
             }
         }

@@ -379,6 +379,10 @@ struct RingInfo {
     Address lien_owner;
     Hash256 diverted_note{};    // account liens: the income goes to this note's holder (zero: not diverted)
     Address diverted_owner;     // the arrested payee, who gets the income back
+    std::uint64_t auction_end{0};   // ring mortgages, part 2: at auction until the end of this block (0: none)
+    Address auction_best;           // the best bidder (the lender's credit bid until someone bids more)
+    Amount auction_amount;          // the best bid
+    bool part2{false};              // pledged by a version 3 issue (30-day grace, auction)
     bool operator==(const RingInfo&) const = default;
 };
 struct RingsAnswer {

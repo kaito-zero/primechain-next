@@ -477,9 +477,17 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
     if (!checkReveals(batch.reveals, error)) return false;
     // Everything is checked: record the rows (R13: the row is the payout record) and advance the
     // ring records. The ledger refusing a checked row is a bug.
-    // Account liens: before the rows, the income of an arrested payee's rings goes to its creditor (or back).
+    // Ring auctions ending at h: before the rows, the ring's payee is the winner (the money settles at the
+    // block's end, after the rows).
+    for (const auto& [ring, x] : auctions_)
+        if (x.end <= h) setRingPayee(ring, h, x.best, "auction winner");
+    // Ring mortgages, part 2: income back to owners who caught up. Account liens: diversions that ended are undone,
+    // then the income of an arrested payee's rings with rows now goes to its creditor.
+    restoreLenders(h);
     if (!account_liens_.empty() || !diverted_.empty()) {
-        std::set<std::uint64_t> rings;
+        std::set<std::uint64_t> all, rings;
+        for (const auto& [ring, d] : diverted_) all.insert(ring);
+        updateDiversions(h, all, /*start=*/false);
         for (const auto& p : plan)
             if (!p.rows.empty()) rings.insert(p.ring);
         updateDiversions(h, rings, /*start=*/true);
@@ -489,19 +497,28 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
             if (!ledger_.recordRow(row, error)) throw std::logic_error("ledger refused a checked row: " + error);
         registry_.advance(p.ring, p.frontier, p.tip);
     }
-    // ...and the founder share of each new row of a diverted ring counts toward the note, at face value.
+    // ...and the founder share of each new row counts toward the note, at face value, when it goes to a creditor:
+    // a ring diverted by an account lien, or a ring mortgage (part 2) whose lender took the income.
     for (const auto& p : plan) {
-        const auto d = diverted_.find(p.ring);
-        if (d == diverted_.end()) continue;
+        Hash256 counted{};
+        if (const auto d = diverted_.find(p.ring); d != diverted_.end()) {
+            counted = d->second.note;
+        } else if (const auto l = liens_.find(p.ring); l != liens_.end() && auction_liens_.count(p.ring)) {
+            const auto nt = notes_.find(l->second.note);
+            if (nt != notes_.end() && nt->second.holder != l->second.owner &&
+                registry_.ring(p.ring)->payees.back().second == nt->second.holder)
+                counted = l->second.note;
+        }
+        if (counted == Hash256{}) continue;
         for (const auto& row : p.rows) {
-            const auto note = notes_.find(d->second.note);
+            const auto note = notes_.find(counted);
             if (note == notes_.end()) break;
             Amount income;
             for (std::uint32_t i = 0; i < row.primes.size(); ++i)
                 if (const auto sp = ledger_.split(AssetId{row.ring, row.q, i})) income = *income.add(sp->founder);
             const Amount owed = noteOutstanding(note->second);
             note->second.paid = *note->second.paid.add(income < owed ? income : owed);
-            notePaid(d->second.note, h);
+            notePaid(counted, h);
         }
     }
     // T1a: each new ring prime's issuance, as due to each address (R11, R13: computed from the rows).

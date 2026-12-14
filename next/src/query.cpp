@@ -268,6 +268,10 @@ struct AnswerWriter {
             w.text(x.lien_owner);
             w.hash(x.diverted_note);
             w.text(x.diverted_owner);
+            w.varint(x.auction_end);
+            w.text(x.auction_best);
+            w.amount(x.auction_amount);
+            w.u8(x.part2 ? 1 : 0);
         }
         w.u8(a.more ? 1 : 0);
     }
@@ -595,7 +599,8 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
             if (!r.varint(x.number) || !r.hash(x.ring_id) || !r.u8(negative) || negative > 1 || !r.integer(x.d) ||
                 !r.text(x.founder, kMaxText) || !r.text(x.payee, kMaxText) || !r.varint(x.opened) || !r.integer(x.frontier) ||
                 !readFlag(r, x.paused) || !r.hash(x.lien_note) || !r.varint(x.lien_grace) || !r.text(x.lien_owner, kMaxText) ||
-                !r.hash(x.diverted_note) || !r.text(x.diverted_owner, kMaxText))
+                !r.hash(x.diverted_note) || !r.text(x.diverted_owner, kMaxText) || !r.varint(x.auction_end) ||
+                !r.text(x.auction_best, kMaxText) || !r.amount(x.auction_amount) || !readFlag(r, x.part2))
                 return false;
             if (negative) x.d = -x.d;
             a.rings.push_back(std::move(x));

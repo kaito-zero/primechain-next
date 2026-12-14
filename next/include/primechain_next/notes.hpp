@@ -39,6 +39,28 @@ struct RingLien {
 };
 using LienTable = std::map<std::uint64_t, RingLien>;  // by ring number
 
+// Ring mortgages, part 2 (monetary-layer.md, "A mortgage on a ring, step by step"; 2026-12-13): a claim past
+// the grace starts an auction, not a seizure. The lender's credit bid (the debt, without paying) stands from
+// the start; anyone may bid more, in primes locked at auctionEscrowAddress() (an outbid bid is returned at
+// once). At the end the best bid wins: the lender is paid what is owed and the owner gets the surplus; if the
+// lender's credit bid stands, the lender takes the ring and the debt is cancelled. Repaying in full meanwhile
+// ends the auction and returns the bid.
+constexpr std::uint64_t kBlocksPerDay = 11520;             // a block every ~7.5 s (kBlocksPerYear / 365)
+constexpr std::uint64_t kLienMinGrace = 30 * kBlocksPerDay;  // the shortest grace of a ring mortgage (30 days)
+constexpr std::uint64_t kAuctionBlocks = 7 * kBlocksPerDay;  // how long a ring auction runs (a week)
+struct RingAuction {
+    Hash256 note{};
+    Address lender;                // the note's holder at the claim (its credit bid)
+    Address owner;                 // the ring's owner, who gets any surplus
+    Amount debt;                   // what the note still owed at the claim: the lender's credit bid
+    std::uint64_t end{0};          // closes at the end of this block
+    Address best;                  // the best bidder (the lender until someone bids more)
+    Amount best_amount;            // its bid: cash, plus the debt for the lender
+    std::vector<NoteMoney> cash;   // the primes locked for the best bid
+    bool operator==(const RingAuction&) const = default;
+};
+using AuctionTable = std::map<std::uint64_t, RingAuction>;  // by ring number
+
 // Account liens (monetary-layer.md, "Account liens"; 2026-12-13). While a payment of an account-lien note is
 // overdue, its issuer's address is arrested: it can only pay its overdue account-lien notes; at the end of
 // every block its balances go to their holders (oldest note first; main-chain primes, then ring primes,

@@ -48,6 +48,11 @@ Hash256 Policy::digest() const {
     w.text(network_id);
     w.varint(limits.max_integer_bytes);
     w.hash(parametersDigest(genesisParameters()));
+    if (lien_min_grace != kLienMinGrace || auction_blocks != kAuctionBlocks) {  // tests only: absent, the digest is unchanged
+        w.text("lending-timing");
+        w.varint(lien_min_grace);
+        w.varint(auction_blocks);
+    }
     return sha3(w.data());
 }
 
@@ -851,7 +856,9 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     pending_primes_.clear();
     // 3. D17: epoch distribution when the block being sealed ends an epoch.
     if ((height_ + 1) % parameter(Param::EpochLength) == 0) distributePools();
-    // 4. Account liens: an arrested address's balances go to its creditors, after every credit of the block.
+    // 4. Ring auctions ending in this block close; then account liens: an arrested address's balances go to its
+    // creditors, after every credit of the block.
+    auctionStep();
     accountLienStep();
     return sealBlock(p, accepted);
 }
@@ -1242,6 +1249,10 @@ Bytes Engine::encodeState() const {
             w.text(d.owner);
         }
     }
+    if (!auctions_.empty() || !auction_liens_.empty()) {  // ring mortgages, part 2
+        w.u8(5);
+        encodeAuctions(w);
+    }
     return w.data();
 }
 
@@ -1318,6 +1329,8 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
     liens_.clear();
     account_liens_.clear();
     diverted_.clear();
+    auctions_.clear();
+    auction_liens_.clear();
     finance_root_cache_.reset();
     for (std::uint8_t last = 0; !r.done();) {  // M2/M3: optional sections in tag order
         std::uint8_t tag = 0;
@@ -1353,6 +1366,28 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
                 RingDiversion d;
                 if (!r.varint(ring) || !r.hash(d.note) || !r.text(d.owner, l.max_text) || !diverted_.emplace(ring, d).second)
                     return fail("bad ring diversion");
+            }
+        } else if (tag == 5) {
+            std::uint64_t pledged = 0;
+            if (!r.varint(pledged) || pledged > r.remaining()) return fail("bad part 2 liens");
+            for (std::uint64_t i = 0; i < pledged; ++i) {
+                std::uint64_t ring = 0;
+                if (!r.varint(ring) || !liens_.count(ring) || !auction_liens_.insert(ring).second) return fail("bad part 2 lien");
+            }
+            if (!r.varint(count) || count > r.remaining() || (count == 0 && pledged == 0)) return fail("bad auctions");
+            for (std::uint64_t i = 0; i < count; ++i) {
+                std::uint64_t ring = 0, cash = 0;
+                RingAuction x;
+                if (!r.varint(ring) || !r.hash(x.note) || !r.text(x.lender, l.max_text) || !r.text(x.owner, l.max_text) ||
+                    !r.amount(x.debt) || !r.varint(x.end) || !r.text(x.best, l.max_text) || !r.amount(x.best_amount) ||
+                    !r.varint(cash) || cash > kMaxNoteMoney || cash > r.remaining())
+                    return fail("bad auction");
+                for (std::uint64_t j = 0; j < cash; ++j) {
+                    NoteMoney m;
+                    if (!r.integer(m.asset) || !r.amount(m.amount)) return fail("bad auction bid");
+                    x.cash.push_back(std::move(m));
+                }
+                if (!notes_.count(x.note) || !liens_.count(ring) || !auctions_.emplace(ring, std::move(x)).second) return fail("bad auction");
             }
         } else {
             return fail("unknown state section");

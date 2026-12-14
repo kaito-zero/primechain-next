@@ -37,7 +37,16 @@ bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
     if (n.account_lien && n.kind != NoteKind::Issue) { error = "only an issue carries an account lien"; return false; }
     const bool lien = n.lien_ring != 0;
     if (n.version == kVersion1 && (lien || n.lien_grace != 0)) { error = "a lien needs note version 2"; return false; }
-    if (lien && n.kind != NoteKind::Issue && n.kind != NoteKind::Claim) { error = "only an issue or a claim names a ring"; return false; }
+    if (lien && n.kind != NoteKind::Issue && n.kind != NoteKind::Claim && n.kind != NoteKind::Bid) {
+        error = "only an issue, a claim or a bid names a ring";
+        return false;
+    }
+    if (n.kind == NoteKind::Bid && n.version < 3) { error = "a bid needs note version 3"; return false; }
+    // Ring mortgages, part 2: a version 3 pledge has a grace of at least 30 days (policy lien_min_grace).
+    if (n.kind == NoteKind::Issue && lien && n.version >= 3 && n.lien_grace < policy_.lien_min_grace) {
+        error = "a ring mortgage's grace is at least " + std::to_string(policy_.lien_min_grace) + " blocks (30 days)";
+        return false;
+    }
     if (n.kind == NoteKind::Issue && lien != (n.lien_grace != 0)) { error = "a lien needs a grace of at least one block"; return false; }
     if (n.kind != NoteKind::Issue && n.lien_grace != 0) { error = "only an issue sets a grace"; return false; }
     if (n.lien_grace > kBlocksPerYear) { error = "lien grace above a year"; return false; }
@@ -83,11 +92,16 @@ bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
         if (n.note == Hash256{} || !lien) { error = "a claim names the note and its ring"; return false; }
         if (!n.schedule.empty() || !n.holder.empty() || n.recourse || priced) { error = "a claim names only the note and the ring"; return false; }
         break;
+    case NoteKind::Bid:  // anyone, at a ring auction: the bid's primes are locked until outbid or the end
+        if (n.note == Hash256{} || !lien) { error = "a bid names the note and its ring"; return false; }
+        if (!n.schedule.empty() || !n.holder.empty() || n.recourse) { error = "a bid names only the note, the ring and the money"; return false; }
+        if (!priced) { error = "a bid needs money"; return false; }
+        break;
     default:
         error = "unknown note kind";
         return false;
     }
-    const bool holder_signs = priced && n.kind != NoteKind::Pay;
+    const bool holder_signs = priced && n.kind != NoteKind::Pay && n.kind != NoteKind::Bid;
     if (holder_signs && n.holder == n.signer) { error = "a priced note needs a holder other than the signer"; return false; }
     if (!holder_signs && (!n.holder_key.empty() || !n.holder_signature.empty())) { error = "no holder signature expected"; return false; }
     const Bytes payload = noteSigningPayload(n);
@@ -151,6 +165,8 @@ bool Engine::checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error
         if (it->second.holder != n.signer) { error = "only the holder endorses a note"; return false; }
         if (it->second.paid != n.paid) { error = "the note was paid since the endorsement was signed"; return false; }
         if (notePledged(banks_, id)) { error = "the note is pledged to the Fed fund"; return false; }
+        for (const auto& [ring, x] : auctions_)
+            if (x.note == id) { error = "the note's ring is at auction"; return false; }
         break;
     case NoteKind::Pay:
         if (it == notes_.end()) { error = "unknown or paid note"; return false; }
@@ -164,7 +180,16 @@ bool Engine::checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error
             return false;
         }
         if (!noteOverdue(it->second, h - 1)) { error = "nothing is overdue"; return false; }
+        if (auctions_.count(n.lien_ring)) { error = "the ring is already at auction"; return false; }
         break;
+    case NoteKind::Bid: {
+        const auto x = auctions_.find(n.lien_ring);
+        if (x == auctions_.end() || x->second.note != id) { error = "no auction of that ring for that note"; return false; }
+        if (h >= x->second.end) { error = "the auction has ended"; return false; }  // its last block takes no bids
+        const Amount bid = n.signer == x->second.lender ? *money.add(x->second.debt) : money;  // the lender bids on its credit
+        if (!(x->second.best_amount < bid)) { error = "a bid must be above the best bid, " + x->second.best_amount.str(); return false; }
+        break;
+    }
     }
     if (n.kind == NoteKind::Issue && n.lien_ring != 0) {  // ring mortgages: the issuer pledges a ring it is payee of
         const RingEntry* r = registry_.ring(n.lien_ring);
@@ -185,8 +210,10 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
     const Amount money = *moneyTotal(n.money);
     // Who pays the money, and to whom: a price goes from the holder to the signer; a payment from the
     // signer to the note's holder at this block.
-    const Address payer = n.kind == NoteKind::Pay ? n.signer : n.holder;
-    const Address payee = n.kind == NoteKind::Pay ? it->second.holder : n.signer;
+    const Address payer = n.kind == NoteKind::Pay || n.kind == NoteKind::Bid ? n.signer : n.holder;
+    const Address payee = n.kind == NoteKind::Pay   ? it->second.holder
+                          : n.kind == NoteKind::Bid ? auctionEscrowAddress()
+                                                    : n.signer;
     const AssetId fee_x = AssetId::main(n.fee_asset);
     // Balances, all before any change: the signer's fee and, if the signer pays, its money too.
     std::map<AssetId, Amount> need_signer, need_payer;
@@ -275,14 +302,28 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
             if (!registry_.setPayee(n.lien_ring, h, n.signer, error)) throw std::logic_error("claim payee: " + error);
             if (!ledger_.setPayee(n.lien_ring, h, n.signer, error)) throw std::logic_error("claim payee: " + error);
         }
-        if (foreclose) {
+        if (foreclose && auction_liens_.count(n.lien_ring)) {  // part 2: an auction, with the lender's credit bid
+            const Amount debt = noteOutstanding(it->second);
+            auctions_.emplace(n.lien_ring, RingAuction{id, n.signer, l->second.owner, debt, h + policy_.auction_blocks, n.signer, debt, {}});
+        } else if (foreclose) {  // part 1 (version 2 liens): the holder keeps the ring
             liens_.erase(l);
             notes_.erase(it);
         }
         break;
     }
+    case NoteKind::Bid: {  // the primes are at the escrow; the bid it beats is returned
+        auto& x = auctions_.at(n.lien_ring);
+        if (!x.cash.empty()) moveEscrow(x.cash, x.best, Amount::fromRaw(~static_cast<u128>(0) >> 28), item, nullptr);
+        x.best = n.signer;
+        x.best_amount = n.signer == x.lender ? *money.add(x.debt) : money;
+        x.cash = n.money;
+        break;
     }
-    if (n.kind == NoteKind::Issue && n.lien_ring != 0) liens_.emplace(n.lien_ring, RingLien{id, n.lien_grace, n.signer});
+    }
+    if (n.kind == NoteKind::Issue && n.lien_ring != 0) {
+        liens_.emplace(n.lien_ring, RingLien{id, n.lien_grace, n.signer});
+        if (n.version >= 3) auction_liens_.insert(n.lien_ring);
+    }
     if (n.kind == NoteKind::Issue && n.account_lien) account_liens_.insert(id);
     return true;
 }
@@ -297,14 +338,36 @@ void Engine::notePaid(const Hash256& id, std::uint64_t h) {
     if (noteOutstanding(it->second) == Amount{}) {
         for (auto l = liens_.begin(); l != liens_.end(); ++l)
             if (l->second.note == id) {
-                restoreOwner(l->first, l->second.owner, h);
+                if (const auto x = auctions_.find(l->first); x != auctions_.end()) {  // repaid at auction: the bid goes back
+                    if (!x->second.cash.empty())
+                        moveEscrow(x->second.cash, x->second.best, Amount::fromRaw(~static_cast<u128>(0) >> 28), id, nullptr);
+                    auctions_.erase(x);
+                }
+                if (auction_liens_.erase(l->first)) {  // part 2: the owner gets the income back later (restoreLenders)
+                    if (registry_.ring(l->first)->payees.back().second != l->second.owner)
+                        diverted_[l->first] = RingDiversion{Hash256{}, l->second.owner};
+                } else {
+                    restoreOwner(l->first, l->second.owner, h);
+                }
                 liens_.erase(l);
                 break;
             }
         notes_.erase(it);
     } else if (!noteOverdue(it->second, height_)) {
         for (const auto& [ring, l] : liens_)
-            if (l.note == id) restoreOwner(ring, l.owner, h);
+            if (l.note == id && !auction_liens_.count(ring)) restoreOwner(ring, l.owner, h);
+    }
+}
+
+// Ring mortgages, part 2: a lender who took a ring's income gives it back once nothing is overdue; done only at
+// a ring batch before its rows, or at the end of a block without rows, so the rows of a block are never moved
+// after their founder share was counted toward the note.
+void Engine::restoreLenders(std::uint64_t h) {
+    for (const auto ring : auction_liens_) {
+        const RingLien& l = liens_.at(ring);
+        const auto nt = notes_.find(l.note);
+        if (nt == notes_.end() || auctions_.count(ring) || noteOverdue(nt->second, height_)) continue;
+        if (registry_.ring(ring)->payees.back().second != l.owner) setRingPayee(ring, h, l.owner, "lender gives the income back");
     }
 }
 
@@ -314,6 +377,64 @@ void Engine::setRingPayee(std::uint64_t ring, std::uint64_t h, const Address& pa
     reportPayeeMove(ring, payee);
     if (!registry_.setPayee(ring, h, payee, error) || !ledger_.setPayee(ring, h, payee, error))
         throw std::logic_error(std::string(what) + ": " + error);
+}
+
+// ---------------------------------------------------------------- ring auctions (2026-12-13)
+
+// Up to `limit` of the locked `cash`, from the auction escrow to `to`, in the order of the cash; what is left
+// goes to `rest` (when given).
+void Engine::moveEscrow(const std::vector<NoteMoney>& cash, const Address& to, Amount limit, const Hash256& item,
+                        std::vector<NoteMoney>* rest) {
+    const std::uint64_t h = height_ + 1;
+    const Address escrow = auctionEscrowAddress();
+    for (const auto& m : cash) {
+        const Amount take = m.amount < limit ? m.amount : limit;
+        if (take != Amount{}) {
+            const AssetId x = AssetId::main(m.asset);
+            if (policy_.report_changes) {
+                noteChange(BalanceChange::Kind::Sent, escrow, x, true, take, item);
+                noteChange(BalanceChange::Kind::Received, to, x, false, take, item);
+            }
+            const SpendRefusal r = ledger_.spend(escrow, {{x, take}}, {{x, to, take}}, x, Amount{}, h);
+            if (r != SpendRefusal::None) throw std::logic_error(std::string("auction escrow: ") + refusalText(r));
+            limit = *limit.sub(take);
+        }
+        if (rest && take != m.amount) rest->push_back(NoteMoney{m.asset, *m.amount.sub(take)});
+    }
+}
+
+// Auctions ending in this block (end <= h). At a ring batch, before its rows (`settle` false): only the ring's
+// payee becomes the winner, so the rows of h pay the new owner. At the block's end (`settle` true): the money.
+// The lender's credit bid stands: the lender takes the ring and the debt is cancelled (cash it bid above the
+// debt goes to the owner). Another bid wins: the lender is paid what is still owed, the owner the surplus.
+// Either way the lien ends; a note not paid in full stays open, unsecured.
+void Engine::auctionStep() {
+    const std::uint64_t h = height_ + 1;
+    for (auto x = auctions_.begin(); x != auctions_.end();) {
+        if (x->second.end > h) { ++x; continue; }
+        const std::uint64_t ring = x->first;
+        const RingAuction a = x->second;
+        x = auctions_.erase(x);
+        const Amount all = Amount::fromRaw(~static_cast<u128>(0) >> 28);
+        setRingPayee(ring, h, a.best, "auction");
+        liens_.erase(ring);
+        auction_liens_.erase(ring);
+        const auto note = notes_.find(a.note);
+        if (a.best == a.lender) {
+            if (!a.cash.empty()) moveEscrow(a.cash, a.owner, all, a.note, nullptr);
+            if (note != notes_.end()) notes_.erase(note);  // settled by the ring
+        } else {
+            const Amount owed = note != notes_.end() ? noteOutstanding(note->second) : Amount{};
+            std::vector<NoteMoney> rest;
+            moveEscrow(a.cash, a.lender, owed, a.note, &rest);
+            if (!rest.empty()) moveEscrow(rest, a.owner, all, a.note, nullptr);
+            if (note != notes_.end()) {
+                note->second.paid = *note->second.paid.add(a.best_amount < owed ? a.best_amount : owed);
+                notePaid(a.note, h);
+            }
+        }
+        finance_root_cache_.reset();
+    }
 }
 
 // ---------------------------------------------------------------- account liens (2026-12-13)
@@ -377,7 +498,7 @@ void Engine::updateDiversions(std::uint64_t h, const std::set<std::uint64_t>& ri
 // value), at most kMaxSweepMoves assets per address per block. Then diversions whose arrest ended are undone
 // (unless this block recorded ring rows: then at the next batch, before its rows).
 void Engine::accountLienStep() {
-    if (account_liens_.empty() && diverted_.empty()) return;
+    if (account_liens_.empty() && diverted_.empty() && auction_liens_.empty()) return;
     const std::uint64_t h = height_ + 1;
     auto endPaid = [&] {  // notes that left the table (paid, foreclosed): their account liens end
         for (auto it = account_liens_.begin(); it != account_liens_.end();)
@@ -426,6 +547,7 @@ void Engine::accountLienStep() {
         }
     }
     endPaid();
+    if (last_ring_batch_ != h) restoreLenders(h);
     if (last_ring_batch_ != h && !diverted_.empty()) {
         std::set<std::uint64_t> rings;
         for (const auto& [ring, d] : diverted_) rings.insert(ring);

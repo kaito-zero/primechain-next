@@ -535,6 +535,12 @@ bool answerRings(const QueryEnv& env, const query::RingsRequest& q, Answer& out,
             x.lien_grace = l->second.grace;
             x.lien_owner = l->second.owner;
         }
+        if (const auto au = engine.auctions().find(r.number); au != engine.auctions().end()) {
+            x.auction_end = au->second.end;
+            x.auction_best = au->second.best;
+            x.auction_amount = au->second.best_amount;
+        }
+        x.part2 = engine.auctionLiens().count(r.number) > 0;
         if (const auto d = engine.diversions().find(r.number); d != engine.diversions().end()) {
             x.diverted_note = d->second.note;
             x.diverted_owner = d->second.owner;

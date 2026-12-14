@@ -81,7 +81,9 @@ int usage() {
                  "           [--price X --out FILE] [--fee X] [--yes]   pass a note you hold to NEW\n"
                  "  note-pay --network ID --connect HOST:PORT --key FILE --note ID --amount X [--fee X] [--yes]\n"
                  "                                        pay towards a note; the chain pays whoever holds it\n"
-                 "  note-claim --network ID --connect HOST:PORT --key FILE --note ID --ring N [--query PATH] [--fee X] [--yes]\n"
+                 "  note-claim --network ID --connect HOST:PORT --key FILE --note ID --ring N [--query PATH] [--fee X] [--yes]\n"                 "  note-bid --network ID --connect HOST:PORT --key FILE --note ID --ring N --amount X [--fee X] [--yes]\n"
+                 "                                        bid X at the auction of a mortgaged ring (the primes are locked\n"
+                 "                                        until outbid, then returned; the lender's bid counts its debt)\n"
                  "                                        as the holder of an overdue secured note: take the ring's\n"
                  "                                        income; past the grace, take the ring (the note is settled)\n"
                  "  note-cosign --network ID --connect HOST:PORT --key FILE --file FILE [--yes]\n"
@@ -1146,7 +1148,7 @@ int upgrade() {
 // ---------------------------------------------------------------- notes (M2)
 
 const char* noteKindName(NoteKind k) {
-    return k == NoteKind::Issue ? "issue" : k == NoteKind::Endorse ? "endorse" : k == NoteKind::Pay ? "pay" : "claim";
+    return k == NoteKind::Issue ? "issue" : k == NoteKind::Endorse ? "endorse" : k == NoteKind::Pay ? "pay" : k == NoteKind::Claim ? "claim" : "bid";
 }
 
 // Money of `amount` from main-chain holdings (largest first), as note money (increasing asset order); with
@@ -1185,7 +1187,7 @@ void printNoteTx(const NoteTx& n, std::ostream& os) {
        << n.fee_asset.get_str() << ")\n";
     if (n.kind != NoteKind::Issue) os << "  note " << hex(n.note) << "\n";
     if (n.lien_ring != 0)
-        os << "  " << (n.kind == NoteKind::Claim ? "claims ring " : "secured by ring ") << n.lien_ring
+        os << "  " << (n.kind == NoteKind::Claim ? "claims ring " : n.kind == NoteKind::Bid ? "bids for ring " : "secured by ring ") << n.lien_ring
            << (n.lien_grace ? ", grace " + std::to_string(n.lien_grace) + " blocks" : std::string()) << "\n";
     if (n.account_lien)
         os << "  account lien: while a payment is overdue your address is arrested; it can only pay its overdue\n"
@@ -1194,7 +1196,7 @@ void printNoteTx(const NoteTx& n, std::ostream& os) {
     if (!n.holder.empty()) os << "  " << (n.kind == NoteKind::Issue ? "to holder " : "to new holder ") << n.holder
                               << (n.recourse ? " (with recourse: you answer if the issuer does not pay)" : "") << "\n";
     if (!n.money.empty())
-        os << "  " << (n.kind == NoteKind::Pay ? "payment " : "price, paid by the holder, ") << primeText(moneyTotal(n.money)) << " P from "
+        os << "  " << (n.kind == NoteKind::Pay ? "payment " : n.kind == NoteKind::Bid ? "bid (locked until outbid or the end) " : "price, paid by the holder, ") << primeText(moneyTotal(n.money)) << " P from "
            << n.money.size() << " asset(s)\n";
 }
 
@@ -1206,7 +1208,7 @@ int finishNote(NoteTx& n, const KeyPair& k, bool key_registered, Connection& con
     auto sig = signWithKey(k.secret_key, noteSigningPayload(n), error);
     if (!sig) { std::cerr << what << ": " << error << "\n"; return 1; }
     n.signature = *sig;
-    const bool cosign = !n.money.empty() && n.kind != NoteKind::Pay;
+    const bool cosign = !n.money.empty() && n.kind != NoteKind::Pay && n.kind != NoteKind::Bid;
     if (cosign) {
         const std::string out = opt("out");
         if (out.empty()) { std::cerr << what << ": a price needs --out FILE (the holder co-signs it with note-cosign)\n"; return 64; }
@@ -1223,7 +1225,7 @@ int finishNote(NoteTx& n, const KeyPair& k, bool key_registered, Connection& con
     rec << "tx " << hash << " " << n.nonce << " " << static_cast<std::uint64_t>(std::time(nullptr)) << " note-" << noteKindName(n.kind)
         << " " << moneyTotal(n.money).str() << " " << n.fee_asset.get_str() << "\n";
     // A price is the holder's money (held by note-cosign in the holder's wallet); the signer pays the fee.
-    rec << spendLine(hash, n.signer, n.nonce, coinsOf(n.kind == NoteKind::Pay ? n.money : std::vector<NoteMoney>{}, n.fee_asset, n.fee));
+    rec << spendLine(hash, n.signer, n.nonce, coinsOf(n.kind == NoteKind::Pay || n.kind == NoteKind::Bid ? n.money : std::vector<NoteMoney>{}, n.fee_asset, n.fee));
     if (!appendSentLog(rec.str(), error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     if (cosign) return 0;  // sent by the holder
     const auto r = conn.submit(n, 10, error);
@@ -1357,9 +1359,14 @@ int noteCommand(NoteKind kind) {
         n.account_lien = true;
     }
     if (kind == NoteKind::Issue && !opt("lien-ring").empty()) {  // ring mortgage (note version 2)
-        n.version = std::max<std::uint64_t>(n.version, 2);
+        n.version = 3;  // part 2: a grace of at least 30 days, an auction at a claim past it
         n.lien_ring = std::stoull(opt("lien-ring"));
-        n.lien_grace = opt("lien-grace").empty() ? 100 : std::stoull(opt("lien-grace"));
+        n.lien_grace = opt("lien-grace").empty() ? kLienMinGrace : std::stoull(opt("lien-grace"));
+    }
+    if (kind == NoteKind::Bid) {  // a bid at a ring auction (note version 3)
+        if (opt("ring").empty()) { std::cerr << what << ": --ring N is needed\n"; return 64; }
+        n.version = 3;
+        n.lien_ring = std::stoull(opt("ring"));
     }
     if (kind == NoteKind::Claim) {
         if (opt("ring").empty()) { std::cerr << what << ": --ring N is needed\n"; return 64; }
@@ -1368,13 +1375,13 @@ int noteCommand(NoteKind kind) {
         if (n.lien_ring == 0) { std::cerr << what << ": rings are numbered from 1\n"; return 64; }
         if (!opt("query").empty() && !claimPossible(n.note, n.lien_ring, me, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     }
-    if (kind != NoteKind::Pay && kind != NoteKind::Claim) {
+    if (kind != NoteKind::Pay && kind != NoteKind::Claim && kind != NoteKind::Bid) {
         n.holder = opt("to");
         n.recourse = kind == NoteKind::Endorse && flag("recourse");
         if (n.holder.empty()) { std::cerr << what << ": --to HOLDER is needed\n"; return 64; }
     }
     Amount price;
-    if (kind == NoteKind::Pay) {
+    if (kind == NoteKind::Pay || kind == NoteKind::Bid) {
         if (!parseAmount(opt("amount"), amount, error) || amount == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }
         if (!planMoney(*a, amount, fee, n.money, n.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     } else {
@@ -1943,6 +1950,9 @@ int ringsList() {
                   << (r.lien_note == Hash256{} ? std::string()
                                                : "  pledged: note " + hex(r.lien_note) + ", owner " + r.lien_owner + ", grace " +
                                                      std::to_string(r.lien_grace) + " blocks\n")
+                  << (r.auction_end == 0 ? std::string()
+                                         : "  AT AUCTION until height " + std::to_string(r.auction_end) + ": best bid " +
+                                               primeText(r.auction_amount) + " P by " + r.auction_best + "\n")
                   << (r.diverted_note == Hash256{} ? std::string()
                                                    : "  income to a creditor (account lien): note " + hex(r.diverted_note) +
                                                          ", owner " + r.diverted_owner + " (arrested)\n");
@@ -2483,6 +2493,7 @@ int main(int argc, char** argv) {
         if (command == "note-endorse") return noteCommand(NoteKind::Endorse);
         if (command == "note-pay") return noteCommand(NoteKind::Pay);
         if (command == "note-claim") return noteCommand(NoteKind::Claim);
+        if (command == "note-bid") return noteCommand(NoteKind::Bid);
         if (command == "note-cosign") return noteCosign();
         if (command == "bank-found") return bankCommand(BankKind::Found);
         if (command == "bank-redeem") return bankCommand(BankKind::Redeem);

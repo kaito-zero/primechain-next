@@ -1343,10 +1343,53 @@ transaction (step 1 above) and version 1 notes encode exactly as before.
 - **Clients:** `wallet note-issue --lien-ring N [--lien-grace G]`, `wallet note-claim --note ID --ring N`;
   `wallet rings` shows the pledge (follower query type 67).
 
-**Not built yet, from the agreed sketch:** the auction at a claim (credit bid, the surplus to the owner)
-is replaced by a plain foreclosure for now; income taken by the lender does not yet count toward the
-arrears; the 30-day minimum grace (the drill uses short ones); repay-and-sell in one transaction; owner
-versus payee (leasing); bank capital checks on secured notes.
+**Not built in part 1** (built in part 2, below, for version 3 pledges): the auction at a claim, income taken
+by the lender counting toward the arrears, the 30-day minimum grace. Still open: repay-and-sell in one
+transaction; owner versus payee (leasing); bank capital checks on secured notes.
+
+### Ring mortgages, part 2: as built (2026-12-13)
+
+The parts of the agreed sketch (step by step, above) that part 1 left out. The founder asked for them on
+2026-12-13; details below were chosen to fit the sketch and the protocol, for review.
+
+- **Versions:** the new rules apply to rings pledged by a **version 3** issue (the wallet issues version 3).
+  Version 2 liens keep the part 1 rules (immediate foreclosure, income not counted), so testnet 3's earlier
+  blocks, the drill's foreclosure among them, replay exactly as they were applied.
+- **Grace of at least 30 days** (`kLienMinGrace` = 345,600 blocks at 7.5 s).
+- **A claim past the grace starts an auction, not a seizure** (`kAuctionBlocks`, a week = 80,640 blocks). The
+  lender's **credit bid** stands from the start: the debt still owed at the claim, without paying.
+- **Bids:** `NOTE` kind 5 (`NOTE_BID`, version 3), signed by the bidder, naming the note and the ring, with
+  the primes bid. A bid must be above the best; its primes are locked at a keyless escrow address and the bid
+  it beats is returned at once. The lender may bid too: its credit plus primes. The auction's last block takes
+  no bids, so the winner is known before that block's ring rows.
+- **While at auction:** the note cannot be endorsed (the lender stays the lender), the ring's payee cannot
+  change (the lien stands), and a second claim is refused.
+- **The end** (the auction's last block): the winner becomes the ring's payee, before that block's ring rows.
+  - **The credit bid stands** (no one bid more): the lender takes the ring and the debt is cancelled; primes
+    the lender bid above its credit go to the owner.
+  - **Another bid wins:** the lender is paid what is still owed and the owner gets the surplus, from the locked
+    primes. (A bid always beats the credit bid, so it covers the debt; if income counted during the auction
+    lowered the debt, the owner's surplus is larger.)
+  - The lien ends either way.
+- **Repaying in full during the auction** ends it: the best bid is returned, the lien ends.
+- **Income the lender takes counts toward the arrears** (the assignment of rents): while the lender is the
+  ring's payee (a claim within the grace), the founder share of every new row is added to the note's paid
+  amount, at face value. Once nothing is overdue, the income goes back to the owner, at the next ring batch
+  (before its rows) or at the end of a block without one, so rows already counted are never moved.
+- **State:** the rings pledged by version 3 issues and the open auctions, a light state section (tag 5) only
+  when non-empty, folded into `finance_root` only when non-empty.
+- **Policy:** the minimum grace and the auction's length are protocol values. Tests shorten them through the
+  node policy, and a value other than the protocol's enters the policy digest, so the nodes of a network
+  cannot disagree. (A new governance parameter would change testnet 3's genesis digest.)
+- **Clients:** `wallet note-issue --lien-ring N [--lien-grace G]` (version 3, 30 days by default),
+  `wallet note-claim`, `wallet note-bid --note ID --ring N --amount X`; `wallet rings` shows an auction (its
+  end and best bid).
+- **Tests:** `next_ring_open_auction`; `next_ring_mine_mortgage` (income counted, returned; events checked
+  against the ledger every block).
+
+**Still not built:** repay-and-sell in one transaction (the owner can repay first, then sell); owner versus
+payee (leasing); bank capital checks on secured notes; a reserve price or minimum bid step (any bid above the
+best is accepted).
 
 ### Account liens: arresting a defaulter's account (proposed 2026-12-13)
 

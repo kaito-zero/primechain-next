@@ -403,7 +403,7 @@ bool readNote(Reader& r, NoteTx& n, const Limits& l) {
     std::uint64_t count = 0;
     std::uint64_t tag = 0;
     if (!r.varint(tag) || tag != kNoteTag || !r.varint(n.version) || n.version < 1 || n.version > 3) return false;
-    if (!r.text(n.network_id, l.max_text) || !r.u8(kind) || kind < 1 || kind > (n.version >= 2 ? 4 : 3) ||
+    if (!r.text(n.network_id, l.max_text) || !r.u8(kind) || kind < 1 || kind > (n.version >= 3 ? 5 : n.version >= 2 ? 4 : 3) ||
         !r.text(n.signer, l.max_text) || !r.hash(n.note) || !r.varint(count) || count > kMaxNoteSchedule || count > r.remaining())
         return false;
     n.kind = static_cast<NoteKind>(kind);
@@ -916,6 +916,12 @@ Hash256 fxTradeId(const BankTx& trade) {
     w.text("primechain-next/fx-trade-id");
     w.bytes(bankSigningPayload(trade));
     return sha3(w.data());
+}
+
+Address auctionEscrowAddress() {
+    Writer w;
+    w.text("primechain-next/auction-escrow");
+    return keylessAddress("pcau1_", sha3(w.data()));
 }
 
 Address fxEscrowAddress() {

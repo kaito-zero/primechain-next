@@ -259,7 +259,7 @@ struct RingPayee {
 // Amounts are micro-units of main-chain primes (any mix, as the wallet pays). The signer pays the fee
 // and uses its nonce sequence (shared with transfers). A note's ID is noteId(its issue transaction).
 // Claim (version 2): the holder of a note secured by a ring lien takes the ring after a default.
-enum class NoteKind : std::uint8_t { Issue = 1, Endorse = 2, Pay = 3, Claim = 4 };
+enum class NoteKind : std::uint8_t { Issue = 1, Endorse = 2, Pay = 3, Claim = 4, Bid = 5 };  // Bid: version 3
 
 struct NotePayment {
     std::uint64_t height{0};  // due at the end of this main block
@@ -395,6 +395,7 @@ Hash256 fedLoanId(const BankTx& borrow);      // sha3 over the borrow's signing 
 Address fedFundAddress();                     // the keyless Fed fund: "pcfd1_" + 40 hex
 constexpr std::size_t kMaxPledgedNotes = 64;
 Hash256 fxTradeId(const BankTx& trade);       // sha3 over the trade's signing payload
+Address auctionEscrowAddress();               // the keyless account holding ring-auction bids: "pcau1_" + 40 hex
 Address fxEscrowAddress();                    // the keyless account holding locked FX primes: "pcfx1_" + 40 hex
 constexpr std::uint64_t kFxBtc = 1, kFxUsdtTron = 2;                 // the currencies (fixed until governance, T2)
 constexpr std::uint64_t kFxCustomerBuys = 1, kFxCustomerSells = 2;  // the side, seen from the customer

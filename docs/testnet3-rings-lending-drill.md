@@ -186,7 +186,8 @@ with no ring pledged. lender1 endorsed it to lender2 with recourse.
 
 ## Not built yet (from the mortgage design)
 
-The auction at a claim; income taken by the lender counting toward the arrears; the 30-day
-minimum grace; repay-and-sell in one transaction; owner versus payee (leasing); bank capital
-checks on secured notes. Deferred to the next testnet: the Fed tax on ring issuance and the ring
-share moving to the Fed fund.
+Built after the drill (2026-12-13, version 3 pledges): the auction at a claim, income taken by
+the lender counting toward the arrears, the 30-day minimum grace (`monetary-layer.md`, "Ring
+mortgages, part 2"). Still open: repay-and-sell in one transaction; owner versus payee
+(leasing); bank capital checks on secured notes. Deferred to the next testnet: the Fed tax on
+ring issuance and the ring share moving to the Fed fund.

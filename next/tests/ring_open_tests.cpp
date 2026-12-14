@@ -636,6 +636,126 @@ NoteTx lienNote(const Engine& e, const Miner& signer, NoteKind kind, const Integ
     return n;
 }
 
+// Ring mortgages, part 2 (2026-12-13): version 3 pledges have a grace of at least lien_min_grace; a claim past it
+// starts an auction with the lender's credit bid; bids are locked at the escrow and returned when outbid.
+NoteTx lien3(const Engine& e, const Miner& signer, NoteKind kind, const Integer& asset, const Hash256& note,
+             std::vector<NotePayment> schedule, const Address& holder, std::vector<NoteMoney> money, std::uint64_t ring,
+             std::uint64_t grace, const Miner* holder_signs = nullptr) {
+    NoteTx n = lienNote(e, signer, kind, asset, note, std::move(schedule), holder, std::move(money), ring, grace, holder_signs);
+    n.version = 3;
+    const Bytes payload = noteSigningPayload(n);
+    n.signature = sign(signer, payload);
+    if (holder_signs) n.holder_signature = sign(*holder_signs, payload);
+    return n;
+}
+
+void auctionTests() {
+    std::string error;
+    Policy policy;
+    policy.lien_min_grace = 3;
+    policy.auction_blocks = 5;
+    World w(policy);
+    Engine& e = w.e;
+    commit(e, makeCommit(e, w.B, kSecretB, w.b_asset));
+    w.next();
+    reveal(e, makeReveal(100, 0, kSecretB));
+    w.next();  // ring 1, founder and owner B
+    const Address escrow = auctionEscrowAddress();
+    // 1. A version 3 pledge needs the minimum grace.
+    require(!e.submitNote(lien3(e, w.B, NoteKind::Issue, w.b_asset, {}, {{e.height() + 4, Amount(100)}}, w.A.address, {}, 1, 2), error) &&
+                error.find("grace is at least 3") != std::string::npos,
+            "grace below the minimum: " + error);
+    // 2. B borrows 150 from A against ring 1: 100 at h1 + 4 and 100 at h1 + 8, grace 3.
+    const std::uint64_t h1 = e.height();
+    const NoteTx issue = lien3(e, w.B, NoteKind::Issue, w.b_asset, {}, {{h1 + 4, Amount(100)}, {h1 + 8, Amount(100)}}, w.A.address,
+                               {{w.a_asset, Amount(150)}}, 1, 3, &w.A);
+    const Hash256 id = noteId(issue);
+    require(e.submitNote(issue, error), "secured issue: " + error);
+    w.next();
+    require(e.liens().count(1) && e.auctionLiens().count(1), "a part 2 lien");
+    // 3. Past the grace of the first payment, A's claim starts an auction with A's credit bid (the debt, 200).
+    while (e.height() <= h1 + 4 + 3) w.next();
+    require(e.submitNote(lien3(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error), "claim: " + error);
+    w.next();
+    const std::uint64_t claimed = e.height();
+    require(e.auctions().count(1) && e.auctions().at(1).best == w.A.address && e.auctions().at(1).best_amount == Amount(200) &&
+                e.auctions().at(1).end == claimed + 5 && e.notes().count(id) && e.liens().count(1),
+            "an auction, not a seizure: A's credit bid of 200 stands");
+    require(!e.submitNote(lien3(e, w.A, NoteKind::Claim, w.a_asset, id, {}, {}, {}, 1, 0), error) && error == "the ring is already at auction",
+            "one auction at a time: " + error);
+    require(!e.submitNote(lienNote(e, w.A, NoteKind::Endorse, w.a_asset, id, {}, w.C.address, {}, 0, 0), error) &&
+                error == "the note's ring is at auction",
+            "the note stays with the lender during the auction: " + error);
+    // 4. Bids: at most the best is refused; a better one locks its primes; an outbid one comes back.
+    require(!e.submitNote(lien3(e, w.C, NoteKind::Bid, w.c_asset, id, {}, {}, {{w.c_asset, Amount(200)}}, 1, 0), error) &&
+                error.find("above the best bid") != std::string::npos,
+            "a bid must beat the credit bid: " + error);
+    const Amount c0 = e.balance(w.C.address, w.c_asset);
+    require(e.submitNote(lien3(e, w.C, NoteKind::Bid, w.c_asset, id, {}, {}, {{w.c_asset, Amount(250)}}, 1, 0), error), "C bids 250: " + error);
+    w.next();
+    require(e.auctions().at(1).best == w.C.address && e.balance(escrow, w.c_asset) == Amount(250), "C's 250 is locked");
+    // The lender bids its credit plus 100 in primes: 300.
+    require(e.submitNote(lien3(e, w.A, NoteKind::Bid, w.a_asset, id, {}, {}, {{w.a_asset, Amount(100)}}, 1, 0), error), "A bids: " + error);
+    w.next();
+    require(e.auctions().at(1).best == w.A.address && e.auctions().at(1).best_amount == Amount(300) &&
+                e.balance(escrow, w.c_asset) == (w.a_asset == w.c_asset ? Amount(100) : Amount{}),
+            "A's 300 beats C, whose 250 came back");
+    require(e.submitNote(lien3(e, w.C, NoteKind::Bid, w.c_asset, id, {}, {}, {{w.c_asset, Amount(400)}}, 1, 0), error), "C bids 400: " + error);
+    w.next();
+    require(e.auctions().at(1).best == w.C.address && e.balance(escrow, w.c_asset) == Amount(400) &&
+                (w.a_asset == w.c_asset || e.balance(escrow, w.a_asset) == Amount{}),
+            "C's 400 beats A, whose 100 came back");
+    // 5. The last block takes no bids.
+    while (e.height() + 1 < e.auctions().at(1).end) w.next();
+    require(!e.submitNote(lien3(e, w.A, NoteKind::Bid, w.a_asset, id, {}, {}, {{w.a_asset, Amount(500)}}, 1, 0), error) &&
+                error == "the auction has ended",
+            "no bids in the last block: " + error);
+    // 6. The end: C owns ring 1; A gets what is owed (200), B the surplus (200), from C's locked primes.
+    const Amount a1 = e.balance(w.A.address, w.c_asset), b1 = e.balance(w.B.address, w.c_asset);
+    w.next();
+    require(e.auctions().empty() && !e.liens().count(1) && !e.auctionLiens().count(1) && !e.notes().count(id) &&
+                e.rings().ring(1)->payees.back().second == w.C.address,
+            "the auction closed: C is the payee, the lien and the note are gone");
+    require(e.balance(escrow, w.c_asset) == Amount{} && *e.balance(w.A.address, w.c_asset).sub(a1) == Amount(200) &&
+                *e.balance(w.B.address, w.c_asset).sub(b1) == Amount(200),
+            "A was paid what was owed, B the surplus: A +" + e.balance(w.A.address, w.c_asset).sub(a1)->str() + ", B +" +
+                e.balance(w.B.address, w.c_asset).sub(b1)->str());
+    (void)c0;
+    // 7. No other bid: C pledges ring 1 to A, defaults; A's credit bid stands, A takes the ring, the debt is cancelled.
+    const std::uint64_t h2 = e.height();
+    const NoteTx issue2 = lien3(e, w.C, NoteKind::Issue, w.c_asset, {}, {{h2 + 3, Amount(50)}}, w.A.address, {}, 1, 3);
+    const Hash256 id2 = noteId(issue2);
+    require(e.submitNote(issue2, error), "C's pledge: " + error);
+    while (e.height() <= h2 + 3 + 3) w.next();
+    require(e.submitNote(lien3(e, w.A, NoteKind::Claim, w.a_asset, id2, {}, {}, {}, 1, 0), error), "claim 2: " + error);
+    w.next();
+    while (e.auctions().count(1)) w.next();
+    require(!e.notes().count(id2) && !e.liens().count(1) && e.rings().ring(1)->payees.back().second == w.A.address,
+            "the credit bid stood: A owns ring 1, the debt is cancelled");
+    // 8. Repaid during the auction: A pledges ring 1 to C and defaults; B bids; A repays in full: the bid comes
+    // back, the lien ends, and ring 1's income returns to A at the block's end.
+    const std::uint64_t h3 = e.height();
+    const NoteTx issue3 = lien3(e, w.A, NoteKind::Issue, w.a_asset, {}, {{h3 + 3, Amount(60)}}, w.C.address, {}, 1, 3);
+    const Hash256 id3 = noteId(issue3);
+    require(e.submitNote(issue3, error), "A's pledge: " + error);
+    while (e.height() <= h3 + 3 + 3) w.next();
+    require(e.submitNote(lien3(e, w.C, NoteKind::Claim, w.c_asset, id3, {}, {}, {}, 1, 0), error), "claim 3: " + error);
+    w.next();
+    require(e.rings().ring(1)->payees.back().second == w.C.address && e.auctions().count(1), "C took the income; at auction");
+    require(e.submitNote(lien3(e, w.B, NoteKind::Bid, w.b_asset, id3, {}, {}, {{w.b_asset, Amount(90)}}, 1, 0), error), "B bids: " + error);
+    w.next();
+    const Amount b2 = e.balance(w.B.address, w.b_asset);
+    require(e.submitNote(lien3(e, w.A, NoteKind::Pay, w.a_asset, id3, {}, {}, {{w.a_asset, Amount(60)}}, 0, 0), error), "A repays: " + error);
+    w.next();
+    require(!e.notes().count(id3) && e.auctions().empty() && !e.liens().count(1) && e.diversions().empty() &&
+                e.balance(escrow, w.b_asset) == Amount{} && *e.balance(w.B.address, w.b_asset).sub(b2) == Amount(90) &&
+                e.rings().ring(1)->payees.back().second == w.A.address,
+            "repaid: the auction ended, B's bid came back, ring 1 pays A again");
+    require(Engine::replay(e.policy(), Genesis{}, e.blocks(), e.ringBatches(), error).has_value(), "auctions replay: " + error);
+    std::cout << "ring auctions: minimum grace, credit bid, bids locked and returned, the last block, settlement, credit bid "
+                 "standing, repaid during the auction, replay ok\n";
+}
+
 void lienTests() {
     std::string error;
     // 1. B founds ring 1 and borrows 150 from A against it: 100 due at h+4 and 100 at h+8, grace 3.
@@ -997,6 +1117,7 @@ int main(int argc, char** argv) {
         else if (mode == "rules") ruleTests();
         else if (mode == "payee") payeeTests();
         else if (mode == "lien") lienTests();
+        else if (mode == "auction") auctionTests();
         else if (mode == "governance") governanceTests();
         else if (mode == "persistence") persistenceTests();
         else if (mode == "cap") capTests();

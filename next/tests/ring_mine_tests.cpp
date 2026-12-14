@@ -2180,6 +2180,90 @@ void accountLienRingTests(const Vectors& vec) {
     std::cout << "account lien on rings: income diverted and counted, the creditor cannot sell, release ok\n";
 }
 
+// Ring mortgages, part 2 (2026-12-13): the income a lender takes (a claim within the grace) counts toward the
+// note, and goes back to the owner once nothing is overdue, at the next batch or a block without one.
+void mortgageIncomeTests(const Vectors& vec) {
+    std::string error;
+    const Miner A = newMiner(), B = newMiner(), D = newMiner();
+    Policy policy;
+    policy.report_changes = true;
+    policy.lien_min_grace = 3;
+    const Val val = newVal(policy.network_id);
+    Genesis genesis;
+    genesis.validators.push_back(val.record);
+    Engine e(policy, genesis);
+    for (int k = 0; e.height() < 20; ++k) closeNext(e, k % 2 ? A : B, k % 2 ? B : A);
+    const std::uint64_t g4 = openRing(e, A, B, certificate(vec, -4), 1);  // Q(i), owner A
+    while (e.height() < 60) closeNext(e, A, B);
+    auto next = [&](const std::string& what) {
+        closeNext(e, B, B);
+        std::map<std::pair<AssetId, Address>, i128> sums;
+        for (const auto& c : e.lastChanges()) sums[{c.asset, c.address}] += (c.negative ? -1 : 1) * static_cast<i128>(c.amount.raw());
+        for (const auto& [key, sum] : sums)
+            require(static_cast<i128>(e.lastChangesBefore().at(key).raw()) + sum ==
+                        static_cast<i128>(e.assets().owned(key.first, key.second).raw()),
+                    what + ": the events of " + key.second + " in " + key.first.str() + " match the ledger");
+    };
+    auto note = [&](const Miner& signer, NoteKind kind, const Hash256& id, std::vector<NotePayment> schedule, const Address& holder,
+                    std::vector<NoteMoney> money, std::uint64_t ring, std::uint64_t grace) {
+        NoteTx n;
+        n.version = 3;
+        n.network_id = e.policy().network_id;
+        n.kind = kind;
+        n.signer = signer.address;
+        n.note = id;
+        n.schedule = std::move(schedule);
+        n.holder = holder;
+        n.money = std::move(money);
+        n.lien_ring = ring;
+        n.lien_grace = grace;
+        n.fee_asset = fundedAsset(e, signer);
+        n.fee = Amount::fromRaw(e.parameter(Param::MinFee));
+        n.nonce = e.nonce(signer.address) + 1;
+        if (!e.hasKey(signer.address)) n.public_key = signer.key.public_key;
+        n.signature = sign(signer, noteSigningPayload(n));
+        return n;
+    };
+    // A owes E 50,000 at `due` and 50,000 later, ring 1 pledged (grace 50, so no auction here).
+    const std::uint64_t due = e.height() + 2;
+    const NoteTx issue = note(A, NoteKind::Issue, {}, {{due, Amount(50000)}, {due + 1000, Amount(50000)}}, B.address, {}, g4, 50);
+    const Hash256 id = noteId(issue);
+    require(e.submitNote(issue, error), "pledge: " + error);
+    while (e.height() <= due) next("to the due height");
+    require(e.submitNote(note(B, NoteKind::Claim, id, {}, {}, {}, g4, 0), error), "claim within the grace: " + error);
+    next("the claim");
+    require(e.rings().ring(g4)->payees.back().second == B.address, "B takes ring 1's income");
+    // The rows' founder share counts toward the note.
+    const Amount paid0 = e.notes().at(id).paid;
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, 2, 3)), error), "work: " + error);
+    mineBatch(e);
+    const std::uint64_t h = e.height() + 1;
+    Amount founder;
+    for (std::uint64_t q = 2; q <= e.rings().ring(g4)->frontier.get_ui(); q = nextPrime(q))
+        if (const auto row = e.assets().row(g4, Integer(q)); row && row->height == h)
+            for (std::uint32_t i = 0; i < row->primes.size(); ++i) founder = *founder.add(e.assets().split(AssetId{g4, Integer(q), i})->founder);
+    require(founder != Amount{} && e.notes().at(id).paid == *paid0.add(founder), "the income B took counts toward the note");
+    next("the counted batch's block");
+    // A pays what is still overdue: A is current; at this block's end (no batch) the income returns.
+    const Amount overdue = noteOverdueAmount(e.notes().at(id), e.height());
+    Integer pay_asset = 0;
+    for (const auto& x : e.assets().heldBy(A.address))
+        if (x.isMain() && !(e.assets().owned(x, A.address) < *overdue.add(Amount(1000)))) { pay_asset = x.q; break; }
+    require(pay_asset != 0, "A can pay the arrears");
+    require(e.submitNote(note(A, NoteKind::Pay, id, {}, {}, {{pay_asset, overdue}}, 0, 0), error), "A pays: " + error);
+    next("the catch-up");
+    require(e.notes().count(id) && e.liens().count(g4) && e.rings().ring(g4)->payees.back().second == A.address,
+            "current again: ring 1 pays A; the lien stands");
+    // The next rows pay A and count for nothing.
+    const Amount paid1 = e.notes().at(id).paid;
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, nextPrime(e.rings().ring(g4)->frontier.get_ui()), 2)), error),
+            "work 2: " + error);
+    mineBatch(e);
+    require(e.notes().at(id).paid == paid1, "the owner's own income is not counted");
+    next("after");
+    std::cout << "mortgage income: counted toward the note, returned when current ok\n";
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc < 3) throw std::runtime_error("usage: primechain-next-ring-mine-tests rows|compete|issuance|persistence|pause|dryrun|budget|size|payee <a4_vectors.txt>");
@@ -2195,6 +2279,7 @@ int main(int argc, char** argv) {
         else if (mode == "size") sizeTests(vec);
         else if (mode == "payee") payeeReportTests(vec);
         else if (mode == "account_lien") accountLienRingTests(vec);
+        else if (mode == "mortgage") mortgageIncomeTests(vec);
         else throw std::runtime_error("unknown mode " + mode);
         return 0;
     } catch (const std::exception& e) {
