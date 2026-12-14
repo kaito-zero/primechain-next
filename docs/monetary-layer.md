@@ -197,6 +197,37 @@ the track will fall far behind it, and that is fine. Cost per N at our sizes
 must be measured. A plain search over small equations is not enough: near
 1.775 million it hit 26 of 1,000 conductors in 60 s.
 
+**B as block content (option, sketch, 2026-12-14).** Besides the track, each
+block could carry new isogeny classes, found by any means. This adds content,
+not pace: the clock interval stays the floor.
+
+- requirement: n new isogeny classes with conductor in a window; the previous
+  block's hash picks the window between 1 and the frontier, so nobody can
+  work ahead of the block;
+- check: the validator reduces each submitted curve to its minimal model,
+  computes the conductor by Tate's algorithm, builds the whole isogeny class
+  with Vélu's formulas (rational isogenies have prime degree 2, 3, 5, 7, 11,
+  13, 17, 19, 37, 43, 67 or 163), and keys the class by its smallest minimal
+  model; one curve in means the whole class is recorded;
+- new means the class key is not yet on chain; keys live in the state store
+  (32 bytes each, about 135 MB a year at n = 1 and 7.5 s blocks), and the set
+  is the catalogue itself;
+- republishing is welcome: Cremona's 2.16 million classes below 500,000 and
+  the Stein–Watkins curves get a verified copy on chain within months, a
+  download race at first. Supply outgrows demand: classes up to X grow
+  roughly like X^(5/6), so about 12 million up to 4 million and about 130
+  million up to 70 million (rough), while n = 2 asks for about 8 million a
+  year;
+- stalls: the chain cannot tell "all found" from "hard to find", and a given
+  window may be thin. Time relief: if no block arrives within T, n steps down
+  to 1, then 0 (a plain prime block). Each block states the n it met;
+  validators accept a lower n only after T by their own clocks, like the
+  minimum interval.
+
+Open: n, window width, T, reward per class. Validator cost of Tate and Vélu
+per class to be measured. Changes the block format: next reset, no
+activation height.
+
 **C. Class groups of non-PID imaginary quadratic rings (an open track
 behind the chain).** In |D| order, the structure of the class group of each
 non-PID field. Why it belongs with B:
