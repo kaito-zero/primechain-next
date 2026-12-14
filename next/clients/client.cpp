@@ -396,8 +396,11 @@ std::optional<wire::SubmissionResult> Connection::submit(const wire::Message& su
     return std::nullopt;
 }
 
-std::optional<wire::Account> Connection::account(const Address& address, double timeout_s, std::string& error) {
-    if (!send(wire::AccountRequest{address}, error)) return std::nullopt;
+// One ACCOUNT answer: the holdings after the cursor, at most wire::kMaxHoldings.
+std::optional<wire::Account> Connection::accountPage(const Address& address, const std::optional<wire::AccountCursor>& after,
+                                                     double timeout_s, std::string& error) {
+    const bool sent = after ? send(wire::AccountPageRequest{address, *after}, error) : send(wire::AccountRequest{address}, error);
+    if (!sent) return std::nullopt;
     const double until = seconds() + timeout_s;
     wire::Message m;
     while (receive(m, std::max(0.0, until - seconds()), error)) {
@@ -408,6 +411,30 @@ std::optional<wire::Account> Connection::account(const Address& address, double 
         }
     }
     return std::nullopt;
+}
+
+// The whole account: asks again from the last holding while the answer is truncated. The pages are
+// read at whatever tip the validator has at the time (blocks keep coming), so a holding that moves
+// between two pages may be missed or out of date; the height, tip and nonce are the last page's.
+// A validator without cursors refuses the second request: the first page is returned, still marked
+// truncated, as before.
+std::optional<wire::Account> Connection::account(const Address& address, double timeout_s, std::string& error) {
+    constexpr std::size_t kMaxPages = 200;  // 200,000 holdings
+    auto all = accountPage(address, std::nullopt, timeout_s, error);
+    if (!all) return std::nullopt;
+    for (std::size_t page = 1; all->truncated && !all->holdings.empty() && page < kMaxPages; ++page) {
+        const auto& last = all->holdings.back();
+        std::string page_error;
+        const auto next = accountPage(address, wire::AccountCursor{last.ring, last.asset, last.index}, timeout_s, page_error);
+        if (!next) break;
+        all->height = next->height;
+        all->tip = next->tip;
+        all->nonce = next->nonce;
+        all->key_registered = next->key_registered;
+        all->truncated = next->truncated;
+        all->holdings.insert(all->holdings.end(), next->holdings.begin(), next->holdings.end());
+    }
+    return all;
 }
 
 std::vector<std::string> watchedAddresses() {
