@@ -15,6 +15,7 @@
 #include "primechain_next/parameters.hpp"
 
 #include <array>
+#include <optional>
 #include <variant>
 
 namespace primechain::next::wire {
@@ -62,6 +63,7 @@ enum class Type : std::uint8_t {
     // proof-carrying query API is A4); a wallet should ask more than one validator.
     AccountRequest = 51,
     Account = 52,
+    AccountPageRequest = 68,  // the account from a cursor (issue #2); answered with ACCOUNT
     // T1a: a follower's local query socket (<data_dir>/query.sock, side kLocalQuery only; query.hpp).
     // Not wire::Message alternatives: query.hpp encodes and decodes their bodies.
     HistoryRequest = 53,
@@ -198,9 +200,23 @@ struct SubmissionResult {  // the reply to a submission on the public port
 };
 
 // A3.2 N3 (proposed): an account's state at the validator's tip, unproven (A4 brings proofs).
+// ACCOUNT_PAGE_REQUEST: the same query from a cursor. The answer (ACCOUNT) lists only the holdings
+// after it, in asset order. A client that gets truncated = 1 asks again from its last holding
+// (Connection::account does this). A separate type, so ACCOUNT_REQUEST stays as it was.
+struct AccountCursor {
+    std::uint64_t ring{0};
+    Integer asset{0};
+    std::uint32_t index{0};
+    bool operator==(const AccountCursor&) const = default;
+};
 struct AccountRequest {
     Address address;  // at most 256 bytes
     bool operator==(const AccountRequest&) const = default;
+};
+struct AccountPageRequest {
+    Address address;
+    AccountCursor after;
+    bool operator==(const AccountPageRequest&) const = default;
 };
 struct AccountHolding {  // one asset (ring, asset, index) as in a transfer, and the amount owned
     std::uint64_t ring{0};
@@ -217,7 +233,7 @@ struct Account {
     std::uint64_t nonce{0};      // the last nonce used (the next transfer uses nonce + 1)
     bool key_registered{false};  // a transfer may leave its public key out once registered
     bool truncated{false};
-    std::vector<AccountHolding> holdings;  // in asset order, at most kMaxHoldings
+    std::vector<AccountHolding> holdings;  // in asset order (after the request's cursor), at most kMaxHoldings
     bool operator==(const Account&) const = default;
 };
 
@@ -245,7 +261,7 @@ Bytes linkAuthPayload(const std::string& network_id, const Hash256& genesis, con
 using Message = std::variant<consensus::Proposal, consensus::Vote, consensus::Decision, consensus::SyncRequest,
                              BlocksRequest, BlocksChunk, RangeSubmission, PrimeSubmission, Transfer, GovernanceTx,
                              RingCommit, RingPayee, RingReveal, RingWork, StatusRequest, Status, SubmissionResult,
-                             Hello, Auth, AccountRequest, Account, NoteTx, BankTx>;
+                             Hello, Auth, AccountRequest, Account, NoteTx, BankTx, AccountPageRequest>;
 Type typeOf(const Message& message);
 
 // ---------------------------------------------------------------- frames

@@ -43,7 +43,10 @@ public:
     // body); results for other submissions that arrive meanwhile are skipped.
     std::optional<wire::Status> status(double timeout_s, std::string& error);
     std::optional<wire::SubmissionResult> submit(const wire::Message& submission, double timeout_s, std::string& error);
+    // The whole account, page by page (ACCOUNT answers hold at most wire::kMaxHoldings).
     std::optional<wire::Account> account(const Address& address, double timeout_s, std::string& error);
+    std::optional<wire::Account> accountPage(const Address& address, const std::optional<wire::AccountCursor>& after,
+                                             double timeout_s, std::string& error);
 
 private:
     int fd_{-1};
