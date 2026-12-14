@@ -1,5 +1,5 @@
 // Tests for PrimeChain Next A3.2 N1: the wire format (docs/wire-format.md).
-// Usage: primechain-next-wire-tests unit | refusals | alloc | fuzz [seconds]
+// Usage: primechain-next-wire-tests unit | refusals | alloc | fuzz [seconds] | seeds DIR
 //
 // Links the shared library only (A3.2 rule 3): nothing here needs the validator's engine.
 #include "primechain_next/crypto.hpp"
@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <new>
@@ -1349,6 +1350,38 @@ void fuzzTest(std::uint64_t seconds) {
     std::cout << ")\n";
 }
 
+// ---------------------------------------------------------------- seeds for decode_fuzz
+
+// One file per sample: the frame on its own side, and the model objects it carries, each behind the
+// target byte decode_fuzz.cpp reads first.
+void writeSeeds(const std::string& dir) {
+    World w;
+    int n = 0;
+    auto put = [&](std::uint8_t target, const Bytes& body) {
+        Bytes f{target};
+        f.insert(f.end(), body.begin(), body.end());
+        std::ofstream(dir + "/seed-" + std::to_string(n++), std::ios::binary)
+            .write(reinterpret_cast<const char*>(f.data()), static_cast<std::streamsize>(f.size()));
+    };
+    for (const auto& s : samples(w)) {
+        const std::uint8_t side = sideFor(typeOf(s.message));
+        const std::uint8_t target = side & kPublicPort ? 0 : side & kBlockFiles ? 1 : side & kValidatorLink ? 2 : 3;
+        put(target, frameOf(s.message, contextFor(typeOf(s.message))));
+        std::visit([&](const auto& x) {
+            using T = std::decay_t<decltype(x)>;
+            if constexpr (std::is_same_v<T, Transfer>) put(5, encode(x));
+            else if constexpr (std::is_same_v<T, PrimeSubmission>) put(6, encode(x));
+            else if constexpr (std::is_same_v<T, RangeSubmission>) put(7, encode(x));
+            else if constexpr (std::is_same_v<T, GovernanceTx>) put(8, encode(x));
+            else if constexpr (std::is_same_v<T, NoteTx>) put(9, encode(x));
+            else if constexpr (std::is_same_v<T, BankTx>) put(10, encode(x));
+            else if constexpr (std::is_same_v<T, BlocksChunk>)
+                for (const auto& item : x.items) put(4, encode(item.block));
+        }, s.message);
+    }
+    std::cout << "wrote " << n << " seeds to " << dir << "\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1359,8 +1392,9 @@ int main(int argc, char** argv) {
         else if (mode == "refusals") refusalTest();
         else if (mode == "alloc") allocTest();
         else if (mode == "fuzz") fuzzTest(arg ? arg : 60);
+        else if (mode == "seeds" && argc > 2) writeSeeds(argv[2]);
         else {
-            std::cerr << "usage: primechain-next-wire-tests unit|refusals|alloc|fuzz [seconds]\n";
+            std::cerr << "usage: primechain-next-wire-tests unit|refusals|alloc|fuzz [seconds] | seeds DIR\n";
             return 2;
         }
     } catch (const std::exception& e) {
