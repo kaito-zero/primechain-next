@@ -11,14 +11,18 @@
 #include "primechain_next/crypto.hpp"
 #include "primechain_next/keys.hpp"
 #include "primechain_next/keyfile.hpp"
+#include "primechain_next/merkle.hpp"
 #include "primechain_next/mining.hpp"
 #include "primechain_next/parameters.hpp"
 #include "primechain_next/rings.hpp"
 #include "../bench/quadratic_fields.hpp"
 
+#include <poll.h>
+
 #include <csignal>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <algorithm>
@@ -41,6 +45,10 @@ int usage() {
                  "       [--bind ADDR] [--chunk N (1,000)] [--period-ms MS (200)] [--seconds S] [--height H]\n"
                  "       [--passphrase-file FILE]       for a locked key file (else PRIMECHAIN_NEXT_WALLET_PASSPHRASE)\n"
                  "                                        mine ranges and primes, submitting on the public port\n"
+                 "  pipeline-mine --network ID --key FILE --connect HOST:PORT [--connect HOST:PORT ...]\n"
+                 "       [--chunk N (1,000)] [--status-ms MS (60)] [--seconds S] [--passphrase-file FILE]\n"
+                 "                                        as mine, but polls every validator at once and sends the\n"
+                 "                                        range and the closing prime back to back (one round trip)\n"
                  "  ring-mine --network ID --key FILE --connect HOST:PORT --query PATH --vectors FILE\n"
                  "       [--rings N,M,...] [--period-ms MS (3,000)] [--seconds S] [--passphrase-file FILE]\n"
                  "                                        mine the open rings (T4): rows up to the chain frontier,\n"
@@ -286,6 +294,148 @@ int ringMine(const Args& a) {
     return 0;
 }
 
+// pipeline-mine: the same work as mine (mining::nextWork), with less waiting. mine spends two round
+// trips per submission (STATUS, then SUBMISSION_RESULT) and so four per block. This keeps a
+// connection to every --connect validator, keeps up to two STATUS requests in flight on each, and as
+// soon as one of them shows a new tip or accepted frontier it builds the range that covers the rest
+// of the gap and the closing prime, and writes both frames back to back on that connection: the
+// validator applies the range first, so the prime finds the gap covered. Results are read as they
+// come. Polling stays well under the public-port limits ([74] 50 frames a second per client).
+int pipelineMine(const Args& a) {
+    const std::string network = a.options.count("network") ? a.options.at("network") : "";
+    const std::string key_path = a.options.count("key") ? a.options.at("key") : "";
+    if (network.empty() || key_path.empty() || a.connect.empty()) return usage();
+    std::string error;
+    KeyPair key;
+    const std::string pass_file = a.options.count("passphrase-file") ? a.options.at("passphrase-file") : "";
+    if (!loadKey(key_path, pass_file, key, error, true)) { std::cerr << "pipeline-mine: " << error << "\n"; return 1; }
+    const std::uint64_t chunk = number(a, "chunk", 1000), status_ms = number(a, "status-ms", 60);
+    const double deadline = a.options.count("seconds") ? seconds() + static_cast<double>(number(a, "seconds", 0)) : 0;
+    constexpr int kInFlight = 2;
+
+    struct Peer {
+        Endpoint endpoint;
+        std::unique_ptr<Connection> conn;
+        int in_flight = 0;
+        double last_sent = 0, retry_at = 0;
+        std::uint64_t height = 0;
+    };
+    std::vector<Peer> peers;
+    for (const auto& c : a.connect) {
+        Peer p;
+        if (!parseEndpoint(c, p.endpoint, error)) { std::cerr << "pipeline-mine: " << error << "\n"; return 1; }
+        p.conn = std::make_unique<Connection>(network);
+        peers.push_back(std::move(p));
+    }
+    std::cout << "miner " << addressOfKey(key.public_key) << " network " << network << std::endl;
+
+    // What was last sent for the current tip: the frontier our own range takes it to. A STATUS of the
+    // same tip at or below that only shows our own work arriving, so nothing is sent again for it
+    // unless one of our submissions was refused or a minute passed (a restarted validator loses its pool).
+    Hash256 sent_tip{};
+    Integer covered(-1);
+    std::string frontier_at_send;
+    bool refused = false;
+    double sent_at = 0;
+    struct Sent { std::string what; double at; Hash256 tip; };
+    std::map<Hash256, Sent> waiting;
+    std::map<std::string, std::uint64_t> counts;
+    std::uint64_t height = 0;
+
+    auto submit = [&](Peer& peer, const wire::Status& s) {
+        mining::ChainView view{network, s.tip, s.chain_frontier, s.accepted_frontier};
+        std::vector<mining::Work> works;
+        while (works.size() < 2) {
+            auto work = mining::nextWork(view, key.public_key, key.secret_key, chunk, error);
+            if (!work) { std::cerr << "pipeline-mine: " << error << "\n"; return false; }
+            works.push_back(*work);
+            if (std::holds_alternative<PrimeSubmission>(*work)) break;
+            view.accepted_frontier = std::get<RangeSubmission>(*work).end;
+        }
+        sent_tip = s.tip;
+        frontier_at_send = s.accepted_frontier.get_str();
+        covered = std::holds_alternative<RangeSubmission>(works.front()) ? Integer(std::get<RangeSubmission>(works.front()).end)
+                                                                         : s.accepted_frontier;
+        refused = false;
+        sent_at = seconds();
+        for (const auto& work : works) {
+            const wire::Message m = std::visit([](const auto& x) { return wire::Message(x); }, work);
+            const bool prime = std::holds_alternative<PrimeSubmission>(work);
+            const std::string what = prime ? "prime " + std::get<PrimeSubmission>(work).prime.get_str()
+                                           : "range " + std::get<RangeSubmission>(work).start.get_str() + "-" +
+                                                 std::get<RangeSubmission>(work).end.get_str();
+            waiting[sha3(wire::encodeBody(m))] = Sent{what + " at height " + std::to_string(s.height) + " via " + peer.endpoint.text(), sent_at, s.tip};
+            if (!peer.conn->send(m, error)) { std::cout << "send " << peer.endpoint.text() << ": " << error << std::endl; break; }
+        }
+        return true;
+    };
+
+    while (!g_stop && (deadline == 0 || seconds() < deadline)) {
+        const double now = seconds();
+        std::vector<pollfd> fds;
+        std::vector<Peer*> polled;
+        for (auto& p : peers) {
+            if (!p.conn->connected()) {
+                if (now < p.retry_at) continue;
+                p.in_flight = 0;
+                if (!p.conn->open(p.endpoint, "", 3, error)) {
+                    std::cout << "connect " << p.endpoint.text() << ": " << error << std::endl;
+                    p.retry_at = now + 2;
+                    continue;
+                }
+                std::cout << "connected " << p.endpoint.text() << std::endl;
+            }
+            if (p.in_flight >= kInFlight && now - p.last_sent > 3) p.in_flight = 0;  // an answer was lost
+            if (p.in_flight < kInFlight && (now - p.last_sent) * 1000 >= static_cast<double>(status_ms)) {
+                if (!p.conn->send(wire::StatusRequest{}, error)) { p.retry_at = now + 1; continue; }
+                ++p.in_flight;
+                p.last_sent = now;
+            }
+            fds.push_back({p.conn->fd(), POLLIN, 0});
+            polled.push_back(&p);
+        }
+        if (fds.empty()) { sleepMs(50); continue; }
+        ::poll(fds.data(), fds.size(), 5);
+        for (std::size_t i = 0; i < fds.size(); ++i) {
+            if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            Peer& p = *polled[i];
+            wire::Message m;
+            while (p.conn->connected() && p.conn->receive(m, 0.0005, error)) {
+                if (const auto* s = std::get_if<wire::Status>(&m)) {
+                    if (p.in_flight > 0) --p.in_flight;
+                    p.height = s->height;
+                    height = std::max(height, s->height);
+                    if (s->height < height) continue;  // another validator is ahead: act on the newest view only
+                    const bool act = s->tip != sent_tip || s->accepted_frontier > covered ||
+                                     (refused && s->accepted_frontier.get_str() != frontier_at_send) ||
+                                     seconds() - sent_at > 60;
+                    if (act && !submit(p, *s)) return 1;
+                } else if (const auto* r = std::get_if<wire::SubmissionResult>(&m)) {
+                    if (r->submission == Hash256{}) {  // refused from the frame's header: busy, back-off
+                        if (p.in_flight > 0) --p.in_flight;
+                        std::cout << p.endpoint.text() << ": " << resultName(r->code) << " " << r->reason << std::endl;
+                        continue;
+                    }
+                    const auto it = waiting.find(r->submission);
+                    if (it == waiting.end()) continue;
+                    if (r->code != wire::ResultCode::Accepted && it->second.tip == sent_tip) refused = true;
+                    ++counts[std::string(it->second.what.rfind("prime", 0) == 0 ? "prime_" : "range_") + resultName(r->code)];
+                    std::cout << "submitted " << it->second.what << ": " << resultName(r->code)
+                              << (r->reason.empty() ? "" : " (" + r->reason + ")") << " in "
+                              << static_cast<long>((seconds() - it->second.at) * 1000) << " ms" << std::endl;
+                    waiting.erase(it);
+                }
+            }
+        }
+        for (auto it = waiting.begin(); it != waiting.end();)  // answers that never came
+            it = seconds() - it->second.at > 30 ? waiting.erase(it) : std::next(it);
+    }
+    std::cout << "summary: height " << height;
+    for (const auto& [k, v] : counts) std::cout << " " << k << "=" << v;
+    std::cout << std::endl;
+    return 0;
+}
+
 int status(const Args& a) {
     std::string error;
     Endpoint e;
@@ -323,6 +473,7 @@ int main(int argc, char** argv) {
         }
         if (command == "status") return status(a);
         if (command == "mine") return mine(a);
+        if (command == "pipeline-mine") return pipelineMine(a);
         if (command == "ring-mine") return ringMine(a);
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
