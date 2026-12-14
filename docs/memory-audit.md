@@ -185,3 +185,55 @@ ring by the B3.7 estimate, so ~45 MB at 20 rings); under the 1,200 MB cap with a
 **Before a public chain (unchanged, now with numbers):** notes move from the light state into state
 store tables (the 191 B per note per block); the ring registry likewise; the decision log should keep
 ring batch values by hash or on disk; find the validator's 0.33 KB per block.
+
+## Revisit before banks in real use (2026-12-14)
+
+Measured on testnet 3 at height ~109,000 (all three validators on 8a9474f, restarted at 103,150-103,222),
+13 rings open, the lending drill and the part 2 live test behind it. Sizes of the new structures are
+computed from the code, like section 4.
+
+**The running validator (val3's status):**
+
+| | |
+|---|---|
+| memory at joining consensus after the restart | 146 MB |
+| after 40 min / 69 min | 225 MB / 250 MB (of which 140 MB its own, 110 MB pages of the state store files, which the system can take back) |
+| peak of the previous run (7.5 h, to height 103,000) | 240 MB |
+| the 1,200 MB cap | far off |
+
+The rise after a restart is the consensus window filling (1,000 decisions, with the ring batch values of
+13 rings), as on 2026-12-12. Memory at joining does not grow with height (199 MB at 65,949 on 2026-12-13
+after a catch-up, 146 MB at 103,247 today). The 0.33 KB per block found on 2026-12-12 stays open but is
+small: its own memory is 140 MB at 109,000 against 126 MB at 24,600.
+
+**The light state:** 62.5 KB, written in full into the store at every block (`state_bytes`). The lending
+work added four parts, all in the light state, all empty unless in use:
+
+| Part | Size in the light state | Bound |
+|---|---|---|
+| account liens (note IDs) | 33 B each | 8 per address |
+| diverted rings (ring, note, owner) | about 90 B each | the rings |
+| part 2 liens (ring numbers) | 3-4 B each | the rings |
+| open auctions | about 200 B plus 20 B per asset bid | the rings |
+
+They grow with rings, so they are small next to the open notes (191 B each, unchanged).
+
+**Banks.** A bank is about 300 B plus its owners and roles; **each depositor costs about 60 B, twice while
+the deposit is fresh** (`deposits` and `fresh`), in the light state, so in every block's write. Redemptions,
+Fed loans and FX locks are bounded per bank (16 loans, 256 locks). 1,000 depositors: about 0.1 MB more
+per block; 100,000: about 10 MB per block, which the light state cannot carry.
+
+**Disk** (val3): the chain is 237 MB at 109,000 blocks, **about 2.2 KB per block**: blocks 560 B, state
+store 900 B, seals 350 B, certificates 200 B, ring rows 140 B. At the pace testnet 3 runs (88 blocks a
+minute, 127,000 a day, not the 11,520 the protocol assumes) that is **about 280 MB a day per validator**.
+Free space: val1 19 GB, val2 16 GB (also the follower, about 340 MB now, growing faster with its index),
+val3 33 GB. **val2 fills in about 6-8 weeks** at this pace. The minimum block interval under discussion
+would cut it twelvefold.
+
+**Limits for banks on testnet 3:** up to **10 banks** and **1,000 depositors** in all, with the 500 open
+notes and 20 rings from 2026-12-12: about 0.25 MB per block of light state at the limits, under 1 GB of
+memory.
+
+**Before a public chain (adds to the list above):** deposits move from the light state into state store
+tables, with the notes and the ring registry; a pace for blocks that the disk estimates hold to (the
+minimum interval); disk alerts on the validators.

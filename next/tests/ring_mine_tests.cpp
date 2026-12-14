@@ -2261,7 +2261,42 @@ void mortgageIncomeTests(const Vectors& vec) {
     mineBatch(e);
     require(e.notes().at(id).paid == paid1, "the owner's own income is not counted");
     next("after");
-    std::cout << "mortgage income: counted toward the note, returned when current ok\n";
+    // The second payment is missed too; B claims again and the income pays the note off. In the batch that
+    // closes it, the founder shares past the debt go to A, not B.
+    const std::uint64_t due2 = due + 1000;
+    while (e.height() <= due2) next("to the second due height");
+    require(e.submitNote(note(B, NoteKind::Claim, id, {}, {}, {}, g4, 0), error), "second claim: " + error);
+    next("the second claim");
+    require(e.rings().ring(g4)->payees.back().second == B.address, "B takes ring 1's income again");
+    bool closed = false;
+    for (int k = 0; k < 40 && !closed; ++k) {
+        const Amount owed = noteOutstanding(e.notes().at(id));
+        require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, nextPrime(e.rings().ring(g4)->frontier.get_ui()), 3)), error),
+                "work 3: " + error);
+        mineBatch(e);
+        const std::uint64_t hb = e.height() + 1;
+        Amount founder_all, a_got;
+        for (std::uint64_t q = 2; q <= e.rings().ring(g4)->frontier.get_ui(); q = nextPrime(q))
+            if (const auto row = e.assets().row(g4, Integer(q)); row && row->height == hb)
+                for (std::uint32_t i = 0; i < row->primes.size(); ++i) {
+                    const AssetId x{g4, Integer(q), i};
+                    founder_all = *founder_all.add(e.assets().split(x)->founder);
+                    a_got = *a_got.add(*e.assets().owned(x, A.address).sub(e.assets().due(x, A.address)));
+                }
+        closed = !e.notes().count(id);
+        if (closed)
+            require(owed < founder_all && a_got == *founder_all.sub(owed),
+                    "the closing batch: A gets the founder shares past the debt (" + a_got.str() + " of " + founder_all.str() +
+                        ", owed " + owed.str() + ")");
+        else
+            require(a_got == Amount{},
+                    "while owed, the whole founder share counts and B keeps it");
+        next("a counting batch");
+    }
+    require(closed && !e.liens().count(g4), "the income paid the note off; the lien ended");
+    next("the block after");
+    require(e.rings().ring(g4)->payees.back().second == A.address, "ring 1 pays A again");
+    std::cout << "mortgage income: counted toward the note, returned when current, the excess past the debt to the owner ok\n";
 }
 
 int main(int argc, char** argv) {

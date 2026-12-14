@@ -498,27 +498,49 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
         registry_.advance(p.ring, p.frontier, p.tip);
     }
     // ...and the founder share of each new row counts toward the note, at face value, when it goes to a creditor:
-    // a ring diverted by an account lien, or a ring mortgage (part 2) whose lender took the income.
+    // a ring diverted by an account lien, or a ring mortgage (part 2) whose lender took the income. The rows of
+    // a batch all go to the payee at h, so the founder shares past what was owed are moved back from the creditor
+    // to the ring's owner (after the awards are reported, below).
+    struct Excess { Address from, to; AssetId asset; Amount amount; };
+    std::vector<Excess> excess;
     for (const auto& p : plan) {
         Hash256 counted{};
+        Address creditor, owner;
         if (const auto d = diverted_.find(p.ring); d != diverted_.end()) {
             counted = d->second.note;
+            owner = d->second.owner;
         } else if (const auto l = liens_.find(p.ring); l != liens_.end() && auction_liens_.count(p.ring)) {
             const auto nt = notes_.find(l->second.note);
             if (nt != notes_.end() && nt->second.holder != l->second.owner &&
-                registry_.ring(p.ring)->payees.back().second == nt->second.holder)
+                registry_.ring(p.ring)->payees.back().second == nt->second.holder) {
                 counted = l->second.note;
+                owner = l->second.owner;
+            }
         }
         if (counted == Hash256{}) continue;
+        creditor = registry_.ring(p.ring)->payees.back().second;
         for (const auto& row : p.rows) {
             const auto note = notes_.find(counted);
-            if (note == notes_.end()) break;
             Amount income;
             for (std::uint32_t i = 0; i < row.primes.size(); ++i)
                 if (const auto sp = ledger_.split(AssetId{row.ring, row.q, i})) income = *income.add(sp->founder);
-            const Amount owed = noteOutstanding(note->second);
-            note->second.paid = *note->second.paid.add(income < owed ? income : owed);
-            notePaid(counted, h);
+            Amount over = income;  // the part of this row's founder share not counted toward the note
+            if (note != notes_.end()) {
+                const Amount owed = noteOutstanding(note->second);
+                const Amount credit = income < owed ? income : owed;
+                note->second.paid = *note->second.paid.add(credit);
+                over = *income.sub(credit);
+                notePaid(counted, h);
+            }
+            if (creditor == owner) continue;
+            for (std::uint32_t i = 0; i < row.primes.size() && over != Amount{}; ++i) {
+                const AssetId x{row.ring, row.q, i};
+                const auto sp = ledger_.split(x);
+                if (!sp || sp->founder == Amount{}) continue;
+                const Amount take = sp->founder < over ? sp->founder : over;
+                excess.push_back({creditor, owner, x, take});
+                over = *over.sub(take);
+            }
         }
     }
     // T1a: each new ring prime's issuance, as due to each address (R11, R13: computed from the rows).
@@ -533,6 +555,15 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
                         noteChange(BalanceChange::Kind::RingAward, a, x, false, amount, Hash256{}, Integer(0), Integer(0),
                                    /*fresh_asset=*/true);
                 }
+    // The founder shares past the debt go back to the owner.
+    for (const auto& e : excess) {
+        if (policy_.report_changes) {
+            noteChange(BalanceChange::Kind::Sent, e.from, e.asset, true, e.amount, Hash256{});
+            noteChange(BalanceChange::Kind::Received, e.to, e.asset, false, e.amount, Hash256{});
+        }
+        const SpendRefusal r = ledger_.spend(e.from, {{e.asset, e.amount}}, {{e.asset, e.to, e.amount}}, e.asset, Amount{}, h);
+        if (r != SpendRefusal::None) throw std::logic_error(std::string("income past the debt: ") + refusalText(r));
+    }
     // B3.6: then the reveals (refunds, forfeits) and the R5 openings for h.
     ringStep(h);
     for (const auto& r : batch.reveals)

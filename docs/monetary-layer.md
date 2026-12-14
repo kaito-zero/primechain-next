@@ -1376,6 +1376,12 @@ The parts of the agreed sketch (step by step, above) that part 1 left out. The f
   ring's payee (a claim within the grace), the founder share of every new row is added to the note's paid
   amount, at face value. Once nothing is overdue, the income goes back to the owner, at the next ring batch
   (before its rows) or at the end of a block without one, so rows already counted are never moved.
+  **The founder shares past the debt go back to the owner** (2026-12-14): a block's rows all pay the payee
+  of that block, so in the batch that pays the note off the creditor would otherwise keep more than was
+  owed. The excess is moved from the creditor to the owner in the same ring units, right after the batch's
+  awards. The same holds for rings diverted by an account lien. Found by the live test (a ring's backlog
+  paid a 0.2 P note off in one batch). No activation heights (the founder, 2026-12-14): testnet 3 keeps the
+  build it runs and gets this rule at its next reset.
 - **State:** the rings pledged by version 3 issues and the open auctions, a light state section (tag 5) only
   when non-empty, folded into `finance_root` only when non-empty.
 - **Policy:** the minimum grace and the auction's length are protocol values. Tests shorten them through the
