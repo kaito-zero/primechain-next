@@ -35,6 +35,7 @@ constexpr std::uint32_t kMaxSignature = 8192;  // Limits::max_signature_bytes
 constexpr std::uint32_t kHelloBytes = kVarint + (2 + kMaxNetworkId) + 32 + (1 + kMaxBuild) + (2 + kMaxKey) + 32;
 constexpr std::uint32_t kAuthBytes = 2 + kMaxSignature;
 constexpr std::uint32_t kAccountRequestBytes = 2 + kMaxNetworkId;
+constexpr std::uint32_t kAccountPageRequestBytes = kAccountRequestBytes + kVarint + (kVarint + kMaxMainInteger) + kVarint;
 constexpr std::uint32_t kHoldingBytes = kVarint + (kVarint + kMaxMainInteger) + kVarint + 19;  // amount: 128-bit varint
 constexpr std::uint32_t kAccountBytes = (2 + kMaxNetworkId) + kVarint + 32 + kVarint + 1 + 1 + kVarint +
                                         static_cast<std::uint32_t>(kMaxHoldings) * kHoldingBytes;
@@ -67,6 +68,7 @@ const std::vector<TypeInfo> kTypes = {
     {Type::SubmissionResult, "SUBMISSION_RESULT", kSubmission, LimitSource::Fixed, kResultBytes},
     {Type::AccountRequest, "ACCOUNT_REQUEST", kPublicPort, LimitSource::Fixed, kAccountRequestBytes},
     {Type::Account, "ACCOUNT", kPublicPort, LimitSource::Fixed, kAccountBytes},
+    {Type::AccountPageRequest, "ACCOUNT_PAGE_REQUEST", kPublicPort, LimitSource::Fixed, kAccountPageRequestBytes},
     // T1a: the local query socket only (query.hpp); every other side refuses them from the header.
     {Type::HistoryRequest, "HISTORY_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
     {Type::ItemRequest, "ITEM_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
@@ -199,6 +201,12 @@ struct BodyWriter {
         w.integer(s.accepted_frontier);
     }
     void operator()(const AccountRequest& a) const { w.text(a.address); }
+    void operator()(const AccountPageRequest& a) const {
+        w.text(a.address);
+        w.varint(a.after.ring);
+        w.integer(a.after.asset);
+        w.varint(a.after.index);
+    }
     void operator()(const Account& a) const {
         w.text(a.address);
         w.varint(a.height);
@@ -414,6 +422,15 @@ bool decodeTyped(Type type, const Bytes& body, Message& out, const Limits& limit
         if (!r.text(a.address, kMaxNetworkId)) return fail("bad account request");
         return finish(std::move(a));
     }
+    case Type::AccountPageRequest: {
+        AccountPageRequest a;
+        std::uint64_t index = 0;
+        if (!r.text(a.address, kMaxNetworkId) || !r.varint(a.after.ring) || !r.integer(a.after.asset) ||
+            !r.varint(index) || index > UINT32_MAX)
+            return fail("bad account page request");
+        a.after.index = static_cast<std::uint32_t>(index);
+        return finish(std::move(a));
+    }
     case Type::Account: {
         Account a;
         std::uint8_t registered = 0, truncated = 0;
@@ -555,7 +572,7 @@ Type typeOf(const Message& m) {
                                       Type::Transfer,  Type::Governance, Type::RingCommit,       Type::RingPayee,
                                       Type::RingReveal, Type::RingWork,  Type::StatusRequest,    Type::Status,
                                       Type::SubmissionResult, Type::Hello, Type::Auth, Type::AccountRequest,
-                                      Type::Account, Type::Note, Type::Bank};
+                                      Type::Account, Type::Note, Type::Bank, Type::AccountPageRequest};
     static_assert(std::size(kOrder) == std::variant_size_v<Message>);
     return kOrder[m.index()];
 }
