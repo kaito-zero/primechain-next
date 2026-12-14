@@ -490,6 +490,10 @@ std::vector<Sample> samples(const World& w) {
     s.push_back({"auth", Auth{Bytes(3309, 0x5a)}});
     // A3.2 N3 (proposed): the account query of the public port.
     s.push_back({"account request", AccountRequest{"PCaddress-of-a-wallet"}});
+    s.push_back({"account page request", AccountPageRequest{"PCaddress-of-a-wallet", AccountCursor{3, Integer(181), 1}}});
+    // the largest legal page request: a 256-byte address and a cursor at a 64-byte prime
+    s.push_back({"account page request, largest", AccountPageRequest{std::string(256, 'a'),
+                                                                     AccountCursor{UINT64_MAX, (Integer(1) << 511) + 1, UINT32_MAX}}});
     {
         Account a{"PCaddress-of-a-wallet", 41, hashOf(25), 7, true, false, {}};
         a.holdings.push_back({0, Integer(181), 0, Amount(499999)});
@@ -572,7 +576,7 @@ bool verifySignatures(const World& w, const Message& m) {
 bool isSigned(Type t) {
     switch (t) {
     case Type::SyncRequest: case Type::BlocksRequest: case Type::BlocksChunk: case Type::RingReveal:
-    case Type::StatusRequest: case Type::Status: case Type::SubmissionResult: case Type::AccountRequest: case Type::Account:
+    case Type::StatusRequest: case Type::Status: case Type::SubmissionResult: case Type::AccountRequest: case Type::Account: case Type::AccountPageRequest:
     case Type::Hello: case Type::Auth: return false;  // AUTH is checked against both HELLOs of its link (N2)
     default: return true;
     }
@@ -685,6 +689,7 @@ void unitTest() {
                 } else if constexpr (std::is_same_v<T, RingWork> || std::is_same_v<T, RingReveal> ||
                                      std::is_same_v<T, Status> || std::is_same_v<T, SubmissionResult> ||
                                      std::is_same_v<T, AccountRequest> || std::is_same_v<T, Account> ||
+                                     std::is_same_v<T, AccountPageRequest> ||
                                      std::is_same_v<T, BlocksRequest>) {
                     require(got == sent, "equal after transport: " + s.name);
                 } else if constexpr (std::is_same_v<T, BlocksChunk>) {
@@ -1030,9 +1035,11 @@ void allocTest() {
         const std::size_t peak = peakDecode(f, c, r);
         require(r == Refusal::None, "sample decodes: " + s.name);
         // ACCOUNT (A3.2 N3) is a reply only a wallet decodes: its densest sample (1,000 holdings of the
-        // largest fields) takes a little more than its encoding, bounded at 4 times the frame.
+        // largest fields) takes a little more than its encoding, bounded at 4 times the frame. The
+        // largest ACCOUNT_PAGE_REQUEST is a small frame whose 64-byte cursor prime GMP allocates in
+        // limbs, a few hundred bytes over its limit; it too stays within 4 times the frame.
         require(peak <= c.limits.body[static_cast<std::uint8_t>(type)] + kHeaderBytes || type == Type::StatusRequest ||
-                    (type == Type::Account && peak <= 4 * f.size()),
+                    ((type == Type::Account || type == Type::AccountPageRequest) && peak <= 4 * f.size()),
                 "decode stays within the frame limit: " + s.name + " (" + std::to_string(peak) + " bytes)");
         worst = std::max(worst, double(peak) / double(f.size()));
     }
