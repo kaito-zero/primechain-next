@@ -32,6 +32,7 @@ public:
     bool open(const Endpoint& to, const std::string& bind_host, double timeout_s, std::string& error);
     void close();
     bool connected() const { return fd_ >= 0; }
+    int fd() const { return fd_; }  // for poll() over several connections (pipeline-mine)
     const Endpoint& endpoint() const { return endpoint_; }
 
     bool send(const wire::Message& message, std::string& error);

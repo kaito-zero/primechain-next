@@ -15,6 +15,7 @@ write their own: everything they send is a wire frame of `wire-format.md` on the
 | `address --key FILE` | the address of a key |
 | `status --network ID --connect HOST:PORT` | the validator's STATUS: height, tip, chain and accepted frontiers, instance, round, build |
 | `mine --network ID --key FILE --connect HOST:PORT ...` | mines until stopped (SIGTERM, SIGINT), `--seconds S` or `--height H` |
+| `pipeline-mine --network ID --key FILE --connect HOST:PORT ...` | as `mine`, with fewer round trips (below) |
 
 `mine` options: `--connect` may be given several times (on failure the miner moves to the next one),
 `--bind ADDR` (the local address to connect from), `--chunk N` (largest range, default 1,000; the
@@ -28,6 +29,17 @@ covered, the prime p with a primitive root as its Pratt witness (D5: the factori
 from the divisors on chain). It signs it, sends it and waits for its SUBMISSION_RESULT: `accepted`,
 `refused` with the reason (usually a race: another submission was decided first), or `busy` (it then
 waits a second). One line per submission on stdout, with the round trip; a summary at the end.
+
+**pipeline-mine.** The same work as `mine`, built by the same `mining::nextWork`, but `mine` waits for
+two round trips per submission (STATUS, then SUBMISSION_RESULT), four per block. `pipeline-mine` keeps a
+connection to every `--connect` validator with up to two STATUS requests in flight on each (one every
+`--status-ms`, default 60, about 17 frames a second per validator, under [74]). When any of them shows a
+new tip or accepted frontier, it builds the range that covers the rest of the gap and the closing prime
+and writes both frames back to back on that connection; the validator applies the range first, so the
+prime finds the gap covered. A STATUS that only shows its own range arriving is not news: it sends again
+for the same tip only after a refusal or after 60 s without a decision. On `pcnext-testnet-3` with one
+outside miner (2026-12-13, about 220 ms to each validator), the share of block rewards went from about
+0.61 with `mine` to about 0.88 per block.
 
 **Limits.** Trial division: integers from 2^40 on are refused (the reference algorithm, not a fast one).
 Main chain only: **ring mining (RING_WORK) is not in the miner yet**; it needs a ring opened on chain
