@@ -166,7 +166,7 @@ std::optional<consensus::Message> toConsensus(const wire::Message& m) {
         [](const auto& x) -> std::optional<consensus::Message> {
             using T = std::decay_t<decltype(x)>;
             if constexpr (std::is_constructible_v<consensus::Message, T> && !std::is_same_v<T, wire::Hello> &&
-                          !std::is_same_v<T, wire::Auth> && !std::is_same_v<T, wire::AccountRequest> &&
+                          !std::is_same_v<T, wire::Auth> && !std::is_same_v<T, wire::AccountRequest> && !std::is_same_v<T, wire::AccountPageRequest> &&
                           !std::is_same_v<T, wire::Account>)
                 return consensus::Message(x);
             else
@@ -369,7 +369,7 @@ private:
     bool linksWaiting() const;
     void publicLog(const std::string& text);
     wire::Status statusMessage() const;
-    wire::Account accountOf(const Address& address) const;
+    wire::Account accountOf(const Address& address, const std::optional<wire::AccountCursor>& after_cursor) const;
     std::string statusText() const;
     std::optional<std::uint32_t> validatorIndex(const Bytes& key) const;
     Link* readyLink(std::uint32_t index);
@@ -1937,8 +1937,10 @@ wire::Status Daemon::statusMessage() const {
 
 // Unproven (A4 brings proof-carrying answers): the owned amount of every asset that has a history,
 // in asset order, at most wire::kMaxHoldings.
-wire::Account Daemon::accountOf(const Address& address) const {
+wire::Account Daemon::accountOf(const Address& address, const std::optional<wire::AccountCursor>& after_cursor) const {
     const Engine& e = engine();
+    std::optional<AssetId> after;
+    if (after_cursor) after = AssetId{after_cursor->ring, after_cursor->asset, after_cursor->index};
     wire::Account a;
     a.address = address;
     a.height = e.height();
@@ -1946,6 +1948,7 @@ wire::Account Daemon::accountOf(const Address& address) const {
     a.nonce = e.nonce(address);
     a.key_registered = e.hasKey(address);
     for (const auto& x : e.assets().heldBy(address)) {  // state store: its holdings, not every asset
+        if (after && !(*after < x)) continue;  // heldBy is in asset order; resume after the cursor
         const Amount owned = e.assets().owned(x, address);
         if (owned == Amount{}) continue;
         if (a.holdings.size() >= wire::kMaxHoldings) {
@@ -2213,7 +2216,7 @@ void Daemon::onPublicFrame(PublicConn& pc, Client& c, std::uint64_t now) {
         replyPublic(pc, statusMessage());
         return;
     }
-    const bool account = type == wire::Type::AccountRequest;
+    const bool account = type == wire::Type::AccountRequest || type == wire::Type::AccountPageRequest;
     if (!account && !toConsensus(m)) {  // STATUS, SUBMISSION_RESULT, ACCOUNT: replies, not requests
         ++ps_.refused_frames;
         result(pc, h, wire::ResultCode::Refused, std::string(wire::typeInfo(pc.header.type)->name) + " is a reply, not a request");
@@ -2338,7 +2341,10 @@ void Daemon::processPublic() {
         }
         if (!q.submission) {
             ++ps_.accounts;
-            replyPublic(pc, accountOf(std::get<wire::AccountRequest>(m).address));
+            if (const auto* page = std::get_if<wire::AccountPageRequest>(&m))
+                replyPublic(pc, accountOf(page->address, page->after));
+            else
+                replyPublic(pc, accountOf(std::get<wire::AccountRequest>(m).address, std::nullopt));
             continue;
         }
         if (mode_ == Mode::Follow) {  // A3.2 N4: a follower forwards submissions to its upstream validator
