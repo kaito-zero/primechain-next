@@ -129,6 +129,10 @@ frontier and S, where no chain has recorded them.
 | 8 | Heegner points | no, main only | need C |
 | 9 | Ring PID certificates | no | rings open only after the join |
 | 10 | ECPP | not needed | side primes up to ~10^10; Pratt is easy there |
+| 11 | k side blocks per main block (coupling) | yes, done for main | the main chain accepts a block only after k new side blocks, checked from the side chain's quorum certificates; k = 10 gives ~7.5 s per main block; time relief after T (see Coupling) |
+
+Row 11 is side-chain work done for the main chain: the side blocks, with
+their evidence (1, 2, 3, 5), are the main chain's brake.
 
 Measured per block at 10^8 to 10^10: divisor and Pratt checks take
 0.04 to 0.5 ms. At the join, the side chain's evidence is imported
