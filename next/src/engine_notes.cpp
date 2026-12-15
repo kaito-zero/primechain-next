@@ -272,12 +272,10 @@ bool Engine::applyNote(const NoteTx& n, std::string& error) {
         const auto from = bankRoleOf(banks_, n.signer), to = bankRoleOf(banks_, n.holder);
         if (!n.money.empty() && from && to && from->first != to->first &&
             !sharesOwner(banks_.banks.at(from->first), banks_.banks.at(to->first))) {  // banks of one owner: no sample
-            const Amount total = *noteTotal(n.schedule);
-            const u128 price = money.raw(), end = n.schedule.back().height;
-            u128 gain_bp = total.raw() > price ? (total.raw() - price) * 10000 / price : 0;  // both below 2^101
-            gain_bp = std::min<u128>(gain_bp, 1000000);
-            const u128 yearly = std::min<u128>(gain_bp * kBlocksPerYear / (end - h), 100000);  // end > h: checked
-            banks_.interbank.push_back(static_cast<std::uint64_t>(yearly));
+            // Bank drill 2026-12-15, fix 3: annualized before rounding (short notes counted as 0%).
+            const u128 end = n.schedule.back().height;  // end > h: checked
+            const std::uint64_t yearly = interbankSample(*noteTotal(n.schedule), money, static_cast<std::uint64_t>(end - h));
+            banks_.interbank.push_back(yearly);
             if (banks_.interbank.size() > kInterbankSamples) banks_.interbank.erase(banks_.interbank.begin());
         }
         break;

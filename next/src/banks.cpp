@@ -34,6 +34,13 @@ Amount termInterest(const Amount& amount, std::uint64_t rate, std::uint64_t bloc
     return Amount::fromRaw(x / d * n + x % d * n / d);
 }
 
+std::uint64_t interbankSample(const Amount& total, const Amount& price, std::uint64_t term) {
+    const u128 t = total.raw(), p = price.raw();
+    u128 gain_ppm = t > p ? (t - p) * 1000000 / p : 0;  // both below 2^101: below 2^121
+    gain_ppm = std::min<u128>(gain_ppm, 100000000);     // 10,000%
+    return static_cast<std::uint64_t>(std::min<u128>(gain_ppm * kBlocksPerYear / (static_cast<u128>(term) * 100), 100000));
+}
+
 std::uint64_t interbankRate(const BankTable& t) {
     if (t.interbank.empty()) return 0;
     std::vector<std::uint64_t> v = t.interbank;

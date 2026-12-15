@@ -1,6 +1,6 @@
 # Bank drill on testnet 3 (2026-12-15): results and proposed fixes
 
-Status: drill done; fixes 1 to 3 below are proposals for the founder's review. All of them change
+Status: drill done; fixes 1 to 4 agreed by the founder (2026-12-15). All of them change
 which blocks are valid or what clients see, so they go in at the next testnet reset (no activation
 heights).
 
@@ -24,12 +24,12 @@ in `/var/lib/pcnext/drill/bank-*`.
 | Interbank note, rate, discount rate | ran, but see fix 3 |
 | Fed loan, repayment | passed: owed 1.206115 P (amount plus 6.20% for 345,600 blocks), repaid, pledge ended |
 | FX: customer buys currency | failed, see fix 2 |
-| FX: customer sells, bank pays primes | refused at inclusion, reason not visible (see fix 1) |
+| FX: customer sells, bank pays primes | refused at inclusion, correctly: the drill quoted 4,000 BTC (the wallet reads `--amount` in whole coins), above the 1 BTC open position allowed before a price (parameter 75). Found only by reading the code (fix 1) |
 | FX fill, refund, dispute; Fed loan default | not reached |
 
 Also found: the founding limit (already written up and pushed, 042266e), and on the wallet side a sent
 log shared across networks (a nonce from an older testnet left a gap), `fx-quote` and `fx-orders`
-demanding `--connect`, and quotes that print "BTC" for satoshi.
+demanding `--connect` (fixed), and `--amount` in whole coins not stated in the usage (fixed).
 
 ## Fix 1: a transaction refused at inclusion must leave a trace
 
@@ -87,6 +87,14 @@ capped as now at 1,000%. All products stay below 2¹²⁸. The same note then gi
 
 The wallet should also tell "no samples yet" from a rate of 0.00%; today both print "none yet".
 
+## Status of the fixes (2026-12-15)
+
+- Fix 3 built: `interbankSample` in `banks.cpp`, tested with the drill's two notes (7.00%, 8.40%).
+- Fix 2 built: FX money up to 64 assets; any lock allowed, parameter 74 only picks price samples. Not
+  yet: the parameter-bounds rule (point 3) and the "no samples yet" display (needs the sample count in
+  the banks query answer).
+- Fix 1 and fix 4: next.
+
 ## Fix 4: tests with realistic holdings
 
 The unit tests passed while the drill failed because they give founders and customers a few large
@@ -95,7 +103,7 @@ the founding limit and fix 2. Proposed for every money test from now on.
 
 ## Still open
 
-- The FX customer-sells refusal (Bank A paying 2 P for 4,000 satoshi): reason unknown until fix 1.
+- The FX customer-sells refusal is explained (4,000 BTC above the pre-price cap): a drill input error, not a chain bug.
 - FX fill, refund and dispute, and a Fed loan default (term 345,600 blocks): next drill.
 - The chain slowed from about 17:48 UTC on 2026-12-15 (about 40% of decisions in round 1); the cause is
   not found yet.

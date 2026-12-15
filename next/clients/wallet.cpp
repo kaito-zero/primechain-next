@@ -124,7 +124,7 @@ int usage() {
                  "  fed-repay --network ID --connect HOST:PORT --query PATH --key OPS --bank ID --loan ID [--yes]\n"
                  "  FX desk (BTC, USDT on Tron; --side is the customer's: buy or sell the currency):\n"
                  "  fx-quote --network ID --key OPS --bank ID --currency BTC|USDT --side buy|sell --primes X --amount N\n"
-                 "           --until HEIGHT --out FILE        (the bank) sign a quote for a customer\n"
+                 "           --until HEIGHT --out FILE        (the bank) sign a quote; --amount in whole coins (0.0002 = 20,000 sat)\n"
                  "  fx-buy --network ID --connect HOST:PORT --query PATH --key FILE --quote FILE [--yes]\n"
                  "                                        (customer) lock the quoted primes; the bank pays the currency\n"
                  "  fx-pay --network ID --connect HOST:PORT --key OPS --quote FILE --to ADDR --other-tx TXID [--yes]\n"
@@ -2742,6 +2742,9 @@ int main(int argc, char** argv) {
         if (command == "banks") return banksList();
         if (command == "rings") return ringsList();
         if (command == "ring-find" && !flag("open")) return ringFind();  // --open needs --network and --connect (below)
+        // Bank drill 2026-12-15: neither connects to a validator (a quote is only signed; orders come from the follower).
+        if (command == "fx-quote") return fxQuote();
+        if (command == "fx-orders") return fxOrders();
         if (command == "notes") {
             if (opt("query").empty() || opt("network").empty()) {
                 std::cerr << "notes: needs --query PATH (the follower's query.sock) and --network ID\n";
@@ -2780,10 +2783,8 @@ int main(int argc, char** argv) {
         if (command == "bank-rate") return bankCommand(BankKind::Rate);
         if (command == "fed-borrow") return bankCommand(BankKind::Borrow);
         if (command == "fed-repay") return bankCommand(BankKind::Repay);
-        if (command == "fx-quote") return fxQuote();
         if (command == "fx-buy" || command == "fx-pay" || command == "fx-fill" || command == "fx-refund" || command == "fx-dispute")
             return fxCommand(command);
-        if (command == "fx-orders") return fxOrders();
         if (command == "bank-cosign") return bankCosign();
         if (command == "ring-open") return ringOpen();
         if (command == "ring-find") return ringFind();

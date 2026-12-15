@@ -146,6 +146,10 @@ Amount bankInterest(const Amount& balance, std::uint64_t rate);
 Amount termInterest(const Amount& amount, std::uint64_t rate, std::uint64_t blocks);
 // The interbank rate: the median of the samples (0 without any). The discount rate: that plus the spread,
 // at least the floor and at most four times the floor (basis points a year).
+// One interbank sample (bank drill 2026-12-15, fix 3): the yearly rate in basis points implied by a note
+// that pays `total` over `term` blocks for `price` now; the gain in parts per million, annualized before
+// rounding, capped at 1,000%. price > 0, term > 0.
+std::uint64_t interbankSample(const Amount& total, const Amount& price, std::uint64_t term);
 std::uint64_t interbankRate(const BankTable& t);
 std::uint64_t discountRate(const BankTable& t, std::uint64_t spread, std::uint64_t floor);
 bool sharesOwner(const Bank& x, const Bank& y);  // a founder of both

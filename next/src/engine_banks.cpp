@@ -149,10 +149,12 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
         break;
     case BankKind::FxTrade: {
         if (b.bank == Hash256{} || !fxCurrencyKnown(b.currency) || (b.side != kFxCustomerBuys && b.side != kFxCustomerSells) ||
-            b.other_amount == Amount{} || (b.other_amount.raw() >> 63) || b.quote == Hash256{} || b.money.empty() || b.money.size() > 16) {
+            b.other_amount == Amount{} || (b.other_amount.raw() >> 63) || b.quote == Hash256{} || b.money.empty()) {
             error = "an FX trade names the bank, a known currency, a side, both amounts and the quote";
             return false;
         }
+        // Bank drill 2026-12-15, fix 2: as many assets as a note's money (16 held only about 8 P of mined primes).
+        if (b.money.size() > kMaxNoteMoney) { error = "an FX trade carries at most 64 assets"; return false; }
         if (b.amount != Amount{} || b.redemption != Hash256{} || b.trade != Hash256{} || !b.evidence.empty()) {
             error = "an FX trade names only the trade";
             return false;
@@ -361,7 +363,8 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
             payments.push_back({b.signer, b.payee, b.money});
         } else {
             if (banks_.fx_locks.count(fxTradeId(b))) { error = "trade already made"; return false; }
-            if (*moneySum(b.money) < Amount::fromRaw(parameter(Param::FxMinSample))) { error = "a locked FX trade is at least parameter 74"; return false; }
+            // Bank drill 2026-12-15, fix 2: no minimum for a lock; parameter 74 only decides which trades are
+            // price samples (fxSample).
             if (const auto o = banks_.fx_open.find(b.bank); o != banks_.fx_open.end() && o->second >= kMaxFxLocks) {
                 error = "the bank has the most open FX trades allowed (256)";
                 return false;

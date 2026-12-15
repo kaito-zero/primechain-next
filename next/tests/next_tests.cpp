@@ -2403,6 +2403,13 @@ void banksTests() {
         require(e.notes().count(noteId(ib)) && e.banks().interbank == std::vector<std::uint64_t>{10000} && interbankRate(e.banks()) == 10000 &&
                     discountRate(e.banks(), 200, 500) == 2000,
                 "one interbank sample at 100% a year; the discount rate is capped at 4 x the 5% floor");
+        // Bank drill 2026-12-15, fix 3: short notes. 2 P repaying 2.0001 P after 3,000 blocks gains 0.5 bp,
+        // which used to round to 0 before annualizing; it is 7.00% a year.
+        require(interbankSample(Amount(2000100), Amount(2000000), 3000) == 700 &&
+                    interbankSample(Amount(2004000), Amount(2000000), 100000) == 840 &&
+                    interbankSample(Amount(550), Amount(500), kBlocksPerYear / 10) == 10000 &&
+                    interbankSample(Amount(500), Amount(500), 10) == 0 && interbankSample(Amount(1000), Amount(1), 1) == 100000,
+                "interbank samples: short notes keep their rate; no gain is 0; capped at 1,000%");
     }
     // 9b. The discount window. Someone gives the Fed fund 1,000u (it lends only what it holds); bank 2 (O2)
     // owes O 1,000u on a note due in 20 blocks, so another bank answers for it: pledged at the 20% haircut
@@ -2592,8 +2599,15 @@ void banksTests() {
         require(!e.banks().fx_locks.count(t1) && heldBy(O.address) == *o_before.add(Amount(120)) && heldBy(fxEscrowAddress()) == Amount{},
                 "undisputed: the primes went to the bank");
         // Not filled by the deadline: the primes go back.
+        // Bank drill 2026-12-15, fix 2: a lock below parameter 74 is allowed (it is only not a price sample).
+        const BankTx small = buy(100, 99, 14);
+        require(e.submitBank(small, error), "small buy: " + error);
+        mineOne(e, miners);
+        require(e.banks().fx_locks.count(fxTradeId(small)), "a lock below parameter 74 is accepted");
+        require(e.submitBank(fill(fxTradeId(small), 0), error), "refund the small lock: " + error);
+        mineOne(e, miners);
+        require(!e.banks().fx_locks.count(fxTradeId(small)), "the small lock is refunded");
         const Amount c1_mid = heldBy(C1.address);
-        refused(buy(100, 99, 14), C1.address, "a locked trade is at least parameter 74");
         const BankTx b2 = buy(100, 100, 8);
         require(e.submitBank(b2, error), "buy: " + error);
         mineOne(e, miners);
