@@ -1,0 +1,101 @@
+# Bank drill on testnet 3 (2026-12-15): results and proposed fixes
+
+Status: drill done; fixes 1 to 3 below are proposals for the founder's review. All of them change
+which blocks are valid or what clients see, so they go in at the next testnet reset (no activation
+heights).
+
+## What ran
+
+Two banks (A and B) founded on testnet 3 with drill keys, funded from the val1 testnet miner key.
+Parameter 83 was lowered from 1,000 P to 30 P by a vote of two validators (see "Founding a bank with
+many primes" in `monetary-layer.md`; tool `experiments/drill/gov_vote.cpp`). Scripts and logs on val2
+in `/var/lib/pcnext/drill/bank-*`.
+
+| Step | Result |
+|---|---|
+| Founding, waiting (1,000 blocks), activation | passed; 0.93 P of Fed shares paid in per bank |
+| Deposits | passed; 10% to the reserve account in the same transaction |
+| Interest, one 100-block period | passed, exact to the micro-unit (100% and 5% a year) |
+| Redemption settled by the bank | passed |
+| Redemption left unpaid | passed: paid from the reserve in the first block after the deadline; frozen and unfrozen in that block |
+| Reserve release | passed: 1 P refused (below ρ), 0.4 P allowed |
+| Deposit rate cut | passed: announced, applies at a 100-block boundary at least 1,000 blocks away |
+| Reserve top-up at a boundary | passed: 0.8 P from the operations address |
+| Interbank note, rate, discount rate | ran, but see fix 3 |
+| Fed loan, repayment | passed: owed 1.206115 P (amount plus 6.20% for 345,600 blocks), repaid, pledge ended |
+| FX: customer buys currency | failed, see fix 2 |
+| FX: customer sells, bank pays primes | refused at inclusion, reason not visible (see fix 1) |
+| FX fill, refund, dispute; Fed loan default | not reached |
+
+Also found: the founding limit (already written up and pushed, 042266e), and on the wallet side a sent
+log shared across networks (a nonce from an older testnet left a gap), `fx-quote` and `fx-orders`
+demanding `--connect`, and quotes that print "BTC" for satoshi.
+
+## Fix 1: a transaction refused at inclusion must leave a trace
+
+**What happened.** Submission checks only the form and signatures; the state (balances, limits, the
+bank's records) is checked when a proposer builds a block. A transaction that fails there is left out
+of the block. Nobody is told, the reason is written nowhere, and its nonce stays unused, so every later
+transaction from the same key waits behind it for ever. It happened three times in the drill (a
+reserve release over ρ, two FX locks below the minimum) and each time it took editing the wallet's
+sent log by hand.
+
+**Proposal: include it as refused.** A transaction that passes submission and then fails a state check
+is still included in the block, marked refused with a reason code:
+
+1. The nonce is used and the fee is paid (from the fee holding named in the transaction), nothing else
+   happens. Later transactions from the key are no longer blocked, and refusals cost a fee, so they
+   cannot be used to fill blocks for free.
+2. If even the fee cannot be paid (the fee holding is gone), the transaction is dropped as now. This is
+   the rare case, and the wallet reports it as "dropped: fee holding spent".
+3. The reason is a code from a fixed list per transaction kind (for example "below ρ", "FX lock below
+   parameter 74", "position limit"), so blocks stay small and the text lives in the clients.
+4. The follower indexes refusals: `wallet tx HASH` and `wallet pending` show "refused at height H:
+   reason", and the wallet drops the entry from its sent log by itself.
+
+Alternative considered: validators keep refusals in memory only, answered on the public port. It
+changes no block format, but a restart forgets them, a client must ask the right validator, and the
+nonce gap remains. Not recommended.
+
+## Fix 2: a minimum amount must be reachable within the asset limit
+
+**What happened.** An FX lock (the customer buys currency) must be at least parameter 74 (10 P), but a
+lock may carry at most 16 assets. Mined holdings are about 0.5 P per prime, so a lock holds at most
+about 8 P: no ordinary customer can buy. The refusal text ("an FX trade names the bank, a known
+currency, ...") did not say why. Founding had the same shape (1,000 P against 64 assets).
+
+**Proposal.**
+
+1. Parameter 74 goes back to its name: the smallest trade that counts as a **price sample**. Any lock
+   above the minimum fee is allowed; only trades of at least parameter 74 feed the valuation price.
+2. The asset limit for FX money is raised from 16 to 64, the same as notes (`kMaxNoteMoney`).
+3. A general rule for the parameter bounds: every minimum in P must be reachable with holdings of about
+   0.5 P within the asset limit of its transaction (minimum ≤ limit × 0.5 P). The parameter checks
+   refuse a vote that breaks it.
+4. Refusal texts name the limit that was hit ("at most 16 assets", "at least parameter 74").
+
+## Fix 3: the interbank rate from short notes
+
+**What happened.** The sample rounds the note's gain to whole basis points first and turns it into a
+yearly rate after (`engine_notes.cpp`). A note of 2 P repaying 2.0001 P after 3,000 blocks gains 0.5
+basis points, rounded to 0, so a loan at about 7% a year counted as 0%. With one such sample the
+interbank rate read 4.20% (the median of 0% and 8.4%) instead of 8.4%.
+
+**Proposal.** Compute the gain in parts per million and annualize before rounding: gain_ppm = (total −
+price) × 10⁶ / price, capped at 10⁸ (10,000%); yearly_bp = gain_ppm × blocks per year / (term × 100),
+capped as now at 1,000%. All products stay below 2¹²⁸. The same note then gives 700 bp (7.0%).
+
+The wallet should also tell "no samples yet" from a rate of 0.00%; today both print "none yet".
+
+## Fix 4: tests with realistic holdings
+
+The unit tests passed while the drill failed because they give founders and customers a few large
+holdings. A test fixture with holdings of about 0.5 P per prime (as mining produces) would have caught
+the founding limit and fix 2. Proposed for every money test from now on.
+
+## Still open
+
+- The FX customer-sells refusal (Bank A paying 2 P for 4,000 satoshi): reason unknown until fix 1.
+- FX fill, refund and dispute, and a Fed loan default (term 345,600 blocks): next drill.
+- The chain slowed from about 17:48 UTC on 2026-12-15 (about 40% of decisions in round 1); the cause is
+  not found yet.
