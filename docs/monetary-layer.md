@@ -297,6 +297,27 @@ Open for all three: rewards (A as duty or bonus; B and C perhaps a founder
 style share), quorum size for B, how C certifies class numbers, and how
 miners pick work.
 
+**Value of the evidence (sketch, 2026-12-15).** Most items are a few PARI
+calls (`ffinit`, `polmodular`, `ellisomat`, `ellrank`, `quadclassunit`,
+`ellheegner`), so a single record is cheap; the value is in coverage and
+completeness, beyond what Cremona's tables and the LMFDB already list
+(all curves to conductor 500,000).
+
+1. Through the block reward (the base case). The work is part of what a
+   block costs and is paid the way Pratt is; the chain is a public
+   mathematical record, not wasted hashing.
+2. Records as assets. The first to record an item (an isogeny class, a
+   graph) owns it, like a ring founder; later work that builds on it (a
+   Heegner point on that curve, a class group tied to that prime) pays the
+   owner a small share, as spin-offs do for prime holdings. Later option.
+3. A public dataset outside the chain, LMFDB style, built from the archive:
+   reputation, grants and sponsorship rather than income.
+4. Bounties for named targets (a curve of given rank, a complete list to a
+   conductor): direct income, but only once there is outside demand.
+
+The conductor tracks behind the chain stay open to anyone by default and
+are not tied to side-chain credit.
+
 ## Instruments
 
 | Instrument | What it is |
