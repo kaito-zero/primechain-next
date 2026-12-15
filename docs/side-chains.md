@@ -109,6 +109,31 @@ primes become assets like any other.
 Proposed: A at the join, with B available to anyone afterwards from the
 archived side-chain blocks.
 
+## Evidence on side chains (2026-12-15)
+
+The side chains do the per-block and per-number work from the evidence
+inventory in `monetary-layer.md`. The main chain keeps the tracks that run
+behind the chain, and the rings. Side-chain evidence must carry its own
+proofs: the factors it relies on may lie in the gap between the main
+frontier and S, where no chain has recorded them.
+
+| # | Work | On side chains? | Notes |
+|---|---|---|---|
+| 1 | Field records at prime powers | yes | include the factors of p^n − 1 with Pratt certificates (they may lie in the gap) |
+| 2 | Supersingular 2-isogeny graphs at prime squares | yes | cheap: ~800 curves at 10^8, ~3,700 at 2·10^9 |
+| 3 | Isogeny classes over Q, n per block | yes | conductor windows split by chain, so chains never compete and nothing collides at the join; side chains may use a smaller n |
+| 4 | Complete lists by conductor | no, main only | one shared track behind the chain |
+| 5 | Byproducts of B (torsion, rank, Sha) | yes | come with 3 |
+| 6 | Class groups (C) | no, main only | track behind the chain |
+| 7 | Curves over F_p by trace | no | 35 s per prime at 10^8 and growing; a checksum track anyway |
+| 8 | Heegner points | no, main only | need C |
+| 9 | Ring PID certificates | no | rings open only after the join |
+| 10 | ECPP | not needed | side primes up to ~10^10; Pratt is easy there |
+
+Measured per block at 10^8 to 10^10: divisor and Pratt checks take
+0.04 to 0.5 ms. At the join, the side chain's evidence is imported
+along with its primes.
+
 ## Coupling: side-chain work as the main chain's brake (proposed)
 
 The main chain may accept a block only after k new blocks of the current side
