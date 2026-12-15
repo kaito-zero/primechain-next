@@ -66,15 +66,15 @@ Miller&ndash;Rabin, forty rounds, in hand-tuned assembly. Then she pointed it at
 <a href="../main-chain.html">main chain</a> and submitted her first prime.</p>
 <p>Refused.</p>
 <p>The validators do not accept &ldquo;probably prime&rdquo;. Every block on PrimeChain is a prime
-with a proof: a Pratt certificate, a witness whose powers run through the whole of p&nbsp;&minus;&nbsp;1,
-checked against factors the chain already knows. Miller&ndash;Rabin had told her the number was prime
+with a proof: a Pratt certificate, a witness whose powers run through the whole of p&nbsp;&minus;&nbsp;1.
+Miller&ndash;Rabin had told her the number was prime
 with a confidence of one in 2<sup>80</sup>. The validators had replied, in effect, &ldquo;lovely, now
 prove it&rdquo;.</p>
-<p>So she added Pratt certificates. Then she submitted a range of composites and was refused again,
-because for every composite the chain wants its smallest divisor, not just any divisor. Her client
-had cheerfully reported that 1,775,557 was divisible by 253,651, which is true, when its smallest
-divisor is 7. &ldquo;Technically correct,&rdquo; she muttered. The validators do not grade on
-technically.</p>
+<p>So she added Pratt certificates, each carrying the factors of p&nbsp;&minus;&nbsp;1 and a
+certificate for every one of them, all the way down. Then she submitted a range of composites and
+was refused again: by the time her client had finished, the chain had moved on, and validators only
+take ranges anchored to the current tip. &ldquo;It was the tip when I started,&rdquo; she muttered.
+The validators do not grade on intentions.</p>
 <p>By Thursday it all worked. By Thursday night her disk failed.</p>
 <p>The code was gone. A week of assembly, gone. The key, at least, survived: the wallet had shown
 her <a href="../software.html">24 backup words</a> exactly once, and she had written them on the
@@ -175,7 +175,7 @@ Default really opens a 30-day grace, counted in blocks, which on today's fast te
 days. A claim really opens a 7-day auction, with bids at a keyless escrow, the lender's credit bid,
 and no bids in the final block. Income past the debt really returns to the owner; that fix landed
 this week. Validators really refuse &ldquo;probably prime&rdquo; and want a Pratt certificate, and
-ranges really need each composite's smallest divisor. The reference miner really is that polite, and
+ranges really must be anchored to the current tip. The reference miner really is that polite, and
 <code>pipeline-mine</code> really is that fast. Keys really come back from 24 words.
 <a href="../cash-fx.html">Cash</a> is still being designed, and yes, refreshing first is the whole
 game. The elliptic-curve tables beyond conductor 500,000 are an idea we're sketching as background

@@ -142,8 +142,8 @@ in detail, no code. Pace is not the purpose: the chain's pace comes from the
 validators' cycle (measured ~0.75 s per block on testnet 3), and a minimum
 block interval is the planned brake. This is content.
 
-The chain walks the integers and factors every composite (smallest divisor
-per composite, full factorizations by recursion). Three kinds of evidence grow
+The chain walks the integers and factors every composite (a divisor per
+composite, full factorizations by recursion). Three kinds of evidence grow
 out of that.
 
 **A. Finite fields at prime powers (a block duty).** Every prime power
