@@ -2565,7 +2565,7 @@ int fxOrders() {
         return "filled";
     };
     if (flag("json")) {
-        std::cout << "{\"height\":" << a->height << ",\"bank\":\"" << hex(b.id) << "\,\"disputes\":" << b.fx_disputes << ",\"unverified_claims\":" << b.fx_claims << ",\"positions\":[";
+        std::cout << "{\"height\":" << a->height << ",\"bank\":\"" << hex(b.id) << "\",\"disputes\":" << b.fx_disputes << ",\"unverified_claims\":" << b.fx_claims << ",\"positions\":[";
         for (std::size_t i = 0; i < b.fx.size(); ++i) {
             const auto& [c, p] = b.fx[i];
             std::cout << (i ? "," : "") << "{\"currency\":\"" << fxCurrencyName(c) << "\",\"bought\":\"" << coinText(p.bought, c)
