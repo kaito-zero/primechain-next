@@ -175,6 +175,29 @@ milliseconds, n = 11 ranged from 24 ms to over 20 s on consecutive primes.
 Difficulty jumps with the luck of M's factors, so it can't pace the chain and
 could stall it.
 
+**A, extended: the supersingular isogeny graph at prime squares
+(proposed 2026-12-15).** At q = p², the block that carries the field record
+for F_{p²} also carries the supersingular 2-isogeny graph over F_{p²}: every
+supersingular j-invariant, written in the basis of that field record, and the
+2-isogenies between them (pairs with Φ₂(j₁, j₂) = 0).
+
+- Completeness is cheap to prove: Eichler's formula gives the exact count,
+  floor(p/12) plus 0, 1, 1 or 2 for p ≡ 1, 5, 7, 11 (mod 12). The graph is
+  connected, so a validator starts from one known supersingular j (1728 if
+  p ≡ 3 mod 4, 0 if p ≡ 2 mod 3, else a CM root), checks each edge and
+  counts; closing at exactly the formula's number proves the list complete.
+- Measured with PARI (graph search from one curve): p = 1361 (q = 1,852,321):
+  114 curves, 337 edges, 13 ms; p = 1367: 115, 342, 14 ms; p = 1373: 115,
+  343, 22 ms; p = 31,607 (q ≈ 10^9): 2,635 curves, 7,902 edges, 0.5 s. Every
+  count matched Eichler's formula.
+- Size: about 10 to 20 KB per record at q ≈ 10^9, once per 1,300 to 2,000
+  blocks.
+- Link: for p ≡ 3 mod 4 the F_p-rational part is the CSIDH graph, on which
+  the class group of Z[√−p] acts: evidence for the privacy layer, starting
+  small.
+- Not for every block prime: at p ≈ 3.4 million the graph would have about
+  280,000 curves per block. At prime squares p is only about √frontier.
+
 **B. Elliptic curves by conductor (an open track behind the chain).**
 Every elliptic curve over Q has a conductor N; for each N there are finitely
 many curves (sometimes none) in finitely many isogeny classes. Cremona's
@@ -228,6 +251,17 @@ Open: n, window width, T, reward per class. Validator cost of Tate and Vélu
 per class to be measured. Changes the block format: next reset, no
 activation height.
 
+**Curves over F_p for block primes (an option behind the chain).** For
+a block prime p, the isogeny classes of curves over F_p are the traces t with
+t² < 4p, and the number of curves with trace t is the Hurwitz class number
+H(4p − t²) (Deuring). The identity Σ H(4p − t²) = 2p is a checksum, not a
+proof: values could shift between traces and keep the sum. Checked with
+PARI: the identity held at p = 13, 1361, 3,400,043 and 100,000,007; computing
+all values took 4.4 s at p ≈ 3.4 million (7,375 traces) and 35 s at 10^8, and
+checking each value costs as much as computing it. Too heavy as a block duty;
+a track with quorum, like B, and it is class-number work, so it belongs with
+C.
+
 **C. Class groups of non-PID imaginary quadratic rings (an open track
 behind the chain).** In |D| order, the structure of the class group of each
 non-PID field. Why it belongs with B:
@@ -242,6 +276,22 @@ non-PID field. Why it belongs with B:
 Certificate: generators and relations (Minkowski generation, genus theory
 for the 2-part) are cheap to check; an unconditional class number is the
 costly part (counting reduced forms; GRH methods are fast but conditional).
+
+**Inventory of the evidence (2026-12-15).**
+
+| Evidence | Where | Cost per item | Proof of completeness |
+|---|---|---|---|
+| Pratt certificate: generator of F_p* | every block (built) | microseconds | yes, per prime |
+| Field record for F_{p^n} (A) | at prime powers | milliseconds | yes (orders checked) |
+| Supersingular 2-isogeny graph over F_{p²} (A, extended) | at prime squares | ms to 0.5 s | yes (Eichler count) |
+| Isogeny classes over Q (B as content) | every block, n per block | search, luck | no (new classes only) |
+| Complete lists by conductor (B track) | behind the chain | modular symbols | quorum only |
+| Byproducts of B: torsion, rank, Sha (BSD) | with B | cheap to costly | no |
+| Class groups of imaginary quadratic fields (C) | behind the chain | costly class numbers | partly (GRH) |
+| Curves over F_p by trace, H(4p − t²) | behind the chain, with C | seconds per prime | checksum only |
+| Heegner points: rational points on rank-1 curves | B with C | costly | no (points are checkable) |
+| Ring PID certificates | rings layer (built) | per ring | yes (Minkowski) |
+| ECPP certificates for large primes | landmarks, primes of a given form (built-up primes use Pratt) | seconds | yes, per prime |
 
 Open for all three: rewards (A as duty or bonus; B and C perhaps a founder
 style share), quorum size for B, how C certifies class numbers, and how
