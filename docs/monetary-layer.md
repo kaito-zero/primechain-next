@@ -1268,6 +1268,31 @@ Code: `BankTx` in `next/include/primechain_next/model.hpp`, the table in `banks.
     move, and the reserve requirement applies to the larger total. Term deposits are notes the bank
     issues, with the rate in the note.
 
+### Founding a bank with many primes (found in the testnet 3 drill, 2026-12-15; for the next reset)
+
+**The problem.** `BANK_FOUND` moves each founder's contribution in the founding transaction, and one
+payment carries at most 64 assets (`kMaxNoteMoney`). Every prime is its own asset and a holding of one
+prime is at most about 1 P (a miner's share of one prime's reward is about 0.5 P). So one founder can
+contribute about 32 to 64 P, and the minimum capital of 1,000 P (parameter 83) needs 16 to 32 founders
+who all co-sign. On testnet 3 the drill founders held 1,100 P each in about 2,200 primes and could not
+found a bank. The unit tests passed because they use large holdings.
+
+**The change (agreed 2026-12-15).** Capital is paid in before the founding, not inside it:
+
+1. Founders move their capital to the bank's first operations address with ordinary transfers, as many
+   as they need.
+2. `BANK_FOUND` declares the founders and their shares (an amount each, no money list), the role
+   addresses and the name; every founder and role address co-signs, as now.
+3. At `BANK_FOUND` the chain checks that the operations addresses together hold at least the declared
+   total in main-chain primes, and that the total reaches parameter 83. The Fed shares' paid-in part is
+   taken from the operations addresses (it may span many primes: the chain picks them, as a reserve
+   move does), and the activation check stays as it is.
+4. Shares are the declared amounts. Primes at the operations address before the founding belong to the
+   bank from then on; what founders paid in is not tracked per prime.
+
+This changes which blocks are valid, so it waits for the next testnet reset (no activation heights).
+Until then the drill runs with parameter 83 lowered to 30 P by a validator vote on testnet 3.
+
 ### Banks, part 2, first batch: as built (2026-12-07)
 
 Code: the same files (`BankKind::Release`, `BankKind::Rate`, `Engine::bankStep` in `engine_banks.cpp`);
