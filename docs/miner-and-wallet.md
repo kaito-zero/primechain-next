@@ -151,6 +151,16 @@ The explorer shows one note with `note ID` and lists notes in `block H --full`.
 
 The explorer shows one bank with `bank ID` and lists bank transactions in `block H --full`.
 
+### Rings (T4; ring-find 2026-12-15)
+
+| Command | What it does |
+|---|---|
+| `rings --query PATH --network ID` | the open rings: number, D, payee, mined up to |
+| `ring-find [--query PATH --network ID \| --frontier F] [--d D \| --from A --to B [--smallest]] [--count N] [--gp PATH] [--out FILE]` | find an unopened quadratic PID (random fundamental D in 5..10^5 by default), make its certificate with PARI/GP, check it with the chain's verifier, write it as one vectors line (default `~/.primechain-next/ring-cert-<network>-<D>.txt`). Fields with class number above 1, or a certificate above the size limits, are skipped. Needs PARI/GP: `apt install pari-gp` (`ring-find-design.md`) |
+| `ring-find --open ... --connect HOST:PORT --key FILE [--deposit X] [--yes]` | the same, then `ring-open` on the result |
+| `ring-open --network ID --connect HOST:PORT --query PATH --key FILE --d D --vectors FILE [--deposit X] [--yes]` | commit to the ring of D from a vectors file, reveal once the commit is in a block, wait until it opens (rerun resumes) |
+| `ring-payee --network ID --connect HOST:PORT --key FILE --ring N --to ADDR` | as the payee, name the next payee |
+
 ## The explorer: `primechain-next-explorer` (T1b, 2026-12-05)
 
 Every answer comes from your own follower's query socket (`--query PATH --network ID`, or `query` and

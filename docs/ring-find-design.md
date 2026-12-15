@@ -1,6 +1,14 @@
 # Ring finder: `wallet ring-find` (design, 2026-12-15)
 
-Status: design, not built. A client change only; no protocol change.
+Status: built 2026-12-15 (`wallet ring-find`). A client change only; no protocol change.
+
+**As built.** Random free D in 5..10^5 by default (`--d`, `--from/--to`, `--smallest`
+for the rest); `--frontier F` without a follower for offline use. The follower's status
+does not report gate 1 or the open-rings limit, so the finder does not check them: a
+commit that breaks either is refused on arrival with no fee. Checks: all 351 PID lines
+of `quadratic_vectors_v2.txt` come out byte-identical and all 992 non-PIDs are reported
+as such (`experiments/extensions/ring_find_check.sh`). Drill on testnet 3: ring 14,
+D = 10189, opened in block 266,912 by `ring-find --open` (the founder1 drill key).
 
 ## Why
 
@@ -69,10 +77,16 @@ Real fundamental D in [B, B + 400]:
 
 Finding a certificate is cheap at every size we will see soon.
 
+**Certificate size (measured with the built finder):** random PIDs near
+10^5: 0.2 to 1.3 KB; 10^6: 1.6 to 6.5 KB; 3·10^6: 4.7 to 10 KB; 10^7: 10 to
+27 KB; 3·10^7: 47 to 227 KB, up to 12 s; 10^8: one at 530 KB, above the
+256 KB certificate limit. Every split prime up to M_K carries a generator,
+and generators grow with the unit. The finder skips such fields.
+
 **Limit found:** certificate integers are capped at 4,096 bytes (about 9,860
 digits, `max_certificate_integer_bytes`). The fundamental unit passes that
-cap at around D ~ 10^8, so beyond it some real PIDs cannot be certified as
-the rules stand. Not urgent (the open-rings limit is 40 to 50 and small D
+cap at around D ~ 10^8, and whole certificates pass 256 KB from about
+3·10^7, so beyond that many real PIDs cannot be certified as the rules stand. Not urgent (the open-rings limit is 40 to 50 and small D
 come first), but before rings reach that size: a larger cap for the unit, or
 a compact unit form (a product of small factors), is a decision to take.
 

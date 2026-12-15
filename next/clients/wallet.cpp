@@ -17,6 +17,8 @@
 #include "../bench/quadratic_fields.hpp"
 
 #include <sys/random.h>
+#include <sys/wait.h>
+#include <random>
 
 #include <algorithm>
 #include <cerrno>
@@ -96,6 +98,11 @@ int usage() {
                  "           [--deposit X (0.1)] [--yes]   commit to the ring of discriminant D (certificate from\n"
                  "                                        the vectors file), then reveal it once the commit is in a\n"
                  "                                        block; waits until the ring opens (rerun to resume)\n"
+                 "  ring-find [--query PATH --network ID | --frontier F] [--d D | --from A --to B [--smallest]]\n"
+                 "           [--count N (50)] [--gp PATH] [--out FILE] [--open --connect HOST:PORT --key FILE ...]\n"
+                 "                                        find an unopened quadratic PID (random D in 5..10^5 by default),\n"
+                 "                                        make its certificate with PARI/GP (apt install pari-gp), check it\n"
+                 "                                        with the chain's verifier and write it; --open then runs ring-open\n"
                  "  ring-payee --network ID --connect HOST:PORT --key FILE --ring N --to ADDR [--fee X] [--yes]\n"
                  "                                        as the ring's payee, name the next payee\n"
                  "  banks (M3; a deposit is a send to the bank's deposit address):\n"
@@ -2091,6 +2098,274 @@ int ringOpen() {
     return 1;
 }
 
+// ring-find (docs/ring-find-design.md, 2026-12-15): pick a quadratic field nobody has opened, have PARI/GP
+// make its PID certificate (gp runs as a separate program; PARI only finds), check the certificate with
+// the chain's own verifier, write it as one FIELD line in the vectors format, and with --open hand it to
+// ring-open. PARI's class group may assume GRH; the certificate itself is checked unconditionally.
+namespace ringfind {
+
+// The v2 generator (experiments/extensions/gen_quadratic_vectors_v2.gp) for one field, same output line.
+const char* kScript = R"GP(
+omegapol(D) = if(D % 4 == 1 || D % 4 == -3, x^2 - x + (1 - D)/4, x^2 - D/4);
+mk(D) = if(D > 0, sqrt(D)/2, 2/Pi*sqrt(-D));
+roots(f, q) = vecsort(apply(t -> lift(t), polrootsmod(f, q)));
+co(nf, a) = my(v = lift(nfbasistoalg(nf, a))); [polcoef(v, 0), polcoef(v, 1)];
+ht(nf, a) = my(c = co(nf, a)); c[1]^2 + c[2]^2;
+unit(nf, bnf) = if(nf.r1 == 2, nfalgtobasis(nf, bnf.fu[1]), 0);
+red(nf, g, u) = {
+  if(u === 0, return(g));
+  my(ui = nfeltpow(nf, u, -1), t);
+  while(ht(nf, t = nfeltmul(nf, g, u)) < ht(nf, g), g = t);
+  while(ht(nf, t = nfeltmul(nf, g, ui)) < ht(nf, g), g = t);
+  g;
+}
+gen(bnf, nf, q, r, u) = {
+  my(I = idealhnf(nf, q, x - r), g = bnfisprincipal(bnf, I, 3));
+  if(g[1] != 0, return(0));
+  co(nf, red(nf, nfalgtobasis(nf, g[2]), u));
+}
+fstr(fa) = my(s = ""); for(i = 1, #fa~, s = Str(s, if(i > 1, "*", ""), fa[i, 1], "^", fa[i, 2])); s;
+emit(D) = {
+  if(!isfundamental(D), print("NOTFUNDAMENTAL D=", D); return);
+  my(f = omegapol(D), nf = nfinit(f), bnf = bnfinit(f, 1), gens = "", ok = 1, u);
+  if(bnf.no > 1, print("NOCERT D=", D, " H=", bnf.no); return);
+  u = unit(nf, bnf);
+  forprime(q = 2, floor(mk(D)),
+    my(rs = roots(f, q));
+    if(#rs == 0, next);
+    my(g = gen(bnf, nf, q, rs[1], u));
+    if(g === 0, ok = 0; break);
+    gens = Str(gens, if(gens == "", "", ","), q, ":", rs[1], ":", g[1], ":", g[2]));
+  if(!ok, print("NOGEN D=", D); return);
+  my(us = if(u === 0, "", my(c = co(nf, u)); Str(" UNIT=", c[1], ":", c[2])));
+  print("FIELD D=", D, " FACTORS=", fstr(factor(abs(D))), " GENS=", gens, us);
+}
+)GP";
+
+// Squarefree by trial division (|D| up to about 10^14 in practice).
+bool squarefree(unsigned long long n) {
+    for (unsigned long long p = 2; p * p <= n; ++p) {
+        if (n % (p * p) == 0) return false;
+        while (n % p == 0) n /= p;
+    }
+    return true;
+}
+bool fundamental(long long d) {
+    if (d == 0 || d == 1) return false;
+    const long long r = ((d % 4) + 4) % 4;
+    const unsigned long long a = static_cast<unsigned long long>(d < 0 ? -d : d);
+    if (r == 1) return squarefree(a);
+    if (r != 0) return false;
+    const long long m = d / 4, rm = ((m % 4) + 4) % 4;
+    return (rm == 2 || rm == 3) && squarefree(a / 4);
+}
+
+// Run gp on one D; its stdout is the one result line. No shell: gp's path and arguments go to execvp.
+bool runGp(const std::string& gp, long long d, std::string& line, std::string& error) {
+    char path[] = "/tmp/ring-find-XXXXXX";
+    const int fd = ::mkstemp(path);
+    if (fd < 0) { error = "cannot make a temporary file"; return false; }
+    const std::string body = std::string(kScript) + "emit(" + std::to_string(d) + ");\nquit;\n";
+    const bool wrote = ::write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
+    ::close(fd);
+    if (!wrote) { ::unlink(path); error = "cannot write the gp script"; return false; }
+    int out[2];
+    if (::pipe(out) != 0) { ::unlink(path); error = "pipe failed"; return false; }
+    const pid_t pid = ::fork();
+    if (pid < 0) { ::unlink(path); error = "fork failed"; return false; }
+    if (pid == 0) {
+        ::dup2(out[1], 1);
+        ::close(out[0]);
+        ::close(out[1]);
+        const char* argv[] = {gp.c_str(), "-q", "-f", "-D", "parisizemax=1G", path, nullptr};
+        ::execvp(gp.c_str(), const_cast<char* const*>(argv));
+        _exit(127);
+    }
+    ::close(out[1]);
+    std::string text;
+    char buf[1 << 16];
+    for (ssize_t n; (n = ::read(out[0], buf, sizeof buf)) != 0;) {
+        if (n < 0) { if (errno == EINTR) continue; break; }
+        text.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(out[0]);
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    ::unlink(path);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) { error = "cannot run " + gp + " (install PARI/GP, or give --gp PATH)"; return false; }
+    std::istringstream s(text);
+    for (std::string l; std::getline(s, l);)
+        if (l.rfind("FIELD ", 0) == 0 || l.rfind("NOCERT ", 0) == 0 || l.rfind("NOGEN ", 0) == 0 || l.rfind("NOTFUNDAMENTAL ", 0) == 0) {
+            line = l;
+            return true;
+        }
+    error = "gp gave no result line for D = " + std::to_string(d);
+    return false;
+}
+
+// The chain's check, run locally before any money moves.
+// too_big: refused only for the size limits (the caller tries another field); any other refusal is an error.
+bool checkLine(const std::string& line, const Integer& frontier, bench::Field& field, bool& too_big, std::string& error) {
+    too_big = false;
+    char path[] = "/tmp/ring-find-XXXXXX";
+    const int fd = ::mkstemp(path);
+    if (fd < 0) { error = "cannot make a temporary file"; return false; }
+    const std::string body = line + "\n";
+    const bool wrote = ::write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
+    ::close(fd);
+    std::vector<bench::Field> fields;
+    try {
+        if (wrote) fields = bench::loadFields(path, std::size_t(1) << 30);
+    } catch (const std::exception& ex) {
+        error = ex.what();
+    }
+    ::unlink(path);
+    if (fields.size() != 1) { if (error.empty()) error = "unreadable certificate line"; return false; }
+    field = std::move(fields[0]);
+    const CertificateLimits limits;
+    QuadCertificate cert;
+    if (field.certificate.size() > limits.certificate_bytes) {
+        too_big = true;
+        error = std::to_string(field.certificate.size()) + " bytes, above the " + std::to_string(limits.certificate_bytes) + "-byte certificate limit";
+        return false;
+    }
+    if (!decode(field.certificate, cert, limits, error)) {
+        too_big = error.find("size limit") != std::string::npos;
+        error = "certificate encoding: " + error;
+        return false;
+    }
+    if (frontier != 0 && !eligible(cert.d, frontier, limits.eligibility_exponent)) { error = "not eligible at the frontier " + frontier.get_str(); return false; }
+    std::vector<Integer> primes;
+    for (Integer q = 2;; mpz_nextprime(q.get_mpz_t(), q.get_mpz_t())) {
+        primes.push_back(q);
+        if (minkowskiBelow(cert.d, q)) break;  // as the engine: up to the first prime above M_K
+    }
+    const PrimeOracle oracle = [](const Integer& n) { return mpz_probab_prime_p(n.get_mpz_t(), 30) > 0; };
+    const Integer f = frontier != 0 ? frontier : primes.back();
+    if (!verifyCertificate(cert, f, primes, oracle, limits, error)) { error = "certificate: " + error; return false; }
+    return true;
+}
+
+}  // namespace ringfind
+
+std::optional<Integer> chainFrontier(std::string& error) {
+    bool refused = false;
+    const auto st = ask(opt("query"), opt("network"), query::StatusRequest{}, error, refused);
+    const auto* sa = st ? std::get_if<query::StatusAnswer>(&*st) : nullptr;
+    if (!sa || sa->status.empty()) { if (error.empty()) error = "no status from the follower"; return std::nullopt; }
+    wire::Header h;
+    h.type = static_cast<std::uint8_t>(wire::Type::Status);
+    h.body_bytes = static_cast<std::uint32_t>(sa->status.size());
+    wire::Message m;
+    const auto ctx = wire::makeContext(opt("network"), wire::kPublicPort, defaultParameters());
+    if (wire::decodeBody(h, sa->status, ctx, m, error) != wire::Refusal::None) return std::nullopt;
+    const auto* x = std::get_if<wire::Status>(&m);
+    if (!x) { error = "unexpected status"; return std::nullopt; }
+    return x->chain_frontier;
+}
+
+int ringFind() {
+    std::string error;
+    // Offline (no --query): --frontier F stands in for the chain, and open rings are not known.
+    Integer frontier = 0;
+    std::set<Integer> open;
+    if (!opt("query").empty()) {
+        const auto f = chainFrontier(error);
+        if (!f) { std::cerr << "ring-find: " << error << "\n"; return 2; }
+        frontier = *f;
+        std::uint64_t height = 0;
+        for (const auto& r : allRings(height, error)) open.insert(r.d);
+        if (!error.empty()) { std::cerr << "ring-find: " << error << "\n"; return 2; }
+        std::cout << "ring-find: frontier " << frontier.get_str() << ", " << open.size() << " open ring(s)\n";
+    } else if (!opt("frontier").empty()) {
+        frontier = Integer(opt("frontier"));
+    } else if (flag("open")) {
+        std::cerr << "ring-find: --open needs --query PATH\n";
+        return 64;
+    }
+    const std::string gp = opt("gp").empty() ? "gp" : opt("gp");
+    const CertificateLimits limits;
+    auto usable = [&](long long d) {
+        if (!ringfind::fundamental(d) || open.count(Integer(static_cast<long>(d)))) return false;
+        return frontier == 0 || eligible(Integer(static_cast<long>(d)), frontier, limits.eligibility_exponent);
+    };
+    // Candidates: --d D alone; otherwise random free real fields in [--from, --to] (default 5 to 10^5,
+    // where units stay small), or upward from --from with --smallest.
+    std::vector<long long> tried;
+    long long from = 5, to = 100000;
+    try {
+        if (!opt("from").empty()) from = std::stoll(opt("from"));
+        if (!opt("to").empty()) to = std::stoll(opt("to"));
+    } catch (const std::exception&) { std::cerr << "ring-find: bad --from or --to\n"; return 64; }
+    if (from > to) { std::cerr << "ring-find: --from is above --to\n"; return 64; }
+    const std::uint64_t tries = number("count", 50);
+    std::mt19937_64 rng(std::random_device{}());
+    long long next_up = from;
+    std::string line;
+    bench::Field field;
+    for (std::uint64_t attempt = 0; attempt < tries; ++attempt) {
+        long long d = 0;
+        if (!opt("d").empty()) {
+            if (attempt > 0) break;
+            try { d = std::stoll(opt("d")); } catch (const std::exception&) { std::cerr << "ring-find: bad --d\n"; return 64; }
+            if (!ringfind::fundamental(d)) { std::cerr << "ring-find: D = " << d << " is not a fundamental discriminant\n"; return 1; }
+            if (open.count(Integer(static_cast<long>(d)))) { std::cerr << "ring-find: D = " << d << " is already an open ring\n"; return 1; }
+            if (frontier != 0 && !eligible(Integer(static_cast<long>(d)), frontier, limits.eligibility_exponent)) {
+                std::cerr << "ring-find: D = " << d << " is not eligible yet (|D| <= F^2, F = " << frontier.get_str() << ")\n";
+                return 1;
+            }
+        } else if (flag("smallest")) {
+            while (next_up <= to && !usable(next_up)) ++next_up;
+            if (next_up > to) break;
+            d = next_up++;
+        } else {
+            std::uniform_int_distribution<long long> pick(from, to);
+            for (int k = 0; k < 100000 && d == 0; ++k) {
+                const long long c = pick(rng);
+                if (usable(c) && std::find(tried.begin(), tried.end(), c) == tried.end()) d = c;
+            }
+            if (d == 0) break;
+        }
+        tried.push_back(d);
+        if (!ringfind::runGp(gp, d, line, error)) { std::cerr << "ring-find: " << error << "\n"; return 1; }
+        if (line.rfind("FIELD ", 0) != 0) {
+            std::cout << "  D = " << d << ": " << line.substr(0, line.find(' ')) << (line.rfind("NOCERT", 0) == 0 ? " (class number above 1)" : "") << "\n";
+            line.clear();
+            continue;
+        }
+        bool too_big = false;
+        if (!ringfind::checkLine(line, frontier, field, too_big, error)) {
+            if (too_big) {
+                std::cout << "  D = " << d << ": too large (" << error << ")\n";
+                line.clear();
+                continue;
+            }
+            std::cerr << "ring-find: D = " << d << ": the local check refused the certificate: " << error << "\n";
+            return 1;
+        }
+        break;
+    }
+    if (line.empty()) { std::cerr << "ring-find: no certificate within the limits in " << tried.size() << " field(s) tried\n"; return 1; }
+    const std::string d = field.D.get_str();
+    std::string out = opt("out");
+    if (out.empty()) {
+        const char* home = std::getenv("HOME");
+        out = std::string(home ? home : ".") + "/.primechain-next/ring-cert-" + (opt("network").empty() ? "offline" : opt("network")) + "-" + d + ".txt";
+        std::filesystem::create_directories(std::filesystem::path(out).parent_path());
+    }
+    {
+        std::ofstream f(out, std::ios::trunc);
+        f << line << "\n";
+        if (!f.flush()) { std::cerr << "ring-find: cannot write " << out << "\n"; return 1; }
+    }
+    std::cout << "ring-find: D = " << d << " is a PID; certificate " << field.certificate.size() << " bytes, unit "
+              << field.unit_digits << " digits, checked; written to " << out << "\n";
+    if (!flag("open")) return 0;
+    g["d"] = d;
+    g["vectors"] = out;
+    return ringOpen();
+}
+
 int ringPayee() {
     std::string error;
     KeyPair k;
@@ -2437,7 +2712,8 @@ int main(int argc, char** argv) {
         }
         const std::string name = a.substr(2);
         if (name == "plain" || name == "yes" || name == "execute" || name == "dry-run" || name == "new-batch" || name == "json" ||
-            name == "all" || name == "recourse" || name == "account-lien") {
+            name == "all" || name == "recourse" || name == "account-lien" || name == "smallest" ||
+            name == "open") {
             g[name] = "1";
             continue;
         }  // flags without a value
@@ -2465,6 +2741,7 @@ int main(int argc, char** argv) {
         }
         if (command == "banks") return banksList();
         if (command == "rings") return ringsList();
+        if (command == "ring-find" && !flag("open")) return ringFind();  // --open needs --network and --connect (below)
         if (command == "notes") {
             if (opt("query").empty() || opt("network").empty()) {
                 std::cerr << "notes: needs --query PATH (the follower's query.sock) and --network ID\n";
@@ -2509,6 +2786,7 @@ int main(int argc, char** argv) {
         if (command == "fx-orders") return fxOrders();
         if (command == "bank-cosign") return bankCosign();
         if (command == "ring-open") return ringOpen();
+        if (command == "ring-find") return ringFind();
         if (command == "ring-payee") return ringPayee();
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
