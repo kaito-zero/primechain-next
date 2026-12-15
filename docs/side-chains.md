@@ -66,6 +66,16 @@ join, then 1:1. A market between them may exist before the join.
    The supply check of that block allows exactly the imported supply.
 5. Mining continues from the side chain's frontier.
 
+## The seam rule: the join cannot be skipped
+
+Written into the main chain's genesis, not a parameter that a vote can
+change: a range or prime at or above S is invalid on the main chain until the
+join block exists, and after the seam the only valid next block is the join
+block. The main chain never mines the numbers a side chain produced.
+Validators who refuse the join cannot carry on without it; they can only halt
+the main chain, which is visible and needs a quorum to refuse. Changing the
+rule means a reset or a fork, a social decision outside the protocol.
+
 ## Rings after the join
 
 No issuance happens at the join itself: ring awards come only from ring
@@ -99,12 +109,74 @@ primes become assets like any other.
 Proposed: A at the join, with B available to anyone afterwards from the
 archived side-chain blocks.
 
+## Coupling: side-chain work as the main chain's brake (proposed)
+
+The main chain may accept a block only after k new blocks of the current side
+chain (checked from the side chain's quorum certificates, not redone). Each
+chain runs at its own validators' pace (about 0.75 s per block on testnet 3),
+so with k = 10 the main chain moves at about 7.5 s per block, the planned
+interval, and every main block is paid for by side-chain certification
+instead of a clock wait.
+
+- Measured (2026-12-15, the reference miner's own functions, 300 blocks per
+  height): a miner's work per block grows from about 0.06 ms at 3·10⁶ to
+  about 4 ms at 10¹² (worst block 47 ms); the validator's check stays below
+  0.1 ms. Both chains run at the validators' pace, not the miners'. The
+  reference miner refuses numbers from 2⁴⁰; side chains above that need a
+  faster factoring method (Pollard's rho).
+- Fallback: if the side chain makes no progress for some time T, the main
+  chain proceeds alone (time relief), and the clock interval applies when no
+  side chain is running.
+- Ceilings and k must be chosen together: a side chain moving k times faster
+  reaches the next start sooner, then the main chain couples to the next side
+  chain.
+- The chains need separate machines, or the side chain's load slows the main
+  chain too.
+
+## Issuance: planned, not explosive
+
+The join creates no money: side coins already exist and trade before it; the
+join moves them onto the main ledger. To keep the main supply on plan:
+
+- (a) A side chain's reward per block is the main reward divided by k, so
+  total issuance per unit of time is as planned. (proposed)
+- (b) Each side chain's reward schedule is fixed in genesis and public; the
+  Fed's numbers count it as future supply from day one, and the market prices
+  it in. (proposed)
+- (c) Optional: imported balances unlock gradually after the join.
+- (d) Rings: imported primes pay only the backlog share (above).
+
+The conversion stays 1:1; what is planned is how much a side chain issues.
+
 ## Before the join: the market
 
 Side coins trade like a forward on the main coin: discounted for the wait
 and for the risk, drifting toward 1:1 as the join nears. Trading across the
 two chains needs atomic swaps (hash-locked payments on both) or the
 federation as custodian; the FX desk works within one chain only.
+
+## Precedents in other chains (researched 2026-12-15)
+
+No deployed chain does exactly this (pre-mining a later section of a shared
+sequence and absorbing it), but each part has a precedent:
+
+- Ethereum's Merge (2022): the Beacon Chain ran separately from December
+  2020, then joined the main chain. The switch was triggered by a state
+  condition, a terminal total difficulty, not a block height, as our seam
+  rule is. Staked ETH and rewards earned before the join stayed locked until
+  the Shanghai upgrade (April 2023): a gradual release, like (c).
+- Liquid (Blockstream): a federated sidechain of Bitcoin with a 1:1 peg kept
+  by a federation of functionaries (multisig): the custodian option for the
+  early market, and a reminder of its trust risk.
+- Merged mining (Namecoin with Bitcoin, from 2011): one chain's work counted
+  by another, verified by proofs rather than redone, like coupling. Its
+  history also shows the risk: mining concentrated in a few pools.
+- Pre-launch markets (Aevo, Hyperliquid, Bybit, OKX): perpetuals on tokens
+  that do not exist yet, converted at launch: the forward market our side
+  coins would have.
+- Research only: proposals and patents for merging ledgers under a new
+  genesis or by consolidating chains that share a genesis; sharded designs
+  that split and re-merge chains.
 
 ## Choosing S
 
@@ -121,8 +193,8 @@ within days.
 
 ## Open
 
-- S for each side chain, and their reward rates (the Fed's numbers must count
-  the supply each join adds).
+- S for each side chain, k, the fallback time T, and whether imported balances
+  unlock gradually.
 - Validators of the side chains: the same three servers (only with the
   minimum interval) or separate ones.
 - Whether κ needs a lower setting around a join.
