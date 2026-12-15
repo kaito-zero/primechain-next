@@ -68,11 +68,23 @@ join, then 1:1. A market between them may exist before the join.
 
 ## Rings after the join
 
-The frontier jumps from S to the side chain's tip, and ring eligibility
-(up to F²) would jump with it, opening a huge range at once. Rule (proposed):
-rings see a ring frontier that walks the imported primes at the normal pace,
-one prime per main block, until it meets the real frontier. To the ring layer
-the join looks as if the main chain had mined those primes itself.
+No issuance happens at the join itself: ring awards come only from ring
+rows (one row per main-chain prime, per ring), and the imported primes arrive
+with no rows in any ring. Afterwards, every ring open at the join has a
+backlog: a row for each imported prime (split, ramified or inert), mined by
+ring miners and checked by validators like any row.
+
+The value of those rows decides the issuance. Today a prime is older than a
+ring if its block came before the ring's opening block, and older primes pay
+only the backlog share (parameter 19, 10%). Dated at the join block, imported
+primes would count as newer than every open ring and pay full value, a burst
+once millions of rows are mined. Rule (proposed): primes imported at a join
+count as older than every ring open at the join, so they pay the backlog
+share, exactly like the old primes a newly opened ring catches up on.
+
+The frontier jump also makes many more fields eligible at once (|D| ≤ F²),
+but the number of rings that may open per epoch is already capped (κ,
+parameter 25), so openings stay paced. No separate ring frontier is needed.
 
 Holders of side-chain primes then take part fully: when a ring splits their
 prime, they receive the upstream share of the spin-off. Early side-chain
@@ -113,7 +125,7 @@ within days.
   the supply each join adds).
 - Validators of the side chains: the same three servers (only with the
   minimum interval) or separate ones.
-- The ring catch-up pace.
+- Whether κ needs a lower setting around a join.
 - Atomic swaps or custodian for the early market.
 - Effort, after the design is agreed: genesis start value, side-chain mode
-  (rings and banks off), the join block and import, the ring frontier.
+  (rings and banks off), the join block and import, the age rule for imported primes.
