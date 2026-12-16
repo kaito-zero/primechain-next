@@ -150,18 +150,69 @@ The wallet should also tell "no samples yet" from a rate of 0.00%; today both pr
 ## Status of the fixes (2026-12-15)
 
 - Fix 3 built: `interbankSample` in `banks.cpp`, tested with the drill's two notes (7.00%, 8.40%).
-- Fix 2 built: FX money up to 64 assets; any lock allowed, parameter 74 only picks price samples. Not
-  yet: the parameter-bounds rule (point 3) and the "no samples yet" display (needs the sample count in
-  the banks query answer).
+- Fix 2 built: FX money up to 64 assets; any lock allowed, parameter 74 only picks price samples. The
+  rest built 2026-12-16: the parameter-bounds rule (point 3) and the "no samples yet" display (see
+  "As built" under fix 4).
 - Founding rule (monetary-layer.md) built 2026-12-16: shares declared, capital checked at the operations
   addresses, Fed shares taken from them; tests pay the capital in by transfers first.
-- Fix 1 built 2026-12-16 (see "As built" under fix 1). Fix 4: next.
+- Fix 1 built 2026-12-16 (see "As built" under fix 1).
+- Fix 4 built 2026-12-16 (see "As built" under fix 4). It found fix 5, which is proposed below for review.
 
 ## Fix 4: tests with realistic holdings
 
 The unit tests passed while the drill failed because they give founders and customers a few large
 holdings. A test fixture with holdings of about 0.5 P per prime (as mining produces) would have caught
 the founding limit and fix 2. Proposed for every money test from now on.
+
+### As built (2026-12-16)
+
+- **Fix 4.** A new test, `next_banks_real`, runs a bank at the starting parameters (1,000 P of capital,
+  10 P for an FX price sample) with mined holdings only. A prime pays 1 P in all, so no address holds
+  more than 1 P of one asset; the test checks that first. In the test's mining one miner often both
+  covers a gap and closes the prime and so holds all 1 P of it, so the test takes at most 0.5 P from
+  any one asset, as testnet holdings are. Then, with every payment put together from many assets: the founders pay in 1,000 P by transfers and found the bank; a customer deposits 50 P;
+  the bank settles a 20 P redemption; the bank buys 0.1 BTC for 10 P (the first price sample); the
+  customer locks 10 P to buy 0.1 BTC, the bank fills it, and the primes go to the bank when the dispute
+  window ends (the second sample). A 65-asset FX trade is refused. The settlement and the lock each
+  need more than 16 assets, so the old FX limit would have failed here as it did in the drill. The
+  older bank test keeps its small amounts: it checks the rules, this one checks the amounts.
+- **Fix 2, point 3.** `checkParameters` refuses a table (at genesis, at a proposal and when a vote
+  takes effect) where a minimum cannot be reached with holdings of 0.5 P within its transaction's
+  asset limit: parameter 88 (FX price sample) and parameter 49 (smallest Fed loan; a repayment pays
+  the whole loan in one money list) at most 64 × 0.5 P = 32 P; the ring deposit plus the minimum fee
+  at most 0.5 P (one asset pays both). Founding capital (parameter 83) needs no bound: it is paid in
+  by transfers. The starting values pass (10 P, 1 P, 0.1 P).
+- **Fix 2, the display.** The banks query answer carries the number of interbank samples (an
+  optional trailing field, so older wallets still read it). `wallet banks` prints "no samples yet",
+  or the rate with "(median of N samples)"; the JSON has `interbank_samples`.
+
+## Fix 5 (proposed 2026-12-16): payments above about 32 P in one transaction
+
+**What fix 4 found.** A prime pays 1 P in all, so one asset never holds more than 1 P, and a mined
+holding is about 0.5 P or less. A money list carries at most 64 assets. So any transaction that pays
+with a money list pays at most 64 P, and in practice about 32 P. Transfers are not affected (up to
+1,000 outputs). Two bank transactions must pay an exact amount in one list:
+
+- **Settle** pays a redemption in full. A customer may redeem any amount of their deposits, so a
+  redemption above about 32 P cannot be settled: the deadline passes, the reserve pays and the bank is
+  frozen, through no fault of its own.
+- **Repay** pays a Fed loan in full. With 1,000 P of capital the paid-in Fed shares are 30 P and the
+  loan limit is 10 times that (parameter 69), so loans up to 300 P are allowed but only those under
+  about 32 P can be repaid.
+
+The same ceiling, less harmful, applies to a note's price, a note payment, an auction bid and an FX
+trade. A note payment can already be partial, and an FX trade can be split. A note's price cannot be
+split, so a loan above about 32 P needs several notes. An auction bid cannot be split either.
+
+**Proposal.** Settle and Repay name only the amount, and the chain takes the primes from the bank's
+operations addresses, as it already does for the Fed shares at founding, reserve top-ups and a
+reserve-paid redemption (`moveMain`). No money list, no ceiling, one transaction. The check at
+inclusion is that the operations addresses together hold the amount (plus the fee, if the signer is
+one of them). For the note price, payments, bids and FX trades: keep the money lists for now and note
+the ceiling, unless you want the same "amount only, the chain picks" form there too. That changes
+more transactions and the wallet, and is the bigger step.
+
+This changes what valid blocks contain, so it waits for the next testnet reset, like the other fixes.
 
 ## Still open
 

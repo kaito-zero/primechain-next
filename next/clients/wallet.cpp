@@ -1665,6 +1665,13 @@ std::string rateText(std::uint64_t bp) {
     return o.str();
 }
 
+// The interbank rate with its sample count (bank drill fix 2): "no samples yet" apart from 0.00%. A
+// validator from before the count sends none, so a nonzero rate there shows without one.
+std::string interbankText(std::uint64_t bp, std::uint64_t samples) {
+    if (samples == 0) return bp ? rateText(bp) : std::string("no samples yet");
+    return rateText(bp) + " (median of " + std::to_string(samples) + (samples == 1 ? " sample)" : " samples)");
+}
+
 // PCT[%] with up to two decimals -> basis points.
 bool parseRate(std::string text, std::uint64_t& bp) {
     if (!text.empty() && text.back() == '%') text.pop_back();
@@ -2704,7 +2711,8 @@ int banksList() {
                       << primeText(e.redemption.amount) << "\",\"due\":" << e.redemption.due
                       << ",\"overdue\":" << (e.redemption.due <= a->height ? "true" : "false") << "}";
         }
-        std::cout << "],\"discount_rate_bp\":" << a->discount_rate << ",\"interbank_rate_bp\":" << a->interbank_rate << ",\"loans\":[";
+        std::cout << "],\"discount_rate_bp\":" << a->discount_rate << ",\"interbank_rate_bp\":" << a->interbank_rate
+                  << ",\"interbank_samples\":" << a->interbank_samples << ",\"loans\":[";
         for (std::size_t i = 0; i < a->loans.size(); ++i) {
             const auto& e = a->loans[i];
             std::cout << (i ? "," : "") << "{\"id\":\"" << hex(e.id) << "\",\"bank\":\"" << hex(e.loan.bank) << "\",\"borrower\":\""
@@ -2715,7 +2723,7 @@ int banksList() {
         return 0;
     }
     std::cout << "discount rate (a Fed loan now): " << rateText(a->discount_rate) << " a year; interbank rate: "
-              << (a->interbank_rate ? rateText(a->interbank_rate) : std::string("none yet")) << "\n";
+              << interbankText(a->interbank_rate, a->interbank_samples) << "\n";
     for (const auto& e : a->loans)
         std::cout << "Fed loan " << hex(e.id) << ": " << primeText(e.loan.owed) << " P owed by " << e.loan.borrower << ", due by height "
                   << e.loan.due << (e.loan.due < a->height ? " (OVERDUE)" : "") << ", " << e.loan.notes.size() << " note(s) pledged\n";

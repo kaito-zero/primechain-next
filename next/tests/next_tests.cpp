@@ -1190,6 +1190,21 @@ void parameterTests() {
             v[pid(Param::RingBatchBytes)] = v[pid(Param::CertificateBytes)] + 512;
             require(checkParameters(v).empty(), "batch limit = certificate limit + 512 accepted");
         }
+        {  // Bank drill fix 2: a minimum in P must be reachable with 0.5 P holdings within its asset limit.
+            ParameterValues v = defaultParameters();
+            v[pid(Param::FxMinSample)] = 32000000;
+            v[pid(Param::MinFedLoan)] = 32000000;
+            v[pid(Param::RingDeposit)] = 500000 - v[pid(Param::MinFee)];
+            require(checkParameters(v).empty(), "minimums at 64 x 0.5 P (one asset for the ring deposit and fee) accepted");
+            v[pid(Param::FxMinSample)] = 32000001;
+            require(checkParameters(v).find("parameter 88") != std::string::npos, "[88] above 32 P refused");
+            v[pid(Param::FxMinSample)] = 32000000;
+            v[pid(Param::MinFedLoan)] = 32000001;
+            require(checkParameters(v).find("parameter 49") != std::string::npos, "smallest Fed loan above 32 P refused");
+            v[pid(Param::MinFedLoan)] = 32000000;
+            v[pid(Param::MinFee)] += 1;
+            require(checkParameters(v).find("ring deposit") != std::string::npos, "ring deposit plus fee above 0.5 P refused");
+        }
         Policy bad;
         bad.parameters[pid(Param::MaxRangeComposites)] = 1025;
         bool threw = false;
@@ -3088,6 +3103,198 @@ void notesTests() {
                  "replay and reopening ok\n";
 }
 
+// Bank drill 2026-12-15, fix 4: a bank at the starting parameters (1,000 P of capital, 10 P for an FX
+// price sample) with mined holdings only. A prime pays 1 P in all, so nobody holds more than 1 P of one
+// asset, and every payment here is put together from many assets, as on the testnet.
+void banksRealTests() {
+    Policy policy;
+    policy.epoch_length = 1000;
+    policy.parameters[pid(Param::BankWaiting)] = 2;
+    policy.parameters[pid(Param::FxDeadline)] = 4;
+    policy.parameters[pid(Param::FxDisputeWindow)] = 4;
+    const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
+    const Miner &F1 = miners[0], &F2 = miners[1], &C1 = miners[2];
+    const Miner D = newMiner(), O = newMiner(), C2 = newMiner();
+    const std::vector<const Miner*> everyone{&F1, &F2, &C1, &D, &O, &C2};
+    const Amount P(1000000);
+    auto ps = [&](std::uint64_t n) { return *P.mul(n); };
+    std::string error;
+    Engine e(policy);
+    const double t0 = seconds();
+    mineTo(e, 2000, miners);
+    while (e.mainBalance(F1.address) < ps(610) || e.mainBalance(F2.address) < ps(410) || e.mainBalance(C1.address) < ps(80))
+        mineTo(e, e.chainFrontier().get_ui() + 500, miners);
+    std::cout << "banks_real: mined to " << e.chainFrontier().get_str() << " (height " << e.height() << ") in " << seconds() - t0 << " s\n";
+
+    // A holder's assets, largest first (or in asset order).
+    auto holdings = [&](const Address& who, bool largest_first) {
+        std::vector<NoteMoney> h;
+        for (std::uint64_t p = 2; p <= e.chainFrontier().get_ui(); p = nextPrime(p))
+            if (const Amount b = e.balance(who, p); b != Amount{}) h.push_back({Integer(p), b});
+        if (largest_first) std::stable_sort(h.begin(), h.end(), [](const NoteMoney& x, const NoteMoney& y) { return y.amount < x.amount; });
+        return h;
+    };
+    {
+        std::size_t count = 0;
+        for (const Miner* m : {&F1, &F2, &C1})
+            for (const auto& x : holdings(m->address, true)) {
+                require(!(P < x.amount), "mined holdings are at most 1 P per asset");
+                ++count;
+            }
+        require(count > 3 * 64, "the miners hold many small assets");
+    }
+    // Up to `need`, from at most `limit` assets, largest first, in asset order; `skip` is kept for the fee.
+    // At most 0.5 P from one asset: here one miner often both covers a gap and closes the prime and so
+    // holds all of it, while testnet holdings are about 0.5 P a prime.
+    const Amount half(500000);
+    auto gather = [&](const Address& who, const Amount& need, std::size_t limit, const Integer* skip) {
+        std::vector<NoteMoney> out;
+        Amount sum;
+        for (const auto& x : holdings(who, true)) {
+            if (!(sum < need) || out.size() == limit) break;
+            if (skip && x.asset == *skip) continue;
+            const Amount part = half < x.amount ? half : x.amount;
+            const Amount take = need < *sum.add(part) ? *need.sub(sum) : part;
+            out.push_back({x.asset, take});
+            sum = *sum.add(take);
+        }
+        std::sort(out.begin(), out.end(), [](const NoteMoney& x, const NoteMoney& y) { return x.asset < y.asset; });
+        return out;
+    };
+    auto sum = [](const std::vector<NoteMoney>& m) {
+        Amount t;
+        for (const auto& x : m) t = *t.add(x.amount);
+        return t;
+    };
+    // A fee asset outside `money`: the holder's smallest asset with at least 1u.
+    auto feeAsset = [&](const Address& who, const std::vector<NoteMoney>& money) {
+        auto h = holdings(who, true);
+        for (auto it = h.rbegin(); it != h.rend(); ++it)
+            if (std::none_of(money.begin(), money.end(), [&](const NoteMoney& m) { return m.asset == it->asset; })) return it->asset;
+        throw std::runtime_error("no fee asset left");
+    };
+    // Pays exactly `amount` from `from` to `to` by ordinary transfers of at most 900 outputs, fee 1u each.
+    auto send = [&](const Miner& from, const Address& to, const Amount& amount) {
+        Amount left = amount;
+        while (left != Amount{}) {
+            std::vector<NoteMoney> pieces = gather(from.address, left, 900, nullptr);
+            const Integer fee = feeAsset(from.address, pieces);
+            std::vector<TransferInput> in;
+            std::vector<TransferOutput> out;
+            for (const auto& m : pieces) out.push_back({m.asset, m.amount, to});
+            bool fee_in = false;
+            for (const auto& m : pieces) {
+                if (!fee_in && fee < m.asset) { in.push_back({fee, Amount(1)}); fee_in = true; }
+                in.push_back({m.asset, m.amount});
+            }
+            if (!fee_in) in.push_back({fee, Amount(1)});
+            require(e.submitTransfer(makeTransfer(e, from, in, out, fee, 1, e.nonce(from.address) + 1), error), "send: " + error);
+            mineOne(e, miners);
+            left = *left.sub(sum(pieces));
+        }
+    };
+
+    // 1. Founding at parameter 83 (1,000 P): F1 pays in 600 P, F2 400 P, then the founding declares the shares.
+    require(e.parameter(Param::BankMinCapital) == ps(1000).raw(), "the starting minimum capital, 1,000 P");
+    const Amount o_start = e.mainBalance(O.address);
+    send(F1, O.address, ps(600));
+    send(F2, O.address, ps(400));
+    require(e.mainBalance(O.address) == *o_start.add(ps(1000)), "1,000 P paid in from " + std::to_string(holdings(O.address, false).size()) + " assets");
+    BankTx found = makeBank(e, F1, BankKind::Found, e.nonce(F1.address) + 1, feeAsset(F1.address, {}));
+    found.name = "Realistic Bank";
+    found.founders = {{F1.address, ps(600)}, {F2.address, ps(400)}};
+    found.roles = {{BankRole::Deposit, D.address}, {BankRole::Operations, O.address}};
+    signBank(e, found, F1, everyone);
+    require(e.submitBank(found, error), "found: " + error);
+    mineOne(e, miners);
+    const Hash256 id = bankId(found);
+    require(e.banks().banks.count(id) == 1 && e.banks().banks.at(id).fed_shares == ps(30) && e.mainBalance(fedFundAddress()) == ps(30),
+            "founded at 1,000 P; 30 P of Fed shares (3%) taken from the operations address");
+    while (e.height() < e.banks().banks.at(id).registered + 2) mineOne(e, miners);
+
+    // 2. A deposit of 50 P, an ordinary transfer from many assets.
+    send(C1, D.address, ps(50));
+    require(e.banks().banks.at(id).deposits.at(C1.address) == ps(50), "50 P of deposits");
+
+    // 3. Redeem 20 P to C2; O settles from its holdings, which takes more than 16 assets.
+    BankTx redeem = makeBank(e, C1, BankKind::Redeem, e.nonce(C1.address) + 1, feeAsset(C1.address, {}));
+    redeem.bank = id;
+    redeem.amount = ps(20);
+    redeem.payee = C2.address;
+    signBank(e, redeem, C1, everyone);
+    require(e.submitBank(redeem, error), "redeem: " + error);
+    mineOne(e, miners);
+    const Hash256 rid = redemptionId(redeem);
+    require(e.banks().redemptions.count(rid) == 1, "the redemption is pending");
+    {
+        BankTx settle = makeBank(e, O, BankKind::Settle, e.nonce(O.address) + 1, Integer(2));
+        settle.bank = id;
+        settle.redemption = rid;
+        settle.money = gather(O.address, ps(20), kMaxNoteMoney, nullptr);
+        settle.fee_asset = feeAsset(O.address, settle.money);
+        require(sum(settle.money) == ps(20) && settle.money.size() > 16, "20 P from " + std::to_string(settle.money.size()) + " assets");
+        signBank(e, settle, O, everyone);
+        require(e.submitBank(settle, error), "settle: " + error);
+        mineOne(e, miners);
+        require(!e.banks().redemptions.count(rid) && e.mainBalance(C2.address) == ps(20), "C2 was paid 20 P");
+    }
+
+    // 4. FX at parameter 74 (10 P). The bank buys 0.1 BTC from C1 for 10 P: the first price sample.
+    BankTx pay = makeBank(e, O, BankKind::FxTrade, e.nonce(O.address) + 1, Integer(2));
+    pay.bank = id;
+    pay.currency = kFxBtc;
+    pay.side = kFxCustomerSells;
+    pay.other_amount = Amount(10000000);  // satoshi
+    pay.quote[0] = 1;
+    pay.other_tx[0] = 1;
+    pay.payee = C1.address;
+    pay.money = gather(O.address, ps(10), kMaxNoteMoney, nullptr);
+    pay.fee_asset = feeAsset(O.address, pay.money);
+    signBank(e, pay, O, everyone);
+    require(e.submitBank(pay, error), "the bank pays: " + error);
+    mineOne(e, miners);
+    require(fxPrice(e.banks(), kFxBtc) == ps(100), "a price sample: 10 P for 0.1 BTC is 100 P per coin");
+    // C1 buys 0.1 BTC: 10 P locked from more than 16 assets (the old limit), filled, then undisputed.
+    BankTx buy = makeBank(e, C1, BankKind::FxTrade, e.nonce(C1.address) + 1, Integer(2));
+    buy.bank = id;
+    buy.currency = kFxBtc;
+    buy.side = kFxCustomerBuys;
+    buy.other_amount = Amount(10000000);
+    buy.quote[0] = 2;
+    buy.money = gather(C1.address, ps(10), kMaxNoteMoney, nullptr);
+    buy.fee_asset = feeAsset(C1.address, buy.money);
+    require(sum(buy.money) == ps(10) && buy.money.size() > 16, "10 P from " + std::to_string(buy.money.size()) + " assets");
+    signBank(e, buy, C1, everyone);
+    {
+        BankTx wide = buy;  // 65 assets: above the limit of one money list
+        wide.money.clear();
+        for (const auto& x : holdings(C1.address, false))
+            if (wide.money.size() < kMaxNoteMoney + 1 && x.asset != buy.fee_asset) wide.money.push_back({x.asset, Amount(1)});
+        signBank(e, wide, C1, everyone);
+        require(!e.submitBank(wide, error) && error == "an FX trade carries at most 64 assets", "65 assets refused: " + error);
+    }
+    require(e.submitBank(buy, error), "buy: " + error);
+    mineOne(e, miners);
+    const Hash256 t1 = fxTradeId(buy);
+    require(e.banks().fx_locks.count(t1) && e.mainBalance(fxEscrowAddress()) == ps(10), "10 P locked");
+    BankTx fill = makeBank(e, O, BankKind::FxFill, e.nonce(O.address) + 1, feeAsset(O.address, {}));
+    fill.bank = id;
+    fill.trade = t1;
+    fill.other_tx[0] = 2;
+    signBank(e, fill, O, everyone);
+    require(e.submitBank(fill, error), "fill: " + error);
+    mineOne(e, miners);
+    const Amount o_before = e.mainBalance(O.address);
+    const std::uint64_t due = e.banks().fx_locks.at(t1).due;
+    while (e.height() <= due) mineOne(e, miners);
+    require(!e.banks().fx_locks.count(t1) && e.mainBalance(fxEscrowAddress()) == Amount{} && e.mainBalance(O.address) == *o_before.add(ps(10)),
+            "undisputed: the 10 P went to the bank");
+    require(e.banks().fx_prices.at(kFxBtc).size() == 2 && fxPrice(e.banks(), kFxBtc) == ps(100), "the settled buy is the second sample");
+    std::cout << "banks_real: founding at 1,000 P, a 50 P deposit, a 20 P settlement, FX at 10 P (price, lock, fill, release) "
+                 "from mined holdings ok in "
+              << seconds() - t0 << " s\n";
+}
+
 // D2 revised and D21 (testnet 2): Pratt certificates, Miller-Rabin, the incremental asset tree.
 void certificateTests() {
     std::string error;
@@ -3168,6 +3375,7 @@ int main(int argc, char** argv) {
         else if (mode == "notes") notesTests();
         else if (mode == "account_liens") accountLienTests();
         else if (mode == "banks") banksTests();
+        else if (mode == "banks_real") banksRealTests();
         else if (mode == "certificates") certificateTests();
         else throw std::runtime_error("usage: primechain-next-tests codec|engine|transfers|persistence|parameters|chain|caps|memo [limit]");
         return 0;

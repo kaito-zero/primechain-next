@@ -360,13 +360,14 @@ struct FxLockEntry {
 struct BanksAnswer {
     std::uint64_t height{0};
     std::uint64_t discount_rate{0};             // basis points a year, for a loan made in the next block
-    std::uint64_t interbank_rate{0};            // the mean of the latest bank-to-bank notes (0: none yet)
+    std::uint64_t interbank_rate{0};            // the median of the latest bank-to-bank notes (0 also without samples)
     std::vector<LoanEntry> loans;               // open Fed loans of the banks listed (at most a page)
     std::vector<BankEntry> banks;               // in ID order
     std::vector<RedemptionEntry> redemptions;   // pending, of the banks listed (the address's, if one was asked)
     bool more{false};                           // more: ask again with after = the last bank (or, for one bank, redemption) ID
     std::vector<std::pair<std::uint64_t, Amount>> fx_prices;  // per currency, the valuation price (primes per whole coin)
     std::vector<FxLockEntry> fx_locks;          // open locked FX trades of the banks listed (at most a page)
+    std::uint64_t interbank_samples{0};         // samples behind interbank_rate (0: none yet; an optional trailing field)
     bool operator==(const BanksAnswer&) const = default;
 };
 struct RingInfo {

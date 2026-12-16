@@ -364,6 +364,7 @@ struct AnswerWriter {
             w.u8(l.disputed ? 1 : 0);
             w.varint(l.due);
         }
+        w.varint(a.interbank_samples);  // bank drill fix 2: tells "no samples yet" from 0%
     }
 };
 
@@ -595,6 +596,7 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
                 return false;
             a.fx_locks.push_back(std::move(e));
         }
+        if (!r.done() && (!r.varint(a.interbank_samples) || a.interbank_samples > 1000)) return false;  // optional (fix 2)
         out = std::move(a);
         return true;
     }

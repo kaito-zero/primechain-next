@@ -561,6 +561,7 @@ bool answerBanks(const QueryEnv& env, const query::BanksRequest& q, Answer& out,
     a.discount_rate = discountRate(t, static_cast<std::uint64_t>(engine.parameter(Param::DiscountSpread)),
                                    static_cast<std::uint64_t>(engine.parameter(Param::DiscountFloor)));
     a.interbank_rate = interbankRate(t);
+    a.interbank_samples = t.interbank.size();
     auto entry = [&](const Hash256& id, const Bank& b) {
         query::BankEntry e;
         e.id = id;
