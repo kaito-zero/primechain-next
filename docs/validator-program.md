@@ -15,7 +15,7 @@ deadlines (`tick`, at `nextDeadline()`), and, on test networks, an in-process mi
 | Command | What |
 |---|---|
 | `init --data-dir DIR --network ID` | creates DIR (mode 0700) with three new ML-DSA keys, `consensus.key`, `payout.key`, `miner.key` (mode 0600), and `record.txt`, the validator record binding the consensus key to the payout address, signed by both (D10, D18). Prints the key ID. Refuses a directory that already holds keys. |
-| `genesis --network ID --out FILE RECORD...` | the genesis file from the validators' record files; prints the genesis hash |
+| `genesis --network ID --out FILE [--lien-min-grace N] [--auction-blocks N] RECORD...` | the genesis file from the validators' record files; prints the genesis hash. The two options are for test networks: shorter ring mortgage periods, in blocks |
 | `run --config FILE` | runs the validator until `stop`, SIGTERM or SIGINT |
 | `follow --config FILE` | (N4) runs a follower: no consensus key; it syncs and follows the chain by block files and serves a local public port ("Block files and catch-up" below) |
 | `reindex --config FILE` | (T1a) rebuilds a stopped follower's index from its store (`index = true`; "Index and query socket" below) |
@@ -31,7 +31,7 @@ Catch-up from block files (N4) is part of `run` (a validator that is behind catc
 | File | Contents |
 |---|---|
 | config file | `key = value` lines, `#` comments; unknown keys are refused (below) |
-| genesis file | text: `network <id>`, one `validator <hex of the canonical record>` line per genesis validator, optional `parameter <id> <value>` lines (starting values, D20). The **genesis hash** is sha3 over the policy digest (network, limits, starting parameter table), the genesis validator set's digest and the hash of the genesis tip. |
+| genesis file | text: `network <id>`, one `validator <hex of the canonical record>` line per genesis validator, optional `parameter <id> <value>` lines (starting values, D20), and on a test network optional `lien_min_grace <blocks>` and `auction_blocks <blocks>` lines (a ring mortgage's least grace and its auction; without them 30 days and a week, 345,600 and 80,640 blocks). Both are part of the policy digest, so nodes that differ refuse each other. The **genesis hash** is sha3 over the policy digest (network, limits, starting parameter table), the genesis validator set's digest and the hash of the genesis tip. |
 | `DIR/consensus.key`, `payout.key`, `miner.key` | `PCNXKEY1` ‖ public key ‖ secret key ‖ SHA3-256; a bad checksum, or a mode readable by others, refuses to start |
 | `DIR/record.txt` | the validator record (hex), for the genesis file |
 | `DIR/LOCK` | held (flock) while a validator runs on DIR; a second process on the same DIR is refused |

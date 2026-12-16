@@ -43,8 +43,8 @@ struct Policy {
     // T1a: report the balance changes of every height applied (Engine::lastChanges), for a follower's
     // index. A local setting, not a protocol parameter: not in the digest, and it changes no state.
     bool report_changes{false};
-    // Ring mortgages: the shortest grace and the auction's length, protocol values (30 days, a week). Tests may
-    // shorten them; a value other than the protocol's is part of digest(), so every node of a network agrees.
+    // Ring mortgages: the shortest grace and the auction's length, protocol values (30 days, a week). Tests and
+    // test networks (genesis file) may shorten them; a value other than the protocol's is part of digest(), so every node of a network agrees.
     std::uint64_t lien_min_grace{kLienMinGrace};
     std::uint64_t auction_blocks{kAuctionBlocks};
     ParameterValues genesisParameters() const;

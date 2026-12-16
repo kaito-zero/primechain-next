@@ -44,7 +44,7 @@ bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
     if (n.kind == NoteKind::Bid && n.version < 3) { error = "a bid needs note version 3"; return false; }
     // Ring mortgages, part 2: a version 3 pledge has a grace of at least 30 days (policy lien_min_grace).
     if (n.kind == NoteKind::Issue && lien && n.version >= 3 && n.lien_grace < policy_.lien_min_grace) {
-        error = "a ring mortgage's grace is at least " + std::to_string(policy_.lien_min_grace) + " blocks (30 days)";
+        error = "a ring mortgage's grace is at least " + std::to_string(policy_.lien_min_grace) + " blocks";
         return false;
     }
     if (n.kind == NoteKind::Issue && lien != (n.lien_grace != 0)) { error = "a lien needs a grace of at least one block"; return false; }

@@ -100,7 +100,16 @@ disk: balances, fee pools, the prime list and accounts are kept in an LMDB state
 committed with every block, and the state root is built from four append-only Merkle trees
 ([state-store-design.md](docs/state-store-design.md)). A validator restarts without
 replaying the chain, and its own memory no longer grows with the number of holders. Test
-coins from testnets 1 and 2 do not carry over. If Next becomes the public
+coins from testnets 1 and 2 do not carry over.
+
+**Testnet 4 (2026-12-16).** Testnet 3 ran five days and carried the first rings, ring
+mortgages and banks. Testnet 4 (`pcnext-testnet-4`) starts again from genesis with what those
+drills taught ([bank-drill-2026-12-15.md](docs/bank-drill-2026-12-15.md)): bank capital is paid
+in before the founding, a bank's settlements and Fed repayments can be any size, a transaction
+refused at inclusion is recorded in the block, and ring income beyond a debt returns to the
+owner. A ring mortgage's grace and auction are 1,200 blocks each there, so that the drills can
+run them (the protocol's values are 30 days and a week). The genesis file is in
+[testnets/](testnets/README.md). If Next becomes the public
 chain, v1 holder balances are meant to carry over through a published snapshot or swap;
 the details (height, eligible balances, reserves, procedure) will be published before
 any migration.

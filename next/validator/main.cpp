@@ -30,7 +30,9 @@ namespace {
 int usage() {
     std::cerr << "usage: primechain-next-validator <command> [options]\n"
                  "  init --data-dir DIR --network ID       new keys (consensus, payout, miner) and the validator record\n"
-                 "  genesis --network ID --out FILE RECORD...   a genesis file from validator record files\n"
+                 "  genesis --network ID --out FILE [--lien-min-grace N] [--auction-blocks N] RECORD...\n"
+                 "                                              a genesis file from validator record files (the\n"
+                 "                                              two periods, in blocks: test networks only)\n"
                  "  run --config FILE                      run the validator\n"
                  "  follow --config FILE                   run a follower: no consensus key; it syncs and follows the\n"
                  "                                         chain by block files and serves a local public port\n"
@@ -108,9 +110,20 @@ int init(const std::string& dir, const std::string& network) {
     return 0;
 }
 
-int genesis(const std::string& network, const std::string& out, const std::vector<std::string>& records) {
+// `grace` and `auction`: a test network's shorter ring mortgage periods, in blocks (empty: the protocol's).
+int genesis(const std::string& network, const std::string& out, const std::vector<std::string>& records, const std::string& grace,
+            const std::string& auction) {
     GenesisFile g;
     g.network_id = network;
+    for (const auto& [text, value] : {std::pair{&grace, &g.lien_min_grace}, std::pair{&auction, &g.auction_blocks}}) {
+        if (text->empty()) continue;
+        if (text->size() > 8 || text->find_first_not_of("0123456789") != std::string::npos || std::stoull(*text) < 2 ||
+            std::stoull(*text) > 10000000) {
+            std::cerr << "genesis: --lien-min-grace and --auction-blocks take 2 to 10,000,000 blocks\n";
+            return 64;
+        }
+        *value = std::stoull(*text);
+    }
     for (const auto& path : records) {
         ValidatorRecord r;
         std::string error;
@@ -205,7 +218,7 @@ int main(int argc, char** argv) {
     }
     if (command == "genesis") {
         if (!options.count("network") || !options.count("out") || rest.empty()) return usage();
-        return genesis(options["network"], options["out"], rest);
+        return genesis(options["network"], options["out"], rest, options["lien-min-grace"], options["auction-blocks"]);
     }
     if (command == "reindex") {  // T1a: a follower's config; the follower must be stopped
         if (!options.count("config")) return usage();

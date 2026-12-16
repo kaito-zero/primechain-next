@@ -48,7 +48,7 @@ Hash256 Policy::digest() const {
     w.text(network_id);
     w.varint(limits.max_integer_bytes);
     w.hash(parametersDigest(genesisParameters()));
-    if (lien_min_grace != kLienMinGrace || auction_blocks != kAuctionBlocks) {  // tests only: absent, the digest is unchanged
+    if (lien_min_grace != kLienMinGrace || auction_blocks != kAuctionBlocks) {  // test networks only (genesis file): absent, the digest is unchanged
         w.text("lending-timing");
         w.varint(lien_min_grace);
         w.varint(auction_blocks);

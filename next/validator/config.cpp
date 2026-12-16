@@ -274,6 +274,11 @@ bool readGenesisFile(const std::string& path, GenesisFile& out, std::string& err
             if (!(parts >> a >> b) || !parseU64(a, id) || !parseU64(b, value) || !findParam(static_cast<std::uint32_t>(id)))
                 return bad("expected parameter <id> <value>");
             out.parameters[static_cast<std::uint32_t>(id)] = value;
+        } else if (word == "lien_min_grace" || word == "auction_blocks") {
+            std::uint64_t value = 0;
+            if (!(parts >> a) || !parseU64(a, value) || value < 2 || value > 10000000 || (parts >> b))
+                return bad("expected " + word + " <blocks>, 2 to 10,000,000");
+            (word == "auction_blocks" ? out.auction_blocks : out.lien_min_grace) = value;
         } else {
             return bad("unknown line '" + word + "'");
         }
@@ -290,6 +295,9 @@ bool writeGenesisFile(const std::string& path, const GenesisFile& file, std::str
     for (const auto& v : file.genesis.validators) text += "validator " + hex(encode(v)) + "\n";
     for (const auto& [id, value] : file.parameters)
         text += "parameter " + std::to_string(id) + " " + std::to_string(static_cast<std::uint64_t>(value)) + "\n";
+    const Policy standard;
+    if (file.lien_min_grace != standard.lien_min_grace) text += "lien_min_grace " + std::to_string(file.lien_min_grace) + "\n";
+    if (file.auction_blocks != standard.auction_blocks) text += "auction_blocks " + std::to_string(file.auction_blocks) + "\n";
     return writeNewFile(path, text, 0644, error);
 }
 
@@ -297,6 +305,8 @@ Policy policyFor(const GenesisFile& file) {
     Policy p;
     p.network_id = file.network_id;
     p.parameters = file.parameters;
+    p.lien_min_grace = file.lien_min_grace;
+    p.auction_blocks = file.auction_blocks;
     return p;
 }
 

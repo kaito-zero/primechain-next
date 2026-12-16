@@ -839,6 +839,25 @@ void handshakeTest(const std::string& binary, std::uint16_t base) {
         require(logHas(net, 0, "link up 127.0.0.1:") && logHas(net, 0, "build=net-test inbound"), "the link is up");
         ::close(fd);
     }
+    // A test network's shorter ring mortgage periods in the genesis file: read back, in the policy, and another
+    // genesis hash; without the lines the protocol's values and the same file as before.
+    {
+        GenesisFile quick = g, back;
+        quick.lien_min_grace = 1200;
+        quick.auction_blocks = 600;
+        const std::string path = net.root + "/genesis-quick.txt";
+        require(writeGenesisFile(path, quick, error) && readGenesisFile(path, back, error), "short periods: " + error);
+        require(policyFor(back).lien_min_grace == 1200 && policyFor(back).auction_blocks == 600, "the periods reach the policy");
+        require(genesisHash(policyFor(back), back.genesis) == genesisHash(policyFor(quick), quick.genesis) &&
+                    genesisHash(policyFor(back), back.genesis) != genesis,
+                "the periods are part of the genesis hash");
+        require(policyFor(g).lien_min_grace == kLienMinGrace && policyFor(g).auction_blocks == kAuctionBlocks &&
+                    slurp(net.genesis).find("auction_blocks") == std::string::npos,
+                "by default the protocol's periods");
+        const std::string text = slurp(path);
+        spit(path, text.substr(0, text.find("auction_blocks")) + "auction_blocks 1\n");
+        require(!readGenesisFile(path, back, error), "an auction of one block is refused");
+    }
     // A validator process with another genesis (another validator set): refused both ways, logged.
     {
         GenesisFile other = g;  // the same validators, another starting parameter: another genesis hash

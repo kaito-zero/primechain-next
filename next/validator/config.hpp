@@ -87,6 +87,10 @@ struct GenesisFile {
     std::string network_id;
     Genesis genesis;
     ParameterValues parameters;
+    // Test networks: a shorter least grace and auction of a ring mortgage, in blocks (lines "lien_min_grace N"
+    // and "auction_blocks N"). Without the lines a network has the protocol's 30 days and a week.
+    std::uint64_t lien_min_grace{Policy{}.lien_min_grace};
+    std::uint64_t auction_blocks{Policy{}.auction_blocks};
 };
 bool readGenesisFile(const std::string& path, GenesisFile& out, std::string& error);
 bool writeGenesisFile(const std::string& path, const GenesisFile& file, std::string& error);
