@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024">
+<defs>
+<radialGradient id="bg" cx="50%" cy="52%" r="75%"><stop offset="0" stop-color="#1a2233"/><stop offset="0.55" stop-color="#0d1119"/><stop offset="1" stop-color="#05070b"/></radialGradient>
+<radialGradient id="steel" cx="38%" cy="32%" r="80%"><stop offset="0" stop-color="#5d6b84"/><stop offset="0.6" stop-color="#333e53"/><stop offset="1" stop-color="#1b2231"/></radialGradient>
+<radialGradient id="coin" cx="36%" cy="30%" r="80%"><stop offset="0" stop-color="#ffe2a0"/><stop offset="0.6" stop-color="#e3b341"/><stop offset="1" stop-color="#9c741f"/></radialGradient>
+<filter id="haze" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="34"/></filter>
+</defs>
+<rect width="1536" height="1024" fill="url(#bg)"/>
+<line x1="768" y1="730" x2="-1512" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-1322" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-1132" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-942" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-752" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-562" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-372" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="-182" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="8" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="198" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="388" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="578" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="768" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="958" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="1148" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="1338" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="1528" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="1718" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="1908" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="2098" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="2288" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="2478" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="2668" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="2858" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="768" y1="730" x2="3048" y2="1024" stroke="#2c3a55" stroke-opacity="0.35"/>
+<line x1="0" y1="745" x2="1536" y2="745" stroke="#2c3a55" stroke-opacity="0.3"/>
+<line x1="0" y1="768" x2="1536" y2="768" stroke="#2c3a55" stroke-opacity="0.3"/>
+<line x1="0" y1="800" x2="1536" y2="800" stroke="#2c3a55" stroke-opacity="0.3"/>
+<line x1="0" y1="842" x2="1536" y2="842" stroke="#2c3a55" stroke-opacity="0.3"/>
+<line x1="0" y1="895" x2="1536" y2="895" stroke="#2c3a55" stroke-opacity="0.3"/>
+<line x1="0" y1="960" x2="1536" y2="960" stroke="#2c3a55" stroke-opacity="0.3"/>
+<text x="768" y="122" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="66" fill="#f3ead6">Two banks and a missed payment</text>
+<text x="768" y="172" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="24" fill="#e3b341">PrimeChain Frontier</text>
+<g transform="translate(-876,0)">
+<ellipse cx="1206" cy="560" rx="210" ry="150" fill="#8fc7ee" fill-opacity="0.16" filter="url(#haze)"/>
+<g stroke="#8fc7ee" stroke-width="3" stroke-linejoin="round">
+<path d="M996,390 L1206,270 L1416,390 Z" fill="#141b29"/>
+<rect x="1006" y="390" width="400" height="34" fill="#1a2334"/>
+<rect x="1030" y="424" width="352" height="246" fill="#12202e"/>
+<rect x="1046" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="1114" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="1262" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="1330" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="1162" y="520" width="88" height="150" fill="#0d1119"/>
+<rect x="1006" y="670" width="400" height="22" fill="#1a2334"/><rect x="984" y="692" width="444" height="24" fill="#141b29"/></g>
+<text x="1206" y="366" text-anchor="middle" font-family="Georgia, serif" font-size="46" fill="#8fc7ee">A</text>
+<path d="M1010,424 h22 l-11,34 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1043,424 h22 l-11,58 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1076,424 h22 l-11,26 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1109,424 h22 l-11,70 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1142,424 h22 l-11,40 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1175,424 h22 l-11,62 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1208,424 h22 l-11,30 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1241,424 h22 l-11,52 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1274,424 h22 l-11,36 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1307,424 h22 l-11,66 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1340,424 h22 l-11,28 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<path d="M1373,424 h22 l-11,48 Z" fill="#cfeaff" fill-opacity="0.85"/>
+<g transform="rotate(-6 1206 590)"><rect x="1122" y="562" width="168" height="54" rx="6" fill="#dff1ff"/><text x="1206" y="599" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="30" fill="#1b4f78">FROZEN</text></g>
+</g>
+<g transform="translate(876,0)">
+<ellipse cx="330" cy="560" rx="210" ry="150" fill="#e3b341" fill-opacity="0.16" filter="url(#haze)"/>
+<g stroke="#e3b341" stroke-width="3" stroke-linejoin="round">
+<path d="M120,390 L330,270 L540,390 Z" fill="#141b29"/>
+<rect x="130" y="390" width="400" height="34" fill="#1a2334"/>
+<rect x="154" y="424" width="352" height="246" fill="#4a3712"/>
+<rect x="170" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="238" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="386" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="454" y="424" width="36" height="246" fill="#202b40"/>
+<rect x="286" y="520" width="88" height="150" fill="#0d1119"/>
+<rect x="130" y="670" width="400" height="22" fill="#1a2334"/><rect x="108" y="692" width="444" height="24" fill="#141b29"/></g>
+<text x="330" y="366" text-anchor="middle" font-family="Georgia, serif" font-size="46" fill="#e3b341">B</text>
+</g>
+<text x="1206" y="764" font-family="DejaVu Sans Mono, monospace" font-size="26" text-anchor="middle" fill="#ffd27a">open as usual</text><text x="330" y="764" font-family="DejaVu Sans Mono, monospace" font-size="26" text-anchor="middle" fill="#8fc7ee">missed the deadline</text>
+<circle cx="768" cy="505" r="190" fill="#e3b341" fill-opacity="0.13" filter="url(#haze)"/>
+<text x="768" y="318" font-family="DejaVu Sans Mono, monospace" font-size="26" text-anchor="middle" fill="#ffd27a">the reserve pays</text>
+<circle cx="768" cy="490" r="134" fill="#141b29" stroke="#e3b341" stroke-width="4"/><circle cx="768" cy="490" r="108" fill="url(#steel)" stroke="#8793a8" stroke-width="3"/>
+<circle cx="889.0" cy="490.0" r="5" fill="#e3b341"/>
+<circle cx="872.8" cy="550.5" r="5" fill="#e3b341"/>
+<circle cx="828.5" cy="594.8" r="5" fill="#e3b341"/>
+<circle cx="768.0" cy="611.0" r="5" fill="#e3b341"/>
+<circle cx="707.5" cy="594.8" r="5" fill="#e3b341"/>
+<circle cx="663.2" cy="550.5" r="5" fill="#e3b341"/>
+<circle cx="647.0" cy="490.0" r="5" fill="#e3b341"/>
+<circle cx="663.2" cy="429.5" r="5" fill="#e3b341"/>
+<circle cx="707.5" cy="385.2" r="5" fill="#e3b341"/>
+<circle cx="768.0" cy="369.0" r="5" fill="#e3b341"/>
+<circle cx="828.5" cy="385.2" r="5" fill="#e3b341"/>
+<circle cx="872.8" cy="429.5" r="5" fill="#e3b341"/>
+<text x="768" y="484" font-family="DejaVu Sans Mono, monospace" font-size="26" text-anchor="middle" fill="#f3ead6">no key</text><text x="768" y="518" font-family="DejaVu Sans Mono, monospace" font-size="18" text-anchor="middle" fill="#c3ccda">only the rules</text>
+<circle cx="768" cy="660" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="768" cy="660" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="768" y="666" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">743</text>
+<circle cx="750" cy="722" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="750" cy="722" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="750" y="728" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">181</text>
+<circle cx="784" cy="784" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="784" cy="784" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="784" y="790" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">619</text>
+<circle cx="588.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="588.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="588.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">857</text>
+<circle cx="648.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="648.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="648.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">47</text>
+<circle cx="708.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="708.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="708.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">307</text>
+<circle cx="768.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="768.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="768.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">401</text>
+<circle cx="828.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="828.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="828.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">293</text>
+<circle cx="888.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="888.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="888.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">223</text>
+<circle cx="948.0" cy="852" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="948.0" cy="852" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="948.0" y="858" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">127</text>
+<circle cx="438.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="438.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="438.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">643</text>
+<circle cx="498.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="498.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="498.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">677</text>
+<circle cx="558.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="558.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="558.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">283</text>
+<circle cx="618.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="618.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="618.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">59</text>
+<circle cx="678.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="678.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="678.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">131</text>
+<circle cx="738.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="738.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="738.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">881</text>
+<circle cx="798.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="798.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="798.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">37</text>
+<circle cx="858.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="858.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="858.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">727</text>
+<circle cx="918.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="918.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="918.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">67</text>
+<circle cx="978.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="978.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="978.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">137</text>
+<circle cx="1038.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1038.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1038.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">89</text>
+<circle cx="1098.0" cy="904" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1098.0" cy="904" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1098.0" y="910" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">443</text>
+<circle cx="288.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="288.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="288.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">53</text>
+<circle cx="348.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="348.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="348.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">751</text>
+<circle cx="408.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="408.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="408.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">193</text>
+<circle cx="468.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="468.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="468.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">167</text>
+<circle cx="528.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="528.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="528.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">409</text>
+<circle cx="588.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="588.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="588.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">151</text>
+<circle cx="648.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="648.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="648.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">79</text>
+<circle cx="708.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="708.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="708.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">631</text>
+<circle cx="768.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="768.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="768.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">43</text>
+<circle cx="828.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="828.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="828.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">599</text>
+<circle cx="888.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="888.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="888.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">347</text>
+<circle cx="948.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="948.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="948.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">821</text>
+<circle cx="1008.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1008.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1008.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">163</text>
+<circle cx="1068.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1068.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1068.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">839</text>
+<circle cx="1128.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1128.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1128.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">577</text>
+<circle cx="1188.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1188.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1188.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">107</text>
+<circle cx="1248.0" cy="956" r="27" fill="url(#coin)" stroke="#6f5215" stroke-width="2"/><circle cx="1248.0" cy="956" r="22" fill="none" stroke="#9c741f" stroke-opacity="0.7"/><text x="1248.0" y="962" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="17" fill="#3b2a06">419</text>
+</svg>

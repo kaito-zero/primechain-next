@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two banks and a missed payment · PrimeChain Frontier</title>
+<meta name="description" content="We opened two banks on our testnet, left one customer unpaid on purpose, and watched what the chain did. Then we found out what we had got wrong.">
+<link rel="canonical" href="https://primechainlabs.com/frontier/2026-12-two-banks.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="PrimeChain Labs">
+<meta property="og:title" content="Two banks and a missed payment">
+<meta property="og:description" content="We opened two banks on our testnet, left one customer unpaid on purpose, and watched what the chain did. Then we found out what we had got wrong.">
+<meta property="og:url" content="https://primechainlabs.com/frontier/2026-12-two-banks.html">
+<meta property="og:image" content="https://primechainlabs.com/frontier/img/two-banks.png">
+<meta property="og:image:width" content="1536">
+<meta property="og:image:height" content="1024">
+<meta property="og:image:alt" content="Two banks at night: bank A frozen over with icicles after missing a deadline, bank B lit and open, and between them a round vault marked no key, paying out gold coins numbered with primes.">
+<meta property="article:published_time" content="2026-12-16">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="../index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="../main-chain.html">Main chain</a>
+    <a href="../rings.html">Rings</a>
+    <a href="../fed.html">Money &amp; Fed</a>
+    <a href="../monetary-policy.html">Monetary policy</a>
+    <a href="../lending.html">Lending</a>
+    <a href="../banks.html">Banks</a>
+    <a href="../cash-fx.html">Cash &amp; FX</a>
+    <a href="../security.html">Security</a>
+    <a href="../software.html">Software</a>
+    <a href="../status.html">Status</a>
+    <a class="here" href="../frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<p><a href="index.html">&larr; PrimeChain Frontier</a></p>
+<p><img src="img/two-banks.svg" width="1536" height="1024" alt="Two banks at night: bank A frozen over with icicles after missing a deadline, bank B lit and open, and between them a round vault marked no key, paying out gold coins numbered with primes."></p>
+<h1>Two banks and a missed payment</h1>
+<p class="lead">On 15 December we opened two banks on our testnet. A customer asked for their money
+back, and we made sure the bank did not pay. This is what the chain did about it, and what the day
+taught us about our own design.</p>
+<p><em>PrimeChain Frontier, 16 December 2026</em></p>
+
+<h2>Why have banks at all?</h2>
+<p>On a blockchain anyone can pay anyone, so nobody needs a bank to send money. Two older services
+are harder to replace: lending, where somebody has to judge whether a borrower will pay, and
+exchanging one currency for another. Those are the jobs we want <a href="../banks.html">banks</a> to
+do on PrimeChain Next. Taking deposits is optional.</p>
+<p>Nobody approves a bank here. Its founders put up the minimum capital, 1,000 P (P is our unit of
+money), and wait out 1,000 blocks of public notice. The rules are the same for everyone.</p>
+
+<h2>A deposit is a promise</h2>
+<p>When you deposit money, it becomes the bank's money. What you hold is the bank's promise to pay
+you back on demand. That is true of the bank on your high street too, but there the promises are kept
+in the bank's private books. Ours are on the chain, where anyone can add them up.</p>
+<p>Part of every deposit, 10% to start, moves into a reserve account in the same transaction. That
+account has no key. The bank can take out only what exceeds the required reserve, and the chain
+checks it.</p>
+
+<h2>The missed payment</h2>
+<p>When a customer asks for money back, the bank has 100 blocks to pay. In our drill it paid one
+customer on time. Then we left another request unanswered and let the deadline pass.</p>
+<p>In the next block the chain froze the bank, paid the customer from the reserve account, saw that
+nothing else was overdue, and unfroze the bank. Nobody filed a claim, and no person had to step in.</p>
+<p>It was a small test, and the reserve was large enough. When it is not, the chain takes the rest
+from the bank's operating money, so the owners lose before the customers do. If that runs out as
+well, the debt stays on the books and the bank stays frozen.</p>
+
+<h2>What else worked</h2>
+<ul>
+<li>Interest on deposits came out exact to the micro-unit, a millionth of 1 P.</li>
+<li>A bank that tried to take too much out of its reserve was refused.</li>
+<li>One bank lent to the other, and a bank borrowed from the <a href="../fed.html">Fed fund</a>
+against a note, then repaid the loan with interest. The fund lends only what it holds. It cannot
+create money.</li>
+</ul>
+
+<h2>What we got wrong</h2>
+<p>The biggest mistake came from something peculiar to this chain. Every prime number is its own coin,
+worth 1 P in total, and a miner usually ends up with about half of one. So 1,000 P is not a single
+balance. It is a sack of some two thousand different coins.</p>
+<p>Our bank transactions could carry at most 64 of them. The minimum capital was 1,000 P, and a
+founder could bring about 32 P. Our founders had the money and could not open a bank. To run the drill at
+all, the validators had to vote the minimum down to 30 P.</p>
+<p>Our automated tests had missed this, because the customers in them held a few large, convenient
+balances. Real customers do not. So we wrote a new test that uses only small mined coins, and it
+found the same fault somewhere worse: a bank could not have paid out a withdrawal much above 32 P. It
+would have missed its deadline and been frozen with the money in its hands.</p>
+<p>The drill turned up three more problems:</p>
+<ul>
+<li>Buying foreign currency from a bank failed, because the smallest allowed trade was more than 16
+coins could cover, and 16 was the limit.</li>
+<li>A rounding step counted a short loan between the banks, made at about 7% a year, as interest-free.
+That dragged down the interbank rate the chain publishes.</li>
+<li>A transaction refused by the chain left no trace, so the sender never learned why.</li>
+</ul>
+<p>All of these are now fixed in the code and covered by tests. Founders pay their capital in first,
+in as many transfers as they need. For withdrawals, the chain collects the coins from the bank
+itself, whatever the amount. The fixes go live when we next restart the testnet.</p>
+
+<h2>What is still missing</h2>
+<p>We have not yet run a complete currency trade on the testnet, or let a bank default on a loan from
+the Fed fund. Both are in the next drill. Capital ratios in the style of the Basel rules and deposit
+insurance are designed but not built, and we have not settled how a failed bank is wound down. We
+plan to let some test banks fail first and write those rules from what we see.</p>
+<p>The <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/bank-drill-2026-12-15.md">full
+drill report</a> is public, mistakes included.</p>
+<p><em>PrimeChain Next is in testnet. Testnet coins have no value. The code is open:
+<a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>.</em></p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>
