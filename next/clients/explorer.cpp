@@ -246,6 +246,10 @@ const char* bankKindText(BankKind k) {
          : k == BankKind::FxTrade ? "fx-trade" : k == BankKind::FxFill ? "fx-fill" : "fx-dispute";
 }
 
+const char* refusedSectionText(RefusedSection s) {
+    return s == RefusedSection::Transfers ? "transfer" : s == RefusedSection::RingCommits ? "ring-commit" : s == RefusedSection::Notes ? "note" : "bank";
+}
+
 std::string blockJson(const query::BlockAnswer& a, const Block& b) {
     std::ostringstream o;
     std::string s = summaryJson(a.summary);
@@ -295,6 +299,10 @@ std::string blockJson(const query::BlockAnswer& a, const Block& b) {
         if (t.kind == BankKind::Settle) o << ",\"redemption\":" << js(t.redemption);
         o << "}";
     }
+    o << "]";
+    o << ",\"refused\":[";  // bank drill fix 1: (list, position) of what was included as refused
+    for (std::size_t i = 0; i < b.refused.size(); ++i)
+        o << (i ? "," : "") << "{\"list\":" << js(std::string(refusedSectionText(b.refused[i].section))) << ",\"position\":" << b.refused[i].position << "}";
     o << "]";
     // The ring batch applied before the block (its reveals and ring works): its size and hash here;
     // its items are certificate data, not listed.
@@ -473,6 +481,9 @@ int block() {
         std::cout << "\n";
     }
     for (const auto& k : b.new_keys) std::cout << "  new key  " << k.address << "\n";
+    for (const auto& x : b.refused)  // bank drill fix 1
+        std::cout << "  refused  " << refusedSectionText(x.section) << " " << x.position
+                  << " (paid its fee and used its nonce, nothing else; the wallet's tx shows why)\n";
     if (a->ring_batch) std::cout << "  ring batch " << a->ring_batch->size() << " bytes, applied before this block\n";
     return 0;
 }

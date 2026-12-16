@@ -224,6 +224,8 @@ bool answerItem(const QueryEnv& env, Heights& heights, const query::ItemRequest&
     a.kind = t.kind;
     a.height = t.height;
     a.position = t.position;
+    a.refused = t.refused;  // bank drill fix 1
+    a.reason = t.reason;
     const Block& b = l->block;
     const std::size_t i = static_cast<std::size_t>(t.position);
     bool ok = false;

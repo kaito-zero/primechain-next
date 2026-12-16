@@ -209,6 +209,10 @@ struct ItemAnswer {
     Bytes item;                 // its canonical encoding
     Bytes memo;                 // a transfer's memo (T1-0)
     std::vector<Event> events;  // the balance changes it caused
+    // Bank drill fix 1: included as refused (it paid its fee and used its nonce, nothing else), and why, as the
+    // follower's replay found it. Encoded after the events only when refused.
+    bool refused{false};
+    std::string reason;
     bool operator==(const ItemAnswer&) const = default;
 };
 struct BlockAnswer {

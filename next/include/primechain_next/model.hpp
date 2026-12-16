@@ -428,6 +428,19 @@ struct BlockHeader {                  // D9 (no previous prime)
     Hash256 finance_root{};           // reserved (monetary layer)
 };
 
+// Bank drill 2026-12-15, fix 1 (docs/bank-drill-2026-12-15.md): a transaction included as refused. Its
+// form and signatures are good, its nonce is the next one, its state check fails: it pays its fee and uses
+// its nonce, nothing else. The reason is not on chain (each follower has it from its own replay).
+enum class RefusedSection : std::uint8_t { Transfers = 1, RingCommits = 2, Notes = 3, Banks = 4 };
+struct RefusalMark {
+    RefusedSection section{RefusedSection::Transfers};
+    std::uint32_t position{0};  // in that list of the block
+    bool operator==(const RefusalMark&) const = default;
+    auto operator<=>(const RefusalMark&) const = default;
+};
+Bytes encodeRefusals(const std::vector<RefusalMark>& refused);  // the transactions_root leaf (only when any)
+bool decodeRefusals(const Bytes& data, std::vector<RefusalMark>& out, std::size_t max_count);  // non-empty, increasing
+
 struct Block {
     std::uint64_t version{kVersion1};
     BlockHeader header;
@@ -444,6 +457,7 @@ struct Block {
     // without notes keep their encoding and hash.
     std::vector<NoteTx> notes;
     std::vector<BankTx> banks;  // M3: after the notes; encoded only when there are any
+    std::vector<RefusalMark> refused;  // fix 1: in increasing order; encoded only when there are any
 };
 
 Bytes rangeSigningPayload(const RangeSubmission& range);

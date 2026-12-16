@@ -9,7 +9,8 @@
 //
 //   blocks.ix  PCNXIXBL  one frame per height: query::BlockSummary (local_time 0), then the [start, end) offsets
 //                        of the height's entries in txs.ix, events.ix and ranges.ix
-//   txs.ix     PCNXIXTX  one per included item: hash, height, kind (query::ItemKind), position
+//   txs.ix     PCNXIXTX  one per included item: hash, height, kind (query::ItemKind), position; for an item included
+//                        as refused (bank drill fix 1) also a flag byte 1 and the reason text (older frames end before)
 //   events.ix  PCNXIXEV  one per balance change: query::Event
 //   ranges.ix  PCNXIXRG  one per accepted range: start, end, height, provider
 //   times.ix   PCNXIXTM  not derived, local, approximate: 16-byte records at 16 + 16 (h - 1): the unix time at which this
@@ -55,6 +56,8 @@ public:
         std::uint64_t height{0};
         query::ItemKind kind{query::ItemKind::Transfer};
         std::uint64_t position{0};
+        bool refused{false};  // bank drill fix 1: included as refused (fee and nonce only)
+        std::string reason;   // why, as this follower's replay found it (not chain data)
     };
     struct RangeEntry {  // a ranges.ix frame
         Integer start{0}, end{0};

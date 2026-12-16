@@ -21,6 +21,7 @@ struct PrimeContents {
     std::vector<RingPayee> ring_payees;    // reveals ride in ring batches (B3.6)
     std::vector<NoteTx> notes;             // M2
     std::vector<BankTx> banks;             // M3
+    std::vector<RefusalMark> refused;          // bank drill fix 1: included as refused
     Hash256 header_hash{};
 };
 

@@ -538,7 +538,8 @@ void transferTests() {
         u.signature = sign(X, transferSigningPayload(u));
         require(!e.submitTransfer(u, error), "unknown sender without key rejected");
     }
-    // Dropped at inclusion: a nonce gap and an overspend (both pass submission checks).
+    // At inclusion (both pass submission checks): a nonce gap waits (left out); an overspend with the next
+    // nonce is included as refused (bank drill fix 1): it pays its fee and uses its nonce, nothing else.
     const Transfer gap = makeTransfer(e, A, {{asset, Amount(2)}}, {{asset, Amount(1), receivers[1].address}}, asset, 1, 3);
     const Miner& B = miners[1];
     const Integer b_asset = assetWith(e, B, 1);
@@ -546,10 +547,37 @@ void transferTests() {
                                             {{b_asset, e.balance(B.address, b_asset), A.address}}, b_asset, 1, 1);
     require(e.submitTransfer(gap, error) && e.submitTransfer(overspend, error) && e.submitTransfer(t, error),
             "submission-time checks pass: " + error);
+    const Amount b_before = e.balance(B.address, b_asset);
     mineOne(e, miners);
-    require(e.blocks().back().transfers.size() == 1 && encode(e.blocks().back().transfers[0]) == encode(t),
-            "only the in-order, funded transfer is included");
-    require(e.nonce(A.address) == 2 && e.nonce(B.address) == 0, "dropped transfers change nothing");
+    {
+        const Block& blk = e.blocks().back();
+        require(blk.transfers.size() == 2 && encode(blk.transfers[0]) == encode(overspend) && encode(blk.transfers[1]) == encode(t),
+                "the overspend (refused) and the funded transfer are included; the gap is not");
+        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 0}}, "the overspend is marked refused");
+        require(e.lastRefusals().size() == 1 && e.lastRefusals()[0].first == sha3(encode(overspend)) &&
+                    e.lastRefusals()[0].second.find("insufficient balance") != std::string::npos,
+                "the reason is known to the engine that applied it");
+    }
+    require(e.nonce(A.address) == 2 && e.nonce(B.address) == 1, "the gap changes nothing; the refusal uses B's nonce");
+    require(e.balance(B.address, b_asset) == *b_before.sub(Amount(1)),
+            "the refusal pays only its fee: " + b_before.str() + " -> " + e.balance(B.address, b_asset).str());
+    {   // Replay checks the marks: a refused transfer unmarked, or a good one marked, makes the block invalid.
+        auto unmarked = e.blocks();
+        unmarked.back().refused.clear();
+        require(!Engine::replay(policy, unmarked, error) && error.find("invalid transfer in block") != std::string::npos,
+                "an unmarked refusal is invalid: " + error);
+        auto wrong = e.blocks();
+        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 1}};
+        require(!Engine::replay(policy, wrong, error) && error.find("marked refused applies") != std::string::npos,
+                "a marked good transfer is invalid: " + error);
+        auto beyond = e.blocks();
+        beyond.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Banks, 0}};
+        require(!Engine::replay(policy, beyond, error) && error.find("names no transaction") != std::string::npos,
+                "a mark beyond the lists is invalid: " + error);
+        Block copy;
+        require(decode(encode(e.blocks().back()), copy, Limits{}, error) && copy.refused == e.blocks().back().refused,
+                "the marks survive encoding: " + error);
+    }
 
     // Replay with transfers; a tampered transfer amount is detected.
     auto replayed = Engine::replay(policy, e.blocks(), error);
@@ -2015,25 +2043,35 @@ void banksTests() {
         signBank(e, bad, F1, everyone);
         require(e.submitBank(bad, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.banks().empty() && e.nonce(F1.address) == 0, "nothing paid in yet: refused at inclusion");
+        // Bank drill fix 1: included as refused, so F1's nonce 1 is used and later transactions are not blocked.
+        require(e.banks().empty() && e.nonce(F1.address) == 1 && e.blocks().back().refused == std::vector<RefusalMark>{{RefusedSection::Banks, 0}} &&
+                    e.lastRefusals().size() == 1 && e.lastRefusals()[0].second == "the operations addresses hold less than the declared capital",
+                "nothing paid in yet: refused at inclusion, with its reason");
     }
-    require(e.submitTransfer(makeTransfer(e, F1, {{a, Amount(2001)}}, {{a, Amount(2000), O.address}}, a, 1, 1), error), "F1 pays in: " + error);
+    require(e.submitTransfer(makeTransfer(e, F1, {{a, Amount(2001)}}, {{a, Amount(2000), O.address}}, a, 1, 2), error), "F1 pays in: " + error);
     require(e.submitTransfer(makeTransfer(e, F2, {{b, Amount(1000)}}, {{b, Amount(999), O.address}}, b, 1, 1), error), "F2 pays in: " + error);
     mineOne(e, miners);
     {
         BankTx bad = found;
         bad.founders[1].share = Amount(999);  // 2,999u < 3,000u, though O holds it: refused at inclusion
+        bad.nonce = 3;
         signBank(e, bad, F1, everyone);
         require(e.submitBank(bad, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.banks().empty() && e.nonce(F1.address) == 1, "capital below parameter 83 is refused at inclusion");
+        require(e.banks().empty() && e.nonce(F1.address) == 3 && e.lastRefusals().size() == 1 &&
+                    e.lastRefusals()[0].second == "capital below parameter 83",
+                "capital below parameter 83 is refused at inclusion");
         bad = found;  // 3,000u declared, 2,999u paid in
+        bad.nonce = 4;
+        signBank(e, bad, F1, everyone);
         require(e.submitBank(bad, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.banks().empty() && e.nonce(F1.address) == 1, "declared capital not held by the operations address: refused");
+        require(e.banks().empty() && e.nonce(F1.address) == 4, "declared capital not held by the operations address: refused");
     }
     require(e.submitTransfer(makeTransfer(e, F2, {{b, Amount(2)}}, {{b, Amount(1), O.address}}, b, 1, 2), error), "F2 pays the rest: " + error);
     mineOne(e, miners);
+    found.nonce = 5;
+    signBank(e, found, F1, everyone);
     require(e.submitBank(found, error), "found: " + error);
     mineOne(e, miners);
     const Hash256 id = bankId(found);
@@ -2055,7 +2093,7 @@ void banksTests() {
             "finance_root commits to the banks");
     {
         BankTx again = found;  // the same role addresses cannot found a second bank
-        again.nonce = 3;
+        again.nonce = 6;
         again.name = "Second";
         signBank(e, again, F1, everyone);
         require(e.submitBank(again, error), "form ok: " + error);
@@ -2109,7 +2147,10 @@ void banksTests() {
         signBank(e, too_much, C1, everyone);
         require(e.submitBank(too_much, error), "form ok");
         mineOne(e, miners);
-        require(e.nonce(C1.address) == c1_nonce - 1, "redeeming more than one holds is refused");
+        require(e.nonce(C1.address) == c1_nonce && e.banks().banks.at(id).deposits.at(C1.address) == Amount(500),
+                "redeeming more than one holds is refused (fix 1: included as refused, the nonce is used)");
+        redeem.nonce = ++c1_nonce;
+        signBank(e, redeem, C1, everyone);
     }
     require(e.submitBank(redeem, error), "redeem: " + error);
     mineOne(e, miners);
@@ -2124,7 +2165,8 @@ void banksTests() {
     signBank(e, settle, O, everyone);
     require(e.submitBank(settle, error), "form ok");
     mineOne(e, miners);
-    require(e.banks().redemptions.count(rid) && e.nonce(O.address) == 0, "a settlement pays exactly what is owed");
+    require(e.banks().redemptions.count(rid) && e.nonce(O.address) == 1, "a settlement pays exactly what is owed (refused, fix 1)");
+    settle.nonce = 2;
     settle.money = {{a, Amount(200)}};
     signBank(e, settle, O, everyone);
     require(e.submitBank(settle, error), "settle: " + error);
@@ -2132,7 +2174,7 @@ void banksTests() {
     require(!e.banks().redemptions.count(rid) && e.balance(C2.address, a) == *c2_before.add(Amount(200)), "C2 was paid 200u");
 
     // 5. Reserve: O moves 150u into the reserve account; only the chain pays out of it.
-    BankTx reserve = makeBank(e, O, BankKind::Reserve, 2, a);
+    BankTx reserve = makeBank(e, O, BankKind::Reserve, 3, a);
     reserve.bank = id;
     reserve.money = {{a, Amount(150)}};
     signBank(e, reserve, O, everyone);
@@ -2142,7 +2184,7 @@ void banksTests() {
 
     // 6. Part 2. Releases: with 300u of deposits and rho 10%, 30u must stay in the reserve (200u: 150u in a,
     // 50u in c).
-    std::uint64_t o_nonce = 2;
+    std::uint64_t o_nonce = 3;
     auto money = [](std::map<Integer, Amount> m) {
         std::vector<NoteMoney> out;
         for (const auto& [x, amount] : m) out.push_back({x, amount});
@@ -2159,20 +2201,21 @@ void banksTests() {
     signBank(e, release, O, everyone);
     require(e.submitBank(release, error), "form ok: " + error);
     mineOne(e, miners);
-    require(e.nonce(O.address) == o_nonce, "a release below parameter 62 of the deposits is refused");
+    require(e.nonce(O.address) == ++o_nonce, "a release below parameter 62 of the deposits is refused (fix 1: the nonce is used)");
+    release.nonce = o_nonce + 1;
     release.money = twoAssets(20);
     signBank(e, release, O, everyone);
     require(e.submitBank(release, error), "release: " + error);
     mineOne(e, miners);
     require(e.nonce(O.address) == ++o_nonce && heldBy(reserveAddress(id)) == Amount(30), "170u released; 30u stay");
     {
-        BankTx stranger = makeBank(e, C1, BankKind::Release, c1_nonce + 1, c);
+        BankTx stranger = makeBank(e, C1, BankKind::Release, ++c1_nonce, c);
         stranger.bank = id;
         stranger.money = {{a, Amount(1)}};
         signBank(e, stranger, C1, everyone);
         require(e.submitBank(stranger, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.nonce(C1.address) == c1_nonce, "only an operations address releases");
+        require(e.nonce(C1.address) == c1_nonce, "only an operations address releases (refused, fix 1)");
         BankTx bad = release;
         bad.rate = 5;
         signBank(e, bad, O, everyone);
@@ -2222,7 +2265,9 @@ void banksTests() {
         const std::uint64_t n = e.nonce(C1.address);
         require(e.submitTransfer(makeTransfer(e, C1, {{c, Amount(11)}}, {{c, Amount(10), D.address}}, c, 1, n + 1), error), "queued");
         mineOne(e, miners);
-        require(e.nonce(C1.address) == n, "a frozen bank takes no deposits");
+        require(e.nonce(C1.address) == n + 1 && e.blocks().back().refused.size() == 1,
+                "a frozen bank takes no deposits (the transfer is refused, fix 1)");
+        c1_nonce = n + 1;
         // O gets primes again (not a retry: those come every kBankPeriod blocks), and cannot release while frozen.
         require(e.submitTransfer(makeTransfer(e, F1, {{a, Amount(301)}}, {{a, Amount(300), O.address}}, a, 1, ++f1_nonce), error), "refill: " + error);
         mineOne(e, miners);
@@ -2233,7 +2278,7 @@ void banksTests() {
         signBank(e, frozen_release, O, everyone);
         require(e.submitBank(frozen_release, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.nonce(O.address) == o_nonce, "a frozen bank cannot release its reserve");
+        require(e.nonce(O.address) == ++o_nonce, "a frozen bank cannot release its reserve (refused, fix 1)");
     }
     // The bank pays the rest; with nothing overdue it unfreezes and takes deposits again.
     settle = makeBank(e, O, BankKind::Settle, ++o_nonce, a);
@@ -2365,10 +2410,11 @@ void banksTests() {
     toBoundary();
     require(e.banks().banks.at(id).reserve_short && !e.banks().banks.at(id).frozen, "below rho and nothing to fill it: short, not frozen");
     {
-        const bool queued = e.submitTransfer(makeTransfer(e, C1, {{big, Amount(101)}}, {{big, Amount(100), D.address}}, big, 1, c1_nonce + 1), error);
+        const bool queued = e.submitTransfer(makeTransfer(e, C1, {{big, Amount(101)}}, {{big, Amount(100), D.address}}, big, 1, ++c1_nonce), error);
         require(queued, "queued: " + error);
         mineOne(e, miners);
-        require(e.nonce(C1.address) == c1_nonce, "a bank short of its reserve takes no deposits");
+        require(e.nonce(C1.address) == c1_nonce && e.blocks().back().refused.size() == 1,
+                "a bank short of its reserve takes no deposits (refused, fix 1)");
     }
     // O fills the reserve by hand: deposits are taken again at once.
     {
@@ -2463,7 +2509,7 @@ void banksTests() {
         signBank(e, unbacked, O, everyone);
         require(e.submitBank(unbacked, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.nonce(O.address) == o_nonce && e.banks().loans.empty(), "a note no other bank answers for is refused");
+        require(e.nonce(O.address) == ++o_nonce && e.banks().loans.empty(), "a note no other bank answers for is refused (fix 1)");
     }
     BankTx borrow = makeBank(e, O, BankKind::Borrow, o_nonce + 1, big);
     borrow.bank = id;
@@ -2472,7 +2518,8 @@ void banksTests() {
     signBank(e, borrow, O, everyone);
     require(e.submitBank(borrow, error), "form ok: " + error);
     mineOne(e, miners);
-    require(e.nonce(O.address) == o_nonce && e.banks().loans.empty(), "more than the note less its haircut is refused");
+    require(e.nonce(O.address) == ++o_nonce && e.banks().loans.empty(), "more than the note less its haircut is refused (fix 1)");
+    borrow.nonce = o_nonce + 1;
     borrow.amount = Amount(600);
     signBank(e, borrow, O, everyone);
     const Amount o_before = heldBy(O.address);
@@ -2562,11 +2609,11 @@ void banksTests() {
             signBank(e, t, O, everyone);
             return t;
         };
-        auto refused = [&](const BankTx& t, const Address& who, const std::string& what) {
+        auto refused = [&](const BankTx& t, const Address& who, const std::string& what) {  // fix 1: included as refused
             const std::uint64_t n = e.nonce(who);
             require(e.submitBank(t, error), "form ok: " + error);
             mineOne(e, miners);
-            require(e.nonce(who) == n, what);
+            require(e.nonce(who) == n + 1 && e.lastRefusals().size() == 1 && e.lastRefusals()[0].first == sha3(encode(t)), what);
         };
         auto pos = [&] { return e.banks().banks.at(id).fx.count(kFxBtc) ? e.banks().banks.at(id).fx.at(kFxBtc) : FxPosition{}; };
         {
@@ -2968,28 +3015,30 @@ void notesTests() {
     require(e.notes().at(id).paid == Amount(400) && e.nonce(A.address) == 2, "nothing paid");
     const Amount pool_before = e.feePoolBalance(a);
     require(e.submitNote(makeNote(e, A, NoteKind::Pay, 3, a, id, {}, {}, {{a, Amount(600)}}), error), "pay the rest: " + error);
-    // The same payment twice: both pass when sent; the second cannot succeed once the first is in, and leaves the
-    // mempool instead of waiting there for ever.
+    // The same payment twice: both pass when sent; the second cannot succeed once the first is in: it is included
+    // as refused (bank drill fix 1), paying its fee and using its nonce, instead of waiting for ever.
     require(e.submitNote(makeNote(e, A, NoteKind::Pay, 4, a, id, {}, {}, {{a, Amount(600)}}), error), "a second payment waits: " + error);
     mineOne(e, miners);
     require(e.notes().empty() && e.balance(C.address, a) == *c_before.add(Amount(1000)), "fully paid: the note leaves the table");
-    require(e.nonce(A.address) == 3 && e.pendingNoteCount() == 0, "the second payment was left out and dropped");
-    require(e.blocks().back().header.finance_root == Hash256{} && e.feePoolBalance(a) == *pool_before.add(Amount(1)),
-            "finance_root is zero again; the payer's fee went to the pool");
+    require(e.nonce(A.address) == 4 && e.pendingNoteCount() == 0 &&
+                e.blocks().back().refused == std::vector<RefusalMark>{{RefusedSection::Notes, 1}},
+            "the second payment is included as refused");
+    require(e.blocks().back().header.finance_root == Hash256{} && e.feePoolBalance(a) == *pool_before.add(Amount(2)),
+            "finance_root is zero again; both fees went to the pool");
 
     // 5. A coupon note issued to oneself, then sold by endorsement: A sells it to B (both sign).
     const std::uint64_t h1 = e.height() + 10;
-    NoteTx coupons = makeNote(e, A, NoteKind::Issue, 4, a, {}, {{h1, Amount(50)}, {h1 + 10, Amount(50)}, {h1 + 20, Amount(1050)}}, A.address);
+    NoteTx coupons = makeNote(e, A, NoteKind::Issue, 5, a, {}, {{h1, Amount(50)}, {h1 + 10, Amount(50)}, {h1 + 20, Amount(1050)}}, A.address);
     require(e.submitNote(coupons, error), "a coupon note to oneself: " + error);
     mineOne(e, miners);
     const Hash256 cid = noteId(coupons);
     require(e.notes().at(cid).holder == A.address, "A holds its own note");
-    require(e.submitNote(makeNote(e, A, NoteKind::Endorse, 5, a, cid, {}, B.address, {{b, Amount(1000)}}, &B), error),
+    require(e.submitNote(makeNote(e, A, NoteKind::Endorse, 6, a, cid, {}, B.address, {{b, Amount(1000)}}, &B), error),
             "sold to B for 1,000: " + error);
     mineOne(e, miners);
     require(e.notes().at(cid).holder == B.address && *noteNextPayment(e.notes().at(cid)) == NotePayment{h1, Amount(50)},
             "B holds it; the next payment is the first coupon");
-    require(e.submitNote(makeNote(e, A, NoteKind::Pay, 6, a, cid, {}, {}, {{a, Amount(70)}}), error), "pay 70: " + error);
+    require(e.submitNote(makeNote(e, A, NoteKind::Pay, 7, a, cid, {}, {}, {{a, Amount(70)}}), error), "pay 70: " + error);
     mineOne(e, miners);
     require(*noteNextPayment(e.notes().at(cid)) == NotePayment{h1 + 10, Amount(30)}, "70 covers the first coupon and 20 of the second");
 

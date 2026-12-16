@@ -450,6 +450,21 @@ bool Engine::applyTransfer(const Transfer& t, std::string& error) {
     return true;
 }
 
+bool Engine::chargeRefusal(const Address& who, std::uint64_t n, const Bytes& public_key, const AssetId& fee_asset,
+                           const Amount& fee, const Hash256& item, std::string& error) {
+    if (n != nonce(who) + 1) { error = "a refusal uses the next nonce"; return false; }
+    if (arrested(who)) { error = arrestText(who); return false; }
+    if (!ledger_.exists(fee_asset) || ledger_.owned(fee_asset, who) < fee) { error = "the fee holding cannot pay"; return false; }
+    if (!public_key.empty() && !registerKey(who, public_key, error)) return false;  // checked by the form check
+    if (policy_.report_changes) noteChange(BalanceChange::Kind::Fee, who, fee_asset, true, fee, item);
+    std::vector<std::pair<AssetId, Amount>> debits;
+    if (fee != Amount{}) debits.emplace_back(fee_asset, fee);
+    const SpendRefusal r = ledger_.spend(who, debits, {}, fee_asset, fee, height_ + 1);
+    if (r != SpendRefusal::None) throw std::logic_error(std::string("ledger refused a checked refusal fee: ") + refusalText(r));
+    setNonce(who, n);
+    return true;
+}
+
 // ---------------------------------------------------------------- governance (A3-2)
 
 bool Engine::checkGovernanceForm(const GovernanceTx& tx, std::string& error) const {
@@ -748,29 +763,72 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
             return std::nullopt;
         }
     }
-    // 1. Transfers in order (D6, D16). Live: invalid ones are dropped. Replay: any invalid one fails.
-    included_transfers_.clear();
-    for (const auto& t : contents.transfers) {
-        std::string reason;
-        if (!strict && !fits(encode(t), included_transfers_.size())) break;
-        if (checkTransferForm(t, reason) && applyTransfer(t, reason)) {
-            included_transfers_.push_back(t);
-        } else if (strict) {
-            error = "invalid transfer in block: " + reason;
-            return std::nullopt;
+    // Bank drill fix 1: a transaction whose form is good but whose state check fails is included as refused
+    // when it can pay its fee with the next nonce (the proposer may also leave it out). Replay: a marked one
+    // must fail and pay; an unmarked one must apply. Returns 1: include, 0: leave out, -1: the block is invalid.
+    last_refusals_.clear();
+    included_refused_.clear();
+    const std::set<RefusalMark> marked(contents.refused.begin(), contents.refused.end());
+    if (strict) {
+        for (const auto& x : contents.refused) {
+            const std::size_t n = x.section == RefusedSection::Transfers     ? contents.transfers.size()
+                                  : x.section == RefusedSection::RingCommits ? contents.ring_commits.size()
+                                  : x.section == RefusedSection::Notes       ? contents.notes.size()
+                                                                             : contents.banks.size();
+            if (x.position >= n || marked.size() != contents.refused.size()) { error = "a refusal mark names no transaction"; return std::nullopt; }
         }
+    }
+    auto settle = [&](RefusedSection section, std::size_t i, std::size_t included, bool form, bool applied, const std::string& reason,
+                      const Bytes& encoded, bool may_refuse, const auto& charge, const char* what) -> int {
+        const bool mark = strict && marked.count(RefusalMark{section, static_cast<std::uint32_t>(i)});
+        if (applied) {
+            if (!mark) return 1;
+            error = std::string("a ") + what + " marked refused applies";
+            return -1;
+        }
+        std::string why;
+        if (form && (strict ? mark : may_refuse) && charge(sha3(encoded), why)) {
+            included_refused_.push_back(RefusalMark{section, static_cast<std::uint32_t>(strict ? i : included)});
+            last_refusals_.emplace_back(sha3(encoded), reason);
+            return 1;
+        }
+        if (!strict) return 0;
+        error = mark ? std::string("a refused ") + what + " cannot pay: " + why : std::string("invalid ") + what + " in block: " + reason;
+        return -1;
+    };
+    // 1. Transfers in order (D6, D16). Live: invalid ones are dropped or refused. Replay: as marked.
+    included_transfers_.clear();
+    for (std::size_t i = 0; i < contents.transfers.size(); ++i) {
+        const auto& t = contents.transfers[i];
+        std::string reason;
+        const Bytes encoded = encode(t);
+        if (!strict && !fits(encoded, included_transfers_.size())) break;
+        const bool form = checkTransferForm(t, reason);
+        const bool applied = form && applyTransfer(t, reason);
+        const int r = settle(RefusedSection::Transfers, i, included_transfers_.size(), form, applied, reason, encoded, true,
+                             [&](const Hash256& item, std::string& why) {
+                                 return chargeRefusal(t.sender, t.nonce, t.public_key, AssetId{t.fee_ring, t.fee_asset, t.fee_index},
+                                                      t.fee, item, why);
+                             }, "transfer");
+        if (r < 0) return std::nullopt;
+        if (r > 0) included_transfers_.push_back(t);
     }
     // 1b. Ring commits, then payee changes (B3.4). A commit's index is its position in the block.
     included_ring_commits_.clear();
-    for (const auto& c : contents.ring_commits) {
+    for (std::size_t i = 0; i < contents.ring_commits.size(); ++i) {
+        const auto& c = contents.ring_commits[i];
         std::string reason;
-        if (!strict && !fits(encode(c), included_ring_commits_.size())) break;
-        if (checkRingCommitForm(c, reason) && applyRingCommit(c, included_ring_commits_.size(), reason)) {
-            included_ring_commits_.push_back(c);
-        } else if (strict) {
-            error = "invalid ring commit in block: " + reason;
-            return std::nullopt;
-        }
+        const Bytes encoded = encode(c);
+        if (!strict && !fits(encoded, included_ring_commits_.size())) break;
+        const bool form = checkRingCommitForm(c, reason);
+        const bool applied = form && applyRingCommit(c, included_ring_commits_.size(), reason);
+        const int r = settle(RefusedSection::RingCommits, i, included_ring_commits_.size(), form, applied, reason, encoded, true,
+                             [&](const Hash256& item, std::string& why) {  // a commit's fee: parameter MinFee, in the deposit's asset
+                                 return chargeRefusal(c.discoverer, c.nonce, c.public_key, AssetId::main(c.deposit_asset),
+                                                      Amount::fromRaw(parameter(Param::MinFee)), item, why);
+                             }, "ring commit");
+        if (r < 0) return std::nullopt;
+        if (r > 0) included_ring_commits_.push_back(c);
     }
     included_ring_payees_.clear();
     for (const auto& p : contents.ring_payees) {
@@ -785,29 +843,39 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     }
     // 1b'. M2: note transactions (issue, endorse, pay), after the ring payees.
     included_notes_.clear();
-    for (const auto& n : contents.notes) {
+    for (std::size_t i = 0; i < contents.notes.size(); ++i) {
+        const auto& n = contents.notes[i];
         std::string reason;
-        if (!strict && !fits(encode(n), included_notes_.size())) break;
-        if (checkNoteForm(n, reason) && applyNote(n, reason)) {
-            included_notes_.push_back(n);
-        } else if (strict) {
-            error = "invalid note transaction in block: " + reason;
-            return std::nullopt;
-        }
+        const Bytes encoded = encode(n);
+        if (!strict && !fits(encoded, included_notes_.size())) break;
+        const bool form = checkNoteForm(n, reason);
+        const bool applied = form && applyNote(n, reason);
+        // The proposer does not refuse a note that a waiting issue or endorsement may still make valid.
+        const bool may = !noteStateOpen(n, contents.notes);
+        const int r = settle(RefusedSection::Notes, i, included_notes_.size(), form, applied, reason, encoded, may,
+                             [&](const Hash256& item, std::string& why) {
+                                 return chargeRefusal(n.signer, n.nonce, n.public_key, AssetId::main(n.fee_asset), n.fee, item, why);
+                             }, "note transaction");
+        if (r < 0) return std::nullopt;
+        if (r > 0) included_notes_.push_back(n);
     }
     // 1b''. M3: bank transactions, after the notes; then redemptions past their deadline freeze their bank
     // and are paid from its reserve account.
     included_banks_.clear();
     reserve_moved_.clear();
-    for (const auto& b : contents.banks) {
+    for (std::size_t i = 0; i < contents.banks.size(); ++i) {
+        const auto& b = contents.banks[i];
         std::string reason;
-        if (!strict && !fits(encode(b), included_banks_.size())) break;
-        if (checkBankForm(b, reason) && applyBank(b, reason)) {
-            included_banks_.push_back(b);
-        } else if (strict) {
-            error = "invalid bank transaction in block: " + reason;
-            return std::nullopt;
-        }
+        const Bytes encoded = encode(b);
+        if (!strict && !fits(encoded, included_banks_.size())) break;
+        const bool form = checkBankForm(b, reason);
+        const bool applied = form && applyBank(b, reason);
+        const int r = settle(RefusedSection::Banks, i, included_banks_.size(), form, applied, reason, encoded, true,
+                             [&](const Hash256& item, std::string& why) {
+                                 return chargeRefusal(b.signer, b.nonce, b.public_key, AssetId::main(b.fee_asset), b.fee, item, why);
+                             }, "bank transaction");
+        if (r < 0) return std::nullopt;
+        if (r > 0) included_banks_.push_back(b);
     }
     settleOverdueRedemptions();
     bankStep();
@@ -881,6 +949,8 @@ Block Engine::sealBlock(const Integer& prime, const std::optional<AcceptedPrime>
     included_notes_.clear();
     block.banks = std::move(included_banks_);
     included_banks_.clear();
+    block.refused = std::move(included_refused_);  // in section order, then position: increasing
+    included_refused_.clear();
     block.prime = accepted;
     ++height_;
     accepted_frontier_ = prime;
@@ -899,6 +969,7 @@ Block Engine::sealBlock(const Integer& prime, const std::optional<AcceptedPrime>
     for (const auto& p : block.ring_payees) tx_leaves.push_back(encode(p));
     for (const auto& n : block.notes) tx_leaves.push_back(encode(n));
     for (const auto& b : block.banks) tx_leaves.push_back(encode(b));
+    if (!block.refused.empty()) tx_leaves.push_back(encodeRefusals(block.refused));  // fix 1: the marks are committed
     h.transactions_root = merkleRoot(tx_leaves);
     h.state_root = stateRoot();
     h.finance_root = cachedFinanceRoot();  // M2/M3: zero while no note is open and no bank exists
@@ -1106,6 +1177,7 @@ bool Engine::applyBlock(const Block& b, std::string& error) {
     contents.ring_payees = b.ring_payees;
     contents.notes = b.notes;
     contents.banks = b.banks;
+    contents.refused = b.refused;
     const auto rebuilt = closeAccepted(*b.prime, contents, /*strict=*/true, error);
     if (!rebuilt) {
         error += where;
@@ -1722,6 +1794,7 @@ std::optional<Engine::PrimeContents> Engine::buildPrimeContents(const PrimeSubmi
         out.ring_payees = block->ring_payees;
         out.notes = block->notes;
         out.banks = block->banks;
+        out.refused = block->refused;
         out.header_hash = blockHash(block->header);
         return true;
     });

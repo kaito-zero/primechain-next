@@ -16,7 +16,7 @@ enum Tag : std::uint64_t {
 
 // Optional sections after a block's ring payees (and after a consensus value's header hash, and in a
 // snapshot): a tag byte, then a non-empty list; present only when non-empty, in increasing tag order.
-constexpr std::uint8_t kSectionNotes = 1, kSectionBanks = 2;
+constexpr std::uint8_t kSectionNotes = 1, kSectionBanks = 2, kSectionRefused = 3;
 
 void writeRangeFields(Writer& w, const RangeSubmission& r) {
     w.varint(kRangeTag);
@@ -688,7 +688,38 @@ Bytes encode(const Block& block) {
         w.varint(block.banks.size());
         for (const auto& b : block.banks) w.bytes(encode(b));
     }
+    if (!block.refused.empty()) {  // fix 1
+        w.u8(kSectionRefused);
+        w.bytes(encodeRefusals(block.refused));
+    }
     return w.data();
+}
+
+Bytes encodeRefusals(const std::vector<RefusalMark>& refused) {
+    Writer w;
+    w.varint(refused.size());
+    for (const auto& x : refused) {
+        w.u8(static_cast<std::uint8_t>(x.section));
+        w.varint(x.position);
+    }
+    return w.data();
+}
+
+// Strictly increasing, known sections; positions are checked against the lists by whoever has them.
+bool decodeRefusals(const Bytes& data, std::vector<RefusalMark>& out, std::size_t max_count) {
+    Reader r(data, 16);
+    std::uint64_t n = 0;
+    if (!r.varint(n) || n == 0 || n > max_count || n > r.remaining()) return false;
+    out.clear();
+    for (std::uint64_t i = 0; i < n; ++i) {
+        std::uint8_t s = 0;
+        std::uint64_t p = 0;
+        if (!r.u8(s) || s < 1 || s > 4 || !r.varint(p) || p > 0xffffffffULL) return false;
+        RefusalMark x{static_cast<RefusedSection>(s), static_cast<std::uint32_t>(p)};
+        if (!out.empty() && !(out.back() < x)) return false;
+        out.push_back(x);
+    }
+    return r.done();
 }
 
 bool decode(const Bytes& data, RangeSubmission& out, const Limits& limits, std::string& error) {
@@ -744,6 +775,7 @@ bool decode(const Bytes& data, Block& out, const Limits& limits, std::string& er
             return false;
         b.notes.clear();
         b.banks.clear();
+        b.refused.clear();
         // M2/M3: optional sections, each present only when non-empty, in tag order (one encoding per block).
         const std::size_t note_bytes = 2 * limits.max_text + 2 * limits.max_key_bytes + 2 * limits.max_signature_bytes +
                                        kMaxNoteSchedule * 24 + kMaxNoteMoney * (limits.max_integer_bytes + 24) + 512;
@@ -759,6 +791,17 @@ bool decode(const Bytes& data, Block& out, const Limits& limits, std::string& er
                 if (!readList(b.notes, note_bytes, limits.max_block_items) || b.notes.empty()) return false;
             } else if (tag == kSectionBanks) {
                 if (!readList(b.banks, bank_bytes, limits.max_block_items) || b.banks.empty()) return false;
+            } else if (tag == kSectionRefused) {  // fix 1: every mark names a transaction of the block
+                Bytes raw;
+                if (!r.bytes(raw, 16 * 4 * limits.max_block_items) || !decodeRefusals(raw, b.refused, 4 * limits.max_block_items))
+                    return false;
+                for (const auto& x : b.refused) {
+                    const std::size_t n = x.section == RefusedSection::Transfers     ? b.transfers.size()
+                                          : x.section == RefusedSection::RingCommits ? b.ring_commits.size()
+                                          : x.section == RefusedSection::Notes       ? b.notes.size()
+                                                                                     : b.banks.size();
+                    if (x.position >= n) return false;
+                }
             } else {
                 return false;
             }

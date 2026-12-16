@@ -106,6 +106,9 @@ public:
     // R6, rule 4: the terms a ring opened in block `height` gets from the parameters in force.
     RingTerms ringTermsAt(std::uint64_t height) const;
     std::uint64_t nonce(const Address& address) const; // last used nonce (0 = none yet)
+    // Bank drill fix 1: the transactions the last applied block included as refused, with this engine's
+    // reason text (not chain data: another version may word it differently).
+    const std::vector<std::pair<Hash256, std::string>>& lastRefusals() const { return last_refusals_; }
     const std::vector<ValidatorRecord>& validators() const { return validators_; }
     Hash256 validatorSetDigest() const { return validatorEpochDigest(); }
     Hash256 stateRoot() const;
@@ -360,6 +363,12 @@ private:
     bool checkTransferForm(const Transfer& t, std::string& error) const;
     bool applyTransfer(const Transfer& t, std::string& error);  // state checks, then apply
     bool registerKey(const Address& address, const Bytes& key, std::string& error);
+    // Bank drill fix 1: a transaction included as refused pays its fee and uses its nonce, nothing else.
+    // Every check comes first; false (nothing changed) if the nonce is not the next one, the address is
+    // arrested, or the fee holding cannot pay.
+    bool chargeRefusal(const Address& who, std::uint64_t nonce, const Bytes& public_key, const AssetId& fee_asset,
+                       const Amount& fee, const Hash256& item, std::string& error);
+    std::vector<std::pair<Hash256, std::string>> last_refusals_;  // the last block's: item hash, reason
     std::optional<Block> closeAccepted(const AcceptedPrime& prime, const PrimeContents& contents, bool strict,
                                        std::string& error);
     // B3.4 (engine_rings.cpp), all for the block being sealed (height_ + 1).
@@ -528,6 +537,7 @@ private:
     std::vector<AssetId> batch_assets_;  // T1a: the ring primes the batch at last_ring_batch_ recorded (when reporting)
     NoteTable notes_;                                         // M2: open notes (state; a light member, copied by dry runs)
     std::vector<BankTx> pending_banks_, included_banks_;     // M3
+    std::vector<RefusalMark> included_refused_;                  // bank drill fix 1: the block's refusal marks
     BankTable banks_;                                         // M3: banks and pending redemptions (state; light, as notes_)
     LienTable liens_;                                         // ring mortgages: pledged rings (state; light, as notes_)
     std::set<Hash256> account_liens_;                         // account liens: notes that carry one (state; light)

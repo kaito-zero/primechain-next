@@ -94,6 +94,10 @@ Bytes encode(const Value& v) {
             w.varint(v.contents.banks.size());
             for (const auto& b : v.contents.banks) w.bytes(primechain::next::encode(b));
         }
+        if (!v.contents.refused.empty()) {  // bank drill fix 1: marker byte 4, only with refusals
+            w.u8(4);
+            w.bytes(encodeRefusals(v.contents.refused));
+        }
     }
     w.u8(v.previous ? 1 : 0);
     if (v.previous) w.bytes(encode(*v.previous));
@@ -249,6 +253,12 @@ bool decode(const Bytes& data, Value& out, const Limits& limits, std::string& er
             r.u8(marker);
             if (!list(out.contents.banks, "bank transaction") || out.contents.banks.empty()) return fail("bad bank list");
         }
+        if (r.remaining() > 0 && data[data.size() - r.remaining()] == 4) {  // positions are checked by the engine
+            std::uint8_t marker = 0;
+            r.u8(marker);
+            if (!r.bytes(raw, data.size()) || !decodeRefusals(raw, out.contents.refused, 4 * limits.max_block_items))
+                return fail("bad refusal list");
+        }
     } else {
         return fail("unknown value kind");
     }
@@ -278,6 +288,7 @@ Value sealedValue(const Block& block, const Seal& seal) {
     v.contents.ring_payees = block.ring_payees;
     v.contents.notes = block.notes;
     v.contents.banks = block.banks;
+    v.contents.refused = block.refused;
     v.contents.header_hash = blockHash(block.header);
     v.previous = seal.previous;
     return v;

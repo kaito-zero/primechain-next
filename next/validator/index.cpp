@@ -98,16 +98,25 @@ Bytes encodeTx(const Index::TxEntry& t) {
     w.varint(t.height);
     w.u8(static_cast<std::uint8_t>(t.kind));
     w.varint(t.position);
+    if (t.refused) {  // bank drill fix 1: absent for applied items, so their frames are as before
+        w.u8(1);
+        w.text(t.reason);
+    }
     return w.data();
 }
 
 bool decodeTx(const Bytes& payload, Index::TxEntry& t) {
     Reader r(payload, Limits{}.max_integer_bytes);
     std::uint8_t kind = 0;
-    if (!r.hash(t.hash) || !r.varint(t.height) || !r.u8(kind) || kind < 1 || kind > 7 || !r.varint(t.position) || !r.done())
-        return false;
+    if (!r.hash(t.hash) || !r.varint(t.height) || !r.u8(kind) || kind < 1 || kind > 7 || !r.varint(t.position)) return false;
     t.kind = static_cast<query::ItemKind>(kind);
-    return true;
+    t.refused = false;
+    t.reason.clear();
+    if (r.done()) return true;
+    std::uint8_t flag = 0;
+    if (!r.u8(flag) || flag != 1 || !r.text(t.reason, 4096)) return false;
+    t.refused = true;
+    return r.done();
 }
 
 Bytes encodeRange(const Index::RangeEntry& e) {
@@ -532,6 +541,21 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
     for (std::size_t i = 0; i < block.ring_payees.size(); ++i) item(encode(block.ring_payees[i]), query::ItemKind::RingPayee, i);
     for (std::size_t i = 0; i < block.notes.size(); ++i) item(encode(block.notes[i]), query::ItemKind::Note, i);  // M2
     for (std::size_t i = 0; i < block.banks.size(); ++i) item(encode(block.banks[i]), query::ItemKind::Bank, i);  // M3
+    // Bank drill fix 1: the block marks what it included as refused; the engine that applied it knows why.
+    for (const auto& x : block.refused) {
+        const query::ItemKind kind = x.section == RefusedSection::Transfers     ? query::ItemKind::Transfer
+                                     : x.section == RefusedSection::RingCommits ? query::ItemKind::RingCommit
+                                     : x.section == RefusedSection::Notes       ? query::ItemKind::Note
+                                                                                : query::ItemKind::Bank;
+        for (auto& t : tx_entries)
+            if (t.kind == kind && t.position == x.position) {
+                t.refused = true;
+                t.reason = "refused";
+                for (const auto& [hash, why] : engine.lastRefusals())
+                    if (hash == t.hash) t.reason = why.substr(0, 4096);
+                if (t.reason.empty()) t.reason = "refused";
+            }
+    }
     if (batch)
         for (std::size_t i = 0; i < batch->reveals.size(); ++i) item(encode(batch->reveals[i]), query::ItemKind::RingReveal, i);
     // Events: the engine's report for this height, checked against the ledger before anything is written.

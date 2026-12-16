@@ -93,6 +93,24 @@ transaction that fails makes the whole block invalid.
 8. **Network separation in the sent log.** Done in the same change: the sent log gets the network in
    its name, so a nonce from an older testnet no longer leaves a gap (found in the drill).
 
+**As built (2026-12-16, approved the same day).**
+
+- `Block::refused` and `PrimeContents::refused`: (section, position) marks, section 1 transfers, 2 ring
+  commits, 3 notes, 4 banks; block section tag 3 and consensus value marker 4, present only when there
+  are marks; the marks are one more leaf of `transactions_root`.
+- `Engine::closeAccepted`: one rule for the four lists (`settle`); `Engine::chargeRefusal` takes the fee
+  (a ring commit's fee is parameter MinFee in its deposit asset) and sets the nonce, after every check.
+  The proposer does not refuse a note that a waiting issue or endorsement may still make valid.
+- **Changed from the design:** ring payee changes carry no fee, so recording their refusals would let
+  anyone fill blocks for free; they stay as they were (left out). Point 5 above is narrowed to
+  transfers, ring commits, notes and bank transactions.
+- **Simpler than the design:** the wallet needs no sent-log cleaning. A refusal uses its nonce on the
+  chain, and the wallet already picks nonces above the chain's.
+- Follower: `txs.ix` frames of refused items end with a flag and the reason (frames of applied items are
+  unchanged); the ITEM answer carries `refused` and `reason`. Wallet: `tx` prints "refused at height H:
+  reason", `pending` lists the refusals among the last 20 transactions sent, `ring-open` stops on a
+  refused commit, and the sent log is `KEY.NETWORK.sent.log`. Explorer: `block H --full` lists the marks.
+
 **Not changed.** Form and signature checks at submission stay as they are: a transaction that fails
 them is answered at once and never reaches a block.
 
@@ -137,7 +155,7 @@ The wallet should also tell "no samples yet" from a rate of 0.00%; today both pr
   the banks query answer).
 - Founding rule (monetary-layer.md) built 2026-12-16: shares declared, capital checked at the operations
   addresses, Fed shares taken from them; tests pay the capital in by transfers first.
-- Fix 1 and fix 4: next.
+- Fix 1 built 2026-12-16 (see "As built" under fix 1). Fix 4: next.
 
 ## Fix 4: tests with realistic holdings
 

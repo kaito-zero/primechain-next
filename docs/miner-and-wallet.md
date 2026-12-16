@@ -131,8 +131,9 @@ The explorer shows one note with `note ID` and lists notes in `block H --full`.
 
 | Command | What it does |
 |---|---|
-| `bank-found --founders YOU:X[,ADDR:X...] --deposit ADDR --operations ADDR [--name N] --out FILE` | found a bank; the file goes to every other founder and role address |
+| `bank-found --founders YOU:X[,ADDR:X...] --deposit ADDR --operations ADDR [--name N] --out FILE` | found a bank: X is each founder's share; pay the capital to the operations address first (`transfer` or `send-many`); the file goes to every other founder and role address |
 | `bank-cosign --file FILE` | co-sign a founding; the last co-signer sends it |
+| `tx HASH` | included, or refused at height H with the reason (a refused transaction paid its fee and used its nonce, nothing else) |
 | `transfer --to DEPOSIT_ADDRESS ...` | deposit at an active bank (main-chain primes) |
 | `bank-redeem --bank ID --amount X [--to PAYEE]` | turn in deposits; the bank pays PAYEE within parameter 50 blocks |
 | `bank-settle --bank ID --redemption ID --query PATH` | (operations key) pay a redemption |

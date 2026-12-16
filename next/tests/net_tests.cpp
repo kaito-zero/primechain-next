@@ -3090,6 +3090,9 @@ void indexTest(const std::string& binary, std::uint16_t base) {
             if (!who.empty()) a.insert(a.end(), {"--address", who});
             return run(g_wallet, a, name);
         };
+        // The capital is paid in first, by an ordinary transfer to the operations address (bank drill 2026-12-15).
+        const auto [rpay, payin] = send({"transfer", "--key", key, "--to", erin, "--amount", "2000u", "--wait", "60"}, "pay-in");
+        require(rpay == 0, "Alice pays the capital in:\n" + payin);
         const std::string found_file = net.root + "/bank-found.hex";
         const auto [rf, fo] = send({"bank-found", "--key", key, "--founders", alice + ":2000u", "--deposit", frank, "--operations", erin,
                                     "--name", "Test Bank", "--out", found_file},

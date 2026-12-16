@@ -994,7 +994,10 @@ void issuanceTests(const Vectors& vec) {
         const Amount rest = e.assets().owned(x, m.address);
         require(e.submitTransfer(makeTransfer(e, m, x, rest, G.address), error), "form: " + error);
         b = closeNext(e, run.miners.at("A"), run.miners.at("B"));
-        require(b.transfers.empty() && e.assets().owned(x, m.address) == rest, "one unit too many (with the fee): not included");
+        // Bank drill fix 1: included as refused; only the fee (in the ring prime) is taken.
+        require(b.transfers.size() == 1 && b.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 0}} &&
+                    e.assets().owned(x, m.address) == *rest.sub(Amount(1)) && e.assets().pool(x) == Amount(2),
+                "one unit too many (with the fee): refused, the fee paid in the ring prime");
         Bytes raw = encode(e.blocks()[e.blocks().size() - 2].transfers[0]);
         Transfer back;
         require(decode(raw, back, e.policy().limits, error) && encode(back) == raw && back.inputs[0].ring == 3, "v2 codec round trip");

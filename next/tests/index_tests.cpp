@@ -436,8 +436,16 @@ void codecTest() {
     banks.discount_rate = 700;
     banks.interbank_rate = 500;
     banks.loans.push_back(query::LoanEntry{sha3(Bytes{12}), FedLoan{be.id, "pcx-o", Amount(602), 120, {sha3(Bytes{13})}}});
+    query::ItemAnswer applied;  // bank drill fix 1: an item included as refused carries the follower's reason
+    applied.hash = sha3(Bytes{14});
+    applied.kind = query::ItemKind::Bank;
+    applied.height = 77;
+    applied.item = Bytes{1, 2, 3};
+    query::ItemAnswer refused_item = applied;
+    refused_item.refused = true;
+    refused_item.reason = "capital below parameter 83";
     std::vector<query::Answer> answers = {query::Answer(pratt), query::Answer(query::LatestAnswer{}), query::Answer(query::StatusAnswer{}),
-                                          query::Answer(notes), query::Answer(banks)};
+                                          query::Answer(notes), query::Answer(banks), query::Answer(applied), query::Answer(refused_item)};
     for (const auto& a : answers) {
         query::Answer back;
         std::string error;

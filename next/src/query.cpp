@@ -164,6 +164,10 @@ struct AnswerWriter {
         w.bytes(a.item);
         w.bytes(a.memo);
         writeEvents(w, a.events);
+        if (a.refused) {
+            w.u8(1);
+            w.text(a.reason);
+        }
     }
     void operator()(const BlockAnswer& a) const {
         encode(w, a.summary);
@@ -384,6 +388,11 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         if (!r.hash(a.hash) || !r.u8(kind) || kind < 1 || kind > 7 || !r.varint(a.height) || !r.varint(a.position) ||
             !r.bytes(a.item, body.size()) || !r.bytes(a.memo, kMaxMemoBytes) || !readEvents(r, a.events))
             return false;
+        if (!r.done()) {  // bank drill fix 1
+            std::uint8_t flag = 0;
+            if (!r.u8(flag) || flag != 1 || !r.text(a.reason, 4096)) return false;
+            a.refused = true;
+        }
         a.kind = static_cast<ItemKind>(kind);
         out = std::move(a);
         return true;

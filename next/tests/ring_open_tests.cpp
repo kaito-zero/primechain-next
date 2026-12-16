@@ -526,9 +526,13 @@ void ruleTests() {
         commit(e, c);
         Block b = w.next();
         require(b.ring_commits.empty() && e.nonce(w.N.address) == 0 && e.rings().commits().empty(), "not included without the deposit");
-        // A deposit other than the parameter is refused as well.
+        // A deposit other than the parameter is refused as well: A can pay the fee, so it is included as refused
+        // (bank drill fix 1): the fee is paid and the nonce used, no commit is recorded.
         commit(e, makeCommit(e, w.A, kSecretA, w.a_asset, Amount(1)));
-        require(w.next().ring_commits.empty(), "wrong deposit amount not included");
+        const Block wrong = w.next();
+        require(wrong.ring_commits.size() == 1 && wrong.refused == std::vector<RefusalMark>{{RefusedSection::RingCommits, 0}} &&
+                    e.nonce(w.A.address) == 1 && e.rings().commits().empty(),
+                "wrong deposit amount: refused, nothing recorded");
         // Strict replay rejects such a block.
         std::vector<Block> blocks = e.blocks();
         blocks.back().ring_commits.push_back(c);
@@ -554,7 +558,9 @@ void ruleTests() {
         reveal(k.e, makeReveal(22, 0, kSecretA));
         k.next();  // 23: ring 1 opens
         commit(k.e, makeCommit(k.e, k.B, {salt(0x44), kMinus4}, k.b_asset));
-        require(k.next().ring_commits.empty(), "kappa reached: commit not included in this epoch");
+        const Block full = k.next();  // bank drill fix 1: included as refused (fee and nonce only)
+        require(full.ring_commits.size() == 1 && full.refused.size() == 1 && k.e.rings().commits().empty(),
+                "kappa reached: commit refused in this epoch");
         while (k.e.height() < 30) k.next();
         const Secret s4{salt(0x45), kMinus4};
         commit(k.e, makeCommit(k.e, k.B, s4, k.b_asset));
@@ -971,13 +977,14 @@ void capTests() {
     // Inclusion: only one place is free, so of two queued commits the proposer includes the first.
     const RingCommit a5 = makeCommit(e, w.A, s5, w.a_asset);
     commit(e, a5);
-    Block b22 = w.next();  // 22: B expires, C's commit fills the place, A's is not included
-    require(b22.ring_commits.size() == 1 && b22.ring_commits[0].commitment == c43.commitment,
-            "only the commit that fits is included");
+    Block b22 = w.next();  // 22: B expires, C's commit fills the place, A's is included as refused (bank drill fix 1)
+    require(b22.ring_commits.size() == 2 && b22.ring_commits[0].commitment == c43.commitment && b22.ring_commits[1].commitment == a5.commitment &&
+                b22.refused == std::vector<RefusalMark>{{RefusedSection::RingCommits, 1}},
+            "only the commit that fits is recorded; the other is refused");
     require(e.rings().commits().size() == 1 && e.rings().commit(22, 0), "C's commit holds the second place");
     {   // a block that includes a commit past the limit is invalid
         std::vector<Block> blocks = e.blocks();
-        blocks.back().ring_commits.push_back(a5);
+        blocks.back().refused.clear();  // the commit past the limit, unmarked
         require(!Engine::replay(e.policy(), Genesis{{v.record}}, blocks, e.ringBatches(), error).has_value() &&
                     error.find("ring commit") != std::string::npos,
                 "a commit past the limit invalidates a block: " + error);

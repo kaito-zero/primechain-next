@@ -373,8 +373,9 @@ void printPlan(const std::vector<Planned>& p, std::ostream& os) {
 }
 
 // The wallet's record of what it sent (t1b-commands.md, "sent.log"): next to the key, mode 0600, one
-// line per transfer: "tx HASH NONCE TIME TO AMOUNT ASSET", and for send-many "line BATCH N HASH".
-std::string sentLogPath() { return opt("key") + ".sent.log"; }
+// line per transfer: "tx HASH NONCE TIME TO AMOUNT ASSET", and for send-many "line BATCH N HASH". One log per
+// network (bank drill 2026-12-15: a nonce held by an older testnet's log left a gap): KEY.NETWORK.sent.log.
+std::string sentLogPath() { return opt("network").empty() ? opt("key") + ".sent.log" : opt("key") + "." + opt("network") + ".sent.log"; }
 
 struct SentLog {
     struct Tx { std::string hash; std::uint64_t nonce{0}; bool forgotten{false}; };
@@ -455,9 +456,10 @@ bool feeArg(Amount& fee, std::string& error) {
 
 std::string txHash(const Transfer& t) { return hex(sha3(encode(t))); }
 
-// Included (its height), pending, or an error, from the follower's index.
+// Included (its height), pending, or an error, from the follower's index. `refusal`: set to the reason when
+// it was included as refused (bank drill fix 1: it paid its fee and used its nonce, nothing else).
 enum class Seen { Included, Unknown, NoFollower };
-Seen lookup(const std::string& hash, std::uint64_t& height, std::string& error) {
+Seen lookup(const std::string& hash, std::uint64_t& height, std::string& error, std::optional<std::string>* refusal = nullptr) {
     Hash256 h{};
     Bytes raw;
     if (!unhex(hash, raw) || raw.size() != 32) { error = "not a transaction hash: " + hash; return Seen::NoFollower; }
@@ -465,7 +467,9 @@ Seen lookup(const std::string& hash, std::uint64_t& height, std::string& error) 
     bool refused = false;
     const auto a = ask(opt("query"), opt("network"), query::ItemRequest{h}, error, refused);
     if (a && std::holds_alternative<query::ItemAnswer>(*a)) {
-        height = std::get<query::ItemAnswer>(*a).height;
+        const auto& it = std::get<query::ItemAnswer>(*a);
+        height = it.height;
+        if (refusal) *refusal = it.refused ? std::optional<std::string>(it.reason) : std::nullopt;
         return Seen::Included;
     }
     if (a) {
@@ -905,12 +909,16 @@ int tx() {
         }
         const auto& it = std::get<query::ItemAnswer>(*a);
         if (flag("json")) {
-            std::cout << "{\"hash\":\"" << hash << "\",\"state\":\"included\",\"height\":" << it.height << ",\"position\":" << it.position
-                      << ",\"kind\":" << jsonText(query::itemKindName(it.kind))
+            std::cout << "{\"hash\":\"" << hash << "\",\"state\":\"" << (it.refused ? "refused" : "included") << "\",\"height\":" << it.height
+                      << ",\"position\":" << it.position << ",\"kind\":" << jsonText(query::itemKindName(it.kind))
+                      << (it.refused ? ",\"reason\":" + jsonText(it.reason) : "")
                       << (it.memo.empty() ? "" : ",\"memo\":" + jsonText(std::string(it.memo.begin(), it.memo.end()))) << "}\n";
             return 0;
         }
-        std::cout << "included: height " << it.height << ", position " << it.position << ", " << query::itemKindName(it.kind) << "\n";
+        if (it.refused)  // bank drill fix 1
+            std::cout << "refused at height " << it.height << ": " << it.reason << "\n(the fee was paid and the nonce used; nothing else happened)\n";
+        else
+            std::cout << "included: height " << it.height << ", position " << it.position << ", " << query::itemKindName(it.kind) << "\n";
         if (!it.memo.empty()) std::cout << "memo: \"" << std::string(it.memo.begin(), it.memo.end()) << "\"\n";
         for (const auto& e : it.events)
             std::cout << "  " << e.address << "  " << query::eventKindName(e.kind) << "  " << (e.negative ? "-" : "+")
@@ -947,11 +955,16 @@ int pending() {
     }
     const SentLog log = readSentLog();
     std::size_t waiting = 0;
-    for (const auto& t : log.txs) {
+    for (std::size_t i = 0; i < log.txs.size(); ++i) {
+        const auto& t = log.txs[i];
         if (t.forgotten) continue;
         std::uint64_t height = 0;
-        const Seen s = lookup(t.hash, height, error);
+        std::optional<std::string> refusal;
+        const Seen s = lookup(t.hash, height, error, &refusal);
         if (s == Seen::NoFollower) { std::cerr << "pending: " << error << "\n"; return 2; }
+        // Bank drill fix 1: the last 20 transactions of the log that were refused are shown with the reason.
+        if (s == Seen::Included && refusal && i + 20 >= log.txs.size())
+            std::cout << "nonce " << t.nonce << "  " << t.hash << "  refused at height " << height << ": " << *refusal << "\n";
         if (s == Seen::Included) continue;
         ++waiting;
         std::cout << "nonce " << t.nonce << "  " << t.hash << "  pending\n";
@@ -2086,6 +2099,11 @@ int ringOpen() {
         }
         if (i > 200) { std::cerr << "ring-open: the commit is not in a block after 10 minutes; rerun to keep waiting\n"; return 1; }
         std::this_thread::sleep_for(std::chrono::seconds(3));
+    }
+    if (item.refused) {  // bank drill fix 1: the deposit was not taken; only the fee was paid
+        std::cerr << "ring-open: the commit was refused in block " << item.height << ": " << item.reason << "\n";
+        std::filesystem::remove(state_path);
+        return 1;
     }
     std::cout << "commit in block " << item.height << " (position " << item.position << ")\n";
     RingReveal v;
