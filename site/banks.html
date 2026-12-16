@@ -37,8 +37,9 @@
 <h2>Founding a bank</h2>
 <p>Nobody approves a bank. It only has to meet rules that are the same for everyone. <span class="tag built">built</span></p>
 <ul>
-<li><strong>One transaction</strong> (<code>BANK_FOUND</code>) lists the founders, their contributions and the bank's addresses by role: deposit and operations. Every founder and every role address signs. All contributions move in at once, or none do.</li>
-<li><strong>Minimum capital:</strong> the contributions together must reach 1,000 P (parameter 83, a testnet value). No single founder has to.</li>
+<li><strong>Capital first:</strong> the founders move their capital to the bank's operations address with ordinary transfers, as many as they need.</li>
+<li><strong>One founding transaction</strong> (<code>BANK_FOUND</code>) then lists the founders, each one's share and the bank's addresses by role: deposit and operations. Every founder and every role address signs. The chain checks that the operations addresses really hold the declared capital.</li>
+<li><strong>Minimum capital:</strong> the shares together must reach 1,000 P (parameter 83, a testnet value). No single founder has to.</li>
 <li><strong>Waiting period:</strong> 1,000 blocks of public notice before the bank may take deposits. At the end the chain checks the bank still holds its minimum capital.</li>
 <li><strong>Fed shares:</strong> the bank subscribes 6% of its capital in Fed shares and pays half in to the keyless Fed fund at founding, as member banks do at the US Fed.</li>
 <li><strong>Owners:</strong> shares follow contributions. A default charter applies to every bank today (more than half of shares passes a decision, two thirds closes the bank). Owner votes and charter choices are <span class="tag designed">designed</span>.</li>
