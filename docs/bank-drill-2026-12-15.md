@@ -57,6 +57,48 @@ Alternative considered: validators keep refusals in memory only, answered on the
 changes no block format, but a restart forgets them, a client must ask the right validator, and the
 nonce gap remains. Not recommended.
 
+### Fix 1: design (2026-12-16, for review)
+
+**How it works today** (`engine.cpp`, building a block). The proposer takes every waiting transaction
+as a candidate and applies them in order: transfers, ring commits, ring payee changes, notes, banks,
+governance. One that fails is skipped and is also gone from the waiting list. Replaying a block, any
+transaction that fails makes the whole block invalid.
+
+**The change.**
+
+1. **A mark in the block, no reason code.** The block keeps its lists as they are and adds one list of
+   refusal marks: (section, position) for each transaction that is included as refused. That is a few
+   bytes per refusal. The reason is not put in the block: every follower replays the blocks and gets
+   the reason text from its own check, so the wording can change between versions without touching
+   consensus, and no table of codes has to be kept. This replaces point 3 above.
+2. **What a refusal does.** The fee is taken from the fee holding the transaction names and the nonce is
+   used. Nothing else changes.
+3. **When the proposer marks one.** Only when the transaction's form and signatures are good, its nonce
+   is exactly the next one, the check fails on the state, and the fee holding can pay. A nonce further
+   ahead is not refused: the transaction waits for the ones before it, as now. If the fee cannot be paid
+   (the holding is spent, or the address is arrested), it is dropped as today.
+4. **What other validators check.** Replaying a block, a marked transaction must fail its state check
+   and must be able to pay its fee; an unmarked one must pass. So a proposer cannot refuse a good
+   transaction to harm someone: the block would be invalid. Which check fails is not compared, only that
+   one does.
+5. **Which transactions.** Transfers, ring commits, ring payee changes, notes and bank transactions (all
+   of them carry a nonce and a fee). Not governance: votes and ready messages come from validators,
+   carry no fee and use no nonce.
+6. **Limits.** A refused transaction counts against the block's caps like any other, and it pays its
+   fee, so refusals cannot fill blocks for free.
+7. **Clients.** The follower stores, per refused transaction: its hash, the height and its own reason
+   text. `wallet tx HASH` shows "refused at height H: reason"; the wallet removes refused and included
+   transactions from its sent log by itself (no more editing by hand), and `balance` shows the next free
+   nonce. The explorer shows refusals in `block H --full`.
+8. **Network separation in the sent log.** Done in the same change: the sent log gets the network in
+   its name, so a nonce from an older testnet no longer leaves a gap (found in the drill).
+
+**Not changed.** Form and signature checks at submission stay as they are: a transaction that fails
+them is answered at once and never reaches a block.
+
+**Size.** About two days of work: the block encoding and replay, the proposer, the follower index, the
+wallet, and tests. It changes the block format, so it goes in at the next testnet reset.
+
 ## Fix 2: a minimum amount must be reachable within the asset limit
 
 **What happened.** An FX lock (the customer buys currency) must be at least parameter 74 (10 P), but a
