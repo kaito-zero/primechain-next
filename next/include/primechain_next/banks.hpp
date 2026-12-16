@@ -2,7 +2,7 @@
 // M3 banks, part 1: the banks in the state (monetary-layer.md, "Onboarding a bank", "Deposits are notes";
 // the transaction is BankTx in model.hpp).
 //
-// A bank: its name, the block it was registered in, its owners (shares = contributions, in micro-units),
+// A bank: its name, the block it was registered in, its owners (declared shares, paid in beforehand, in micro-units),
 // its charter (the agreed defaults), its role addresses, whether it is frozen, and its customers' sight
 // deposits ("deposit at bank X": a balance per customer, not transferable, kept here rather than in the
 // asset ledger). Its primes are ordinary balances of its role addresses; its reserve account is the
@@ -44,7 +44,7 @@ struct FxPosition {
 struct Bank {
     std::string name;
     std::uint64_t registered{0};                       // the main block of BANK_FOUND
-    std::vector<std::pair<Address, Amount>> owners;    // founder, shares (= contribution), in founding order
+    std::vector<std::pair<Address, Amount>> owners;    // founder, declared share, in founding order
     Charter charter;
     std::vector<BankRoleAddress> roles;                // in founding order
     bool frozen{false};
@@ -154,7 +154,7 @@ std::uint64_t interbankRate(const BankTable& t);
 std::uint64_t discountRate(const BankTable& t, std::uint64_t spread, std::uint64_t floor);
 bool sharesOwner(const Bank& x, const Bank& y);  // a founder of both
 std::optional<Amount> fxPrice(const BankTable& t, std::uint64_t currency);  // the median sample; none without trades
-Amount bankCapital(const Bank& b);  // the founders' contributions together
+Amount bankCapital(const Bank& b);  // the founders' declared shares together
 void addFxLock(BankTable& t, const Hash256& id, FxLock lock);  // with the derived indexes
 void eraseFxLock(BankTable& t, const Hash256& id);
 void setFxDue(BankTable& t, const Hash256& id, std::uint64_t due, bool disputed);

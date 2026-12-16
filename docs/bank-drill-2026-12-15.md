@@ -93,6 +93,8 @@ The wallet should also tell "no samples yet" from a rate of 0.00%; today both pr
 - Fix 2 built: FX money up to 64 assets; any lock allowed, parameter 74 only picks price samples. Not
   yet: the parameter-bounds rule (point 3) and the "no samples yet" display (needs the sample count in
   the banks query answer).
+- Founding rule (monetary-layer.md) built 2026-12-16: shares declared, capital checked at the operations
+  addresses, Fed shares taken from them; tests pay the capital in by transfers first.
 - Fix 1 and fix 4: next.
 
 ## Fix 4: tests with realistic holdings
@@ -105,5 +107,8 @@ the founding limit and fix 2. Proposed for every money test from now on.
 
 - The FX customer-sells refusal is explained (4,000 BTC above the pre-price cap): a drill input error, not a chain bug.
 - FX fill, refund and dispute, and a Fed loan default (term 345,600 blocks): next drill.
-- The chain slowed from about 17:48 UTC on 2026-12-15 (about 40% of decisions in round 1); the cause is
-  not found yet.
+- The chain slowdown from 17:48 UTC on 2026-12-15 is explained (2026-12-16): an outside miner (provider
+  pcpq1_3916fc98…, connected from one outside IP to all three validators) supplied most submissions and
+  disconnected from all three at 17:48:41. Our three miners submit every 4 s each (`--period-ms 4000`),
+  so round 0 often has nothing to propose and waits for its timeout: 46% of decisions now need round 1
+  against 1.5% before. Not a fault; the pace is set by mining, as intended.

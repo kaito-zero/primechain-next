@@ -314,7 +314,8 @@ constexpr std::size_t kMaxNoteMoney = 64;      // assets in one payment or price
 
 // M3 banks, part 1 (monetary-layer.md, "Onboarding a bank", "Deposits are notes"; agreed 2026-12-06). One
 // main-block transaction with four kinds:
-//   Found   - BANK_FOUND: founders (each with a contribution, moved to the bank's first operations address)
+//   Found   - BANK_FOUND: founders (each with a declared share; the capital is paid in beforehand to the
+//             operations addresses by ordinary transfers, and checked there at inclusion)
 //             and role addresses (deposit, operations); every founder and role address signs. The signer
 //             (the first founder) pays the fee and uses its nonce. Bank ID = bankId(this transaction).
 //   Redeem  - a customer turns in `amount` of its deposits at `bank`, to be paid to `payee` in primes by
@@ -335,7 +336,7 @@ enum class BankRole : std::uint8_t { Deposit = 1, Operations = 2 };
 
 struct BankFounder {
     Address address;
-    std::vector<NoteMoney> contribution;  // main-chain primes, increasing asset order
+    Amount share;  // declared capital; paid in beforehand to the operations addresses (bank drill 2026-12-15)
     bool operator==(const BankFounder&) const = default;
 };
 

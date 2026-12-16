@@ -108,7 +108,8 @@ int usage() {
                  "  banks (M3; a deposit is a send to the bank's deposit address):\n"
                  "  bank-found --network ID --connect HOST:PORT --key FILE --founders YOU:X[,ADDR:X...]\n"
                  "           --deposit ADDR[,ADDR] --operations ADDR[,ADDR] [--name N] --out FILE [--fee X] [--yes]\n"
-                 "                                        found a bank; every founder and role address co-signs FILE\n"
+                 "                                        found a bank; X is a founder's share, the capital is sent to the\n"
+                 "                                        operations address first; every founder and role address co-signs FILE\n"
                  "  bank-cosign --network ID --connect HOST:PORT --key FILE --file FILE [--yes]\n"
                  "                                        sign a founding; the last co-signer sends it\n"
                  "  bank-redeem --network ID --connect HOST:PORT --key FILE --bank ID --amount X [--to PAYEE] [--yes]\n"
@@ -1669,7 +1670,7 @@ void printBankTx(const BankTx& b, std::ostream& os) {
     if (b.kind == BankKind::Found) {
         if (!b.name.empty()) os << "  name: " << b.name << "\n";
         for (const auto& f : b.founders)
-            os << "  founder " << f.address << " puts in " << primeText(moneyTotal(f.contribution)) << " P (shares by contribution)\n";
+            os << "  founder " << f.address << " holds a share of " << primeText(f.share) << " P (paid in beforehand)\n";
         for (const auto& r : b.roles)
             os << "  " << (r.role == BankRole::Deposit ? "deposit address " : "operations address ") << r.address << "\n";
         os << "  bank ID will be " << hex(bankId(b)) << "\n";
@@ -1739,11 +1740,9 @@ int finishBank(BankTx& b, const KeyPair& k, bool key_registered, Connection& con
     std::ostringstream rec;
     rec << "tx " << hex(sha3(encode(b))) << " " << b.nonce << " " << static_cast<std::uint64_t>(std::time(nullptr)) << " bank-"
         << bankKindName(b.kind) << " " << moneyTotal(b.money).str() << " " << b.fee_asset.get_str() << "\n";
-    {   // the signer's coins: the fee, its own founding contribution, and the money it pays (not a release,
-        // which comes out of the reserve account)
-        std::vector<NoteMoney> mine = b.kind == BankKind::Release ? std::vector<NoteMoney>{} : b.money;
-        if (b.kind == BankKind::Found && !b.founders.empty() && b.founders.front().address == b.signer)
-            mine.insert(mine.end(), b.founders.front().contribution.begin(), b.founders.front().contribution.end());
+    {   // the signer's coins: the fee and the money it pays (not a release, which comes out of the reserve
+        // account)
+        const std::vector<NoteMoney> mine = b.kind == BankKind::Release ? std::vector<NoteMoney>{} : b.money;
         rec << spendLine(hex(sha3(encode(b))), b.signer, b.nonce, coinsOf(mine, b.fee_asset, b.fee));
     }
     if (b.kind == BankKind::Found && !b.cosigners.empty()) {
@@ -1797,7 +1796,9 @@ int bankCommand(BankKind kind) {
     Integer ignored;
     switch (kind) {
     case BankKind::Found: {
-        // --founders ADDR:X[,ADDR:X...]: the first is you; each contribution is planned from that founder's holdings.
+        // --founders ADDR:X[,ADDR:X...]: the first is you; X is each founder's share. The capital is paid in
+        // beforehand to the operations addresses (bank drill 2026-12-15); checked here so a founding is not
+        // refused at inclusion for it.
         b.name = opt("name");
         std::stringstream in(opt("founders"));
         std::string part;
@@ -1810,14 +1811,7 @@ int bankCommand(BankKind kind) {
                 return 64;
             }
             f.address = part.substr(0, colon);
-            const auto fa = f.address == me ? spendableAccount(conn, me, error) : conn.account(f.address, 10, error);
-            if (!fa) { std::cerr << what << ": " << error << "\n"; return 2; }
-            // The first founder (you) pays the fee too: planned together, so one holding is not counted twice.
-            const bool mine = b.founders.empty();
-            if (!planMoney(*fa, x, mine ? fee : Amount(0), f.contribution, mine ? b.fee_asset : ignored, error)) {
-                std::cerr << what << ": " << f.address << ": " << error << "\n";
-                return 1;
-            }
+            f.share = x;
             b.founders.push_back(std::move(f));
         }
         if (b.founders.empty() || b.founders.front().address != me) {
@@ -1826,6 +1820,26 @@ int bankCommand(BankKind kind) {
         }
         for (const auto& d : addressList(opt("deposit"))) b.roles.push_back({BankRole::Deposit, d});
         for (const auto& o : addressList(opt("operations"))) b.roles.push_back({BankRole::Operations, o});
+        {
+            std::vector<NoteMoney> none;
+            if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+            Amount capital, held;
+            bool partial = false;  // an answer carries at most 1,000 holdings: then the chain decides
+            for (const auto& f : b.founders) capital = *capital.add(f.share);
+            for (const auto& r : b.roles) {
+                if (r.role != BankRole::Operations) continue;
+                const auto oa = conn.account(r.address, 10, error);
+                if (!oa) { std::cerr << what << ": " << error << "\n"; return 2; }
+                std::size_t n = 0;
+                held = *held.add(mainTotal(*oa, n));
+                partial |= oa->truncated;
+            }
+            if (held < capital && !partial) {
+                std::cerr << what << ": the operations addresses hold " << primeText(held) << " P, the shares declare " << primeText(capital)
+                          << " P: pay the capital in first (send-many to the operations address)\n";
+                return 1;
+            }
+        }
         for (const auto& c : bankFoundCosigners(b)) {  // keys of co-signers not yet registered are added as they sign
             BankSignature sg;
             sg.address = c;
@@ -2421,7 +2435,7 @@ int bankCosign() {
     if (!a) { std::cerr << "bank-cosign: " << error << "\n"; return 2; }
     std::cout << "bank-cosign: you sign this founding";
     for (const auto& fd : b.founders)
-        if (fd.address == me) std::cout << " and put in " << primeText(moneyTotal(fd.contribution)) << " P";
+        if (fd.address == me) std::cout << " with a share of " << primeText(fd.share) << " P";
     std::cout << ":\n";
     printBankTx(b, std::cout);
     if (!confirm("bank-cosign")) return 1;

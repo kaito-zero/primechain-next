@@ -1293,6 +1293,11 @@ found a bank. The unit tests passed because they use large holdings.
 This changes which blocks are valid, so it waits for the next testnet reset (no activation heights).
 Until then the drill runs with parameter 83 lowered to 30 P by a validator vote on testnet 3.
 
+**Built 2026-12-16** (`BankFounder.share`; `engine_banks.cpp`; test `next_banks`). As built: a founder
+who is also an operations address needs the fee beside the capital; the Fed shares are taken from the
+operations addresses in role order; `wallet bank-found` checks the operations addresses' holdings first
+and says to pay the capital in.
+
 ### Banks, part 2, first batch: as built (2026-12-07)
 
 Code: the same files (`BankKind::Release`, `BankKind::Rate`, `Engine::bankStep` in `engine_banks.cpp`);

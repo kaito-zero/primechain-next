@@ -98,6 +98,7 @@ public:
     std::size_t pendingCount() const { return pending_.size(); }
     std::size_t pendingTransferCount() const { return pending_transfers_.size(); }
     Amount balance(const Address& address, const Integer& asset) const;
+    Amount mainBalance(const Address& address) const { return mainHeld(address); }  // all main-chain primes together
     Amount feePoolBalance(const Integer& asset) const;  // validator fee pool (D16)
     // B3.3: balances are kept in the asset ledger, with an ownership history (b3-plan item 5),
     // so main-chain primes and ring primes follow one rule.

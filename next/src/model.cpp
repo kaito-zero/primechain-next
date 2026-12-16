@@ -196,7 +196,7 @@ void writeBankFields(Writer& w, const BankTx& b) {
     w.varint(b.founders.size());
     for (const auto& f : b.founders) {
         w.text(f.address);
-        writeMoney(w, f.contribution);
+        w.amount(f.share);
     }
     w.varint(b.roles.size());
     for (const auto& r : b.roles) {
@@ -453,7 +453,7 @@ bool readBank(Reader& r, BankTx& b, const Limits& l) {
     b.founders.clear();
     for (std::uint64_t i = 0; i < count; ++i) {
         BankFounder f;
-        if (!r.text(f.address, l.max_text) || !readMoney(r, f.contribution)) return false;
+        if (!r.text(f.address, l.max_text) || !r.amount(f.share)) return false;
         b.founders.push_back(std::move(f));
     }
     if (!r.varint(count) || count > kMaxBankRoles || count > r.remaining()) return false;

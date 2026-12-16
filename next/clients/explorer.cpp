@@ -288,8 +288,7 @@ std::string blockJson(const query::BlockAnswer& a, const Block& b) {
         const BankTx& t = b.banks[i];
         Amount money;
         for (const auto& m : t.money) money = *money.add(m.amount);
-        for (const auto& f : t.founders)
-            for (const auto& m : f.contribution) money = *money.add(m.amount);
+        for (const auto& f : t.founders) money = *money.add(f.share);  // declared capital
         o << (i ? "," : "") << "{\"kind\":" << js(std::string(bankKindText(t.kind))) << ",\"bank\":"
           << js(t.kind == BankKind::Found ? bankId(t) : t.bank) << ",\"signer\":" << js(t.signer) << ",\"money\":" << js(money);
         if (t.kind == BankKind::Redeem) o << ",\"redemption\":" << js(redemptionId(t)) << ",\"amount\":" << js(t.amount) << ",\"payee\":" << js(t.payee);
@@ -451,8 +450,7 @@ int block() {
         std::cout << "  bank " << bankKindText(t.kind) << " " << hex(t.kind == BankKind::Found ? bankId(t) : t.bank).substr(0, 16) << " by "
                   << t.signer;
         if (t.kind == BankKind::Found) {
-            for (const auto& f : t.founders)
-                for (const auto& m : f.contribution) money = *money.add(m.amount);
+            for (const auto& f : t.founders) money = *money.add(f.share);
             std::cout << ": capital " << primeText(money) << " P from " << t.founders.size() << " founder(s)";
         }
         if (t.kind == BankKind::Redeem) std::cout << ": redeem " << primeText(t.amount) << " P to " << t.payee;

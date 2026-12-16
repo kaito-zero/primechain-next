@@ -1987,9 +1987,12 @@ void banksTests() {
     require(e.banks().empty() && e.blocks().back().header.finance_root == Hash256{}, "no banks: finance_root is zero");
 
     // 1. Founding: F1 puts in 2,000u, F2 1,000u (capital 3,000u = parameter 83); D takes deposits, O operates.
-    BankTx found = makeBank(e, F1, BankKind::Found, 1, a);
+    // Bank drill 2026-12-15: the capital is paid in first, by ordinary transfers to the operations address;
+    // the founding declares the shares. Before it is paid in, a founding is refused at inclusion.
+    const Amount o_a = e.balance(O.address, a), o_b = e.balance(O.address, b);
+    BankTx found = makeBank(e, F1, BankKind::Found, 2, a);
     found.name = "First Test Bank";
-    found.founders = {{F1.address, {{a, Amount(2000)}}}, {F2.address, {{b, Amount(1000)}}}};
+    found.founders = {{F1.address, Amount(2000)}, {F2.address, Amount(1000)}};
     found.roles = {{BankRole::Deposit, D.address}, {BankRole::Operations, O.address}};
     signBank(e, found, F1, everyone);
     {
@@ -2004,13 +2007,33 @@ void banksTests() {
         signBank(e, bad, F1, everyone);
         require(!e.submitBank(bad, error) && error == "a bank needs a deposit address and an operations address", "roles: " + error);
         bad = found;
-        bad.founders[1].contribution = {{b, Amount(999)}};  // 2,999u < 3,000u: refused at inclusion
+        bad.founders[1].share = Amount{};
+        signBank(e, bad, F1, everyone);
+        require(!e.submitBank(bad, error) && error == "every founder declares a share", "a share is declared: " + error);
+        bad = found;
+        bad.nonce = 1;
         signBank(e, bad, F1, everyone);
         require(e.submitBank(bad, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.banks().empty() && e.nonce(F1.address) == 0, "capital below parameter 83 is refused at inclusion");
+        require(e.banks().empty() && e.nonce(F1.address) == 0, "nothing paid in yet: refused at inclusion");
     }
-    const Amount o_a = e.balance(O.address, a), o_b = e.balance(O.address, b);
+    require(e.submitTransfer(makeTransfer(e, F1, {{a, Amount(2001)}}, {{a, Amount(2000), O.address}}, a, 1, 1), error), "F1 pays in: " + error);
+    require(e.submitTransfer(makeTransfer(e, F2, {{b, Amount(1000)}}, {{b, Amount(999), O.address}}, b, 1, 1), error), "F2 pays in: " + error);
+    mineOne(e, miners);
+    {
+        BankTx bad = found;
+        bad.founders[1].share = Amount(999);  // 2,999u < 3,000u, though O holds it: refused at inclusion
+        signBank(e, bad, F1, everyone);
+        require(e.submitBank(bad, error), "form ok: " + error);
+        mineOne(e, miners);
+        require(e.banks().empty() && e.nonce(F1.address) == 1, "capital below parameter 83 is refused at inclusion");
+        bad = found;  // 3,000u declared, 2,999u paid in
+        require(e.submitBank(bad, error), "form ok: " + error);
+        mineOne(e, miners);
+        require(e.banks().empty() && e.nonce(F1.address) == 1, "declared capital not held by the operations address: refused");
+    }
+    require(e.submitTransfer(makeTransfer(e, F2, {{b, Amount(2)}}, {{b, Amount(1), O.address}}, b, 1, 2), error), "F2 pays the rest: " + error);
+    mineOne(e, miners);
     require(e.submitBank(found, error), "found: " + error);
     mineOne(e, miners);
     const Hash256 id = bankId(found);
@@ -2032,7 +2055,7 @@ void banksTests() {
             "finance_root commits to the banks");
     {
         BankTx again = found;  // the same role addresses cannot found a second bank
-        again.nonce = 2;
+        again.nonce = 3;
         again.name = "Second";
         signBank(e, again, F1, everyone);
         require(e.submitBank(again, error), "form ok: " + error);
@@ -2041,16 +2064,16 @@ void banksTests() {
     }
 
     {
-        // A founder who is also the operations address must hold its contribution too (review 2026-12-06).
+        // A founder who is also the operations address declares at most what it holds, less the fee.
         const Miner X = newMiner();
         const std::vector<const Miner*> two{&C1, &X};
         BankTx phantom = makeBank(e, C1, BankKind::Found, e.nonce(C1.address) + 1, c);
-        phantom.founders = {{C1.address, {{c, *e.balance(C1.address, c).add(Amount(1))}}}};
+        phantom.founders = {{C1.address, e.mainBalance(C1.address)}};  // the fee comes out of it too: 1u short
         phantom.roles = {{BankRole::Deposit, X.address}, {BankRole::Operations, C1.address}};
         signBank(e, phantom, C1, two);
         require(e.submitBank(phantom, error), "form ok: " + error);
         mineOne(e, miners);
-        require(e.banks().banks.size() == 1, "a contribution the founder does not hold is refused");
+        require(e.banks().banks.size() == 1, "capital the operations address does not hold beside the fee is refused");
     }
 
     // 2. Waiting period: deposits are refused until registered + parameter 84.
@@ -2369,8 +2392,11 @@ void banksTests() {
     const Miner D2 = newMiner(), O2 = newMiner();
     // Founded by C2, who owns no share of the first bank (so bank 2 can back bank 1's paper below).
     const std::vector<const Miner*> second{&C2, &D2, &O2};
+    require(e.submitTransfer(makeTransfer(e, C2, {{big, Amount(3001)}}, {{big, Amount(3000), O2.address}}, big, 1, e.nonce(C2.address) + 1), error),
+            "C2 pays in: " + error);
+    mineOne(e, miners);
     BankTx found2 = makeBank(e, C2, BankKind::Found, e.nonce(C2.address) + 1, big);
-    found2.founders = {{C2.address, {{big, Amount(3000)}}}};
+    found2.founders = {{C2.address, Amount(3000)}};
     found2.roles = {{BankRole::Deposit, D2.address}, {BankRole::Operations, O2.address}};
     signBank(e, found2, C2, second);
     require(e.submitBank(found2, error), "found 2: " + error);

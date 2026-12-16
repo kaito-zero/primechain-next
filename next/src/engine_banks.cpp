@@ -73,9 +73,8 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
         Amount capital;
         for (const auto& f : b.founders) {
             if (f.address.empty() || !seen.insert(f.address).second) { error = "founders must be distinct"; return false; }
-            if (f.contribution.empty()) { error = "every founder contributes"; return false; }
-            if (!checkMoneyForm(f.contribution, error)) return false;
-            const auto sum = capital.add(*moneySum(f.contribution));
+            if (f.share == Amount{} || (f.share.raw() >> 100)) { error = "every founder declares a share"; return false; }
+            const auto sum = capital.add(f.share);
             if (!sum || (sum->raw() >> 100)) { error = "capital overflow"; return false; }
             capital = *sum;
         }
@@ -228,24 +227,29 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
     // Who pays what to whom; all checked before any change.
     struct Payment { Address from; Address to; std::vector<NoteMoney> money; };
     std::vector<Payment> payments;
-    std::vector<const BankFounder*> stays;  // a founder who is the operations address: checked, not moved
     Hash256 bank_id{};
     switch (b.kind) {
     case BankKind::Found: {
         bank_id = bankId(b);
         if (banks_.banks.count(bank_id)) { error = "bank already founded"; return false; }
         Amount capital;
-        for (const auto& f : b.founders) capital = *capital.add(*moneySum(f.contribution));
+        for (const auto& f : b.founders) capital = *capital.add(f.share);
         if (capital < Amount::fromRaw(parameter(Param::BankMinCapital))) { error = "capital below parameter 83"; return false; }
         for (const auto& r : b.roles) {
             if (bankRoleOf(banks_, r.address)) { error = r.address + " already has a role at a bank"; return false; }
         }
-        Address operations;
+        // Bank drill 2026-12-15: the capital is paid in beforehand, by ordinary transfers; the operations
+        // addresses together hold it (beside the fee, if the signer is one of them).
+        Amount held;
+        bool signer_operates = false;
         for (const auto& r : b.roles)
-            if (r.role == BankRole::Operations) { operations = r.address; break; }
-        for (const auto& f : b.founders)
-            if (f.address != operations) payments.push_back({f.address, operations, f.contribution});
-            else stays.push_back(&f);
+            if (r.role == BankRole::Operations) {
+                if (arrested(r.address)) { error = arrestText(r.address); return false; }
+                held = *held.add(mainHeld(r.address));
+                signer_operates |= r.address == b.signer;
+            }
+        const auto needed = signer_operates ? capital.add(b.fee) : std::optional<Amount>(capital);
+        if (!needed || held < *needed) { error = "the operations addresses hold less than the declared capital"; return false; }
         break;
     }
     case BankKind::Redeem: {
@@ -426,19 +430,6 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
     for (const auto& [who, assets] : need)
         for (const auto& [x, amount] : assets)
             if (ledger_.owned(x, who) < amount) { error = who + ": insufficient balance in asset " + x.str(); return false; }
-    for (const BankFounder* f : stays) {  // its contribution must exist too, beside what it pays (review 2026-12-06)
-        std::map<AssetId, Amount> held;
-        if (const auto it = need.find(f->address); it != need.end()) held = it->second;
-        for (const auto& m : f->contribution) {
-            auto& slot = held[AssetId::main(m.asset)];
-            const auto sum = slot.add(m.amount);
-            if (!sum) { error = "amount overflow"; return false; }
-            slot = *sum;
-        }
-        for (const auto& [x, amount] : held)
-            if (ledger_.owned(x, f->address) < amount) { error = f->address + ": contribution not held in asset " + x.str(); return false; }
-    }
-
     // Keys (the form check matched each to its address, so registering cannot fail).
     if (!b.public_key.empty() && !registerKey(b.signer, b.public_key, error)) throw std::logic_error("bank key: " + error);
     for (const auto& s : b.cosigners)
@@ -478,17 +469,17 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         Bank bank;
         bank.name = b.name;
         bank.registered = h;
-        for (const auto& f : b.founders) bank.owners.emplace_back(f.address, *moneySum(f.contribution));
+        for (const auto& f : b.founders) bank.owners.emplace_back(f.address, f.share);
         bank.roles = b.roles;
         // Fed shares (parameter 63, agreed 2026-12-01: 6% subscribed, half paid in): the paid-in half moves
-        // from the first operations address to the Fed fund now.
+        // from the operations addresses (in role order) to the Fed fund now.
         Amount capital;
         for (const auto& [o, x] : bank.owners) capital = *capital.add(x);
-        const Amount paid_in = reserveShare(capital, parameter(Param::FedSubscription) / 2);
-        Address operations;
+        Amount left = reserveShare(capital, parameter(Param::FedSubscription) / 2);
         for (const auto& r : b.roles)
-            if (r.role == BankRole::Operations) { operations = r.address; break; }
-        bank.fed_shares = moveMain(operations, fedFundAddress(), paid_in, item);  // it holds the capital
+            if (r.role == BankRole::Operations && left != Amount{})
+                left = *left.sub(moveMain(r.address, fedFundAddress(), left, item));  // they hold the capital: checked
+        bank.fed_shares = *reserveShare(capital, parameter(Param::FedSubscription) / 2).sub(left);
         banks_.banks.emplace(bank_id, std::move(bank));
         break;
     }
