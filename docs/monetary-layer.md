@@ -1209,7 +1209,9 @@ Code: `BankTx` in `next/include/primechain_next/model.hpp`, the table in `banks.
   address is refused.
 - **Redeem:** a customer turns in deposits and names any payee; a redemption is pending until settled,
   due within parameter 50 blocks.
-- **Settle:** an operations address pays a redemption, exactly its amount, to the payee.
+- **Settle:** an operations address pays a redemption, exactly its amount, to the payee. Since bank
+  drill fix 5 (2026-12-16) it names no money: the chain takes the amount from the bank's operations
+  addresses (in role order, arrested ones left out), so a redemption of any size is one transaction.
 - **Reserve:** an operations address moves primes into the reserve account.
 - **The deadline:** in the first block after a redemption's deadline the bank is frozen (no new
   deposits) and the reserve account pays the payee what it holds, oldest deadline first; what it does
@@ -1368,7 +1370,8 @@ discount window; deposit insurance stays after the testnet.
     16 open Fed loans. Rate: the discount rate below, fixed for the whole term at borrowing (owed =
     amount plus simple interest for the term). Open to a frozen bank. Loan ID = SHA3 over the signed
     borrow.
-  - **repay (8):** an operations address pays exactly what is owed to the fund; the pledges end.
+  - **repay (8):** an operations address pays exactly what is owed to the fund; the pledges end. As a
+    settlement (fix 5), it names no money: the chain takes it from the operations addresses.
   - **Pledged notes** cannot be endorsed; payments on them still go to the holder (the bank).
   - **Not repaid:** in the first block after the deadline the open pledged notes pass to the fund (their
     payments flow to it), what they still owe counts against the loan, and the bank is frozen while

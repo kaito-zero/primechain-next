@@ -1698,7 +1698,7 @@ void printBankTx(const BankTx& b, std::ostream& os) {
     }
     os << "  bank " << hex(b.bank) << "\n";
     if (b.kind == BankKind::Redeem) os << "  redeem " << primeText(b.amount) << " P of deposits, paid to " << b.payee << "\n";
-    if (b.kind == BankKind::Settle) os << "  pay redemption " << hex(b.redemption) << ": " << primeText(moneyTotal(b.money)) << " P\n";
+    if (b.kind == BankKind::Settle) os << "  pay redemption " << hex(b.redemption) << " from the bank's operations addresses\n";
     if (b.kind == BankKind::Reserve) os << "  move " << primeText(moneyTotal(b.money)) << " P into the reserve account\n";
     if (b.kind == BankKind::Release) os << "  take " << primeText(moneyTotal(b.money)) << " P out of the reserve account\n";
     if (b.kind == BankKind::Rate) os << "  set the deposit rate to " << rateText(b.rate) << " a year (a cut applies after parameter 61 blocks)\n";
@@ -1707,7 +1707,7 @@ void printBankTx(const BankTx& b, std::ostream& os) {
         for (const auto& n : b.notes) os << "    note " << hex(n) << "\n";
         os << "  loan ID will be " << hex(fedLoanId(b)) << "\n";
     }
-    if (b.kind == BankKind::Repay) os << "  repay Fed loan " << hex(b.loan) << ": " << primeText(moneyTotal(b.money)) << " P\n";
+    if (b.kind == BankKind::Repay) os << "  repay Fed loan " << hex(b.loan) << " from the bank's operations addresses\n";
     if (b.kind == BankKind::FxTrade) {
         if (b.side == kFxCustomerBuys)
             os << "  buy " << coinText(b.other_amount, b.currency) << " " << fxCurrencyName(b.currency) << " for "
@@ -1885,7 +1885,9 @@ int bankCommand(BankKind kind) {
         if (!r) { std::cerr << what << ": no pending redemption " << hex(b.redemption) << " at this bank\n"; return 1; }
         std::cout << "  owed to " << r->redemption.payee << ": " << primeText(r->redemption.amount) << " P, due by height "
                   << r->redemption.due << "\n";
-        if (!planMoney(*a, r->redemption.amount, fee, b.money, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        // Bank drill fix 5: the chain pays it from the bank's operations addresses; this wallet pays the fee.
+        std::vector<NoteMoney> none;
+        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Reserve: {
@@ -1932,7 +1934,8 @@ int bankCommand(BankKind kind) {
             if (e.id == b.loan) l = &e;
         if (!l) { std::cerr << what << ": no open Fed loan " << hex(b.loan) << " of this bank\n"; return 1; }
         std::cout << "  owed to the Fed: " << primeText(l->loan.owed) << " P, due by height " << l->loan.due << "\n";
-        if (!planMoney(*a, l->loan.owed, fee, b.money, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        std::vector<NoteMoney> none;  // fix 5: as a settlement
+        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Rate: {

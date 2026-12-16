@@ -156,7 +156,7 @@ The wallet should also tell "no samples yet" from a rate of 0.00%; today both pr
 - Founding rule (monetary-layer.md) built 2026-12-16: shares declared, capital checked at the operations
   addresses, Fed shares taken from them; tests pay the capital in by transfers first.
 - Fix 1 built 2026-12-16 (see "As built" under fix 1).
-- Fix 4 built 2026-12-16 (see "As built" under fix 4). It found fix 5, which is proposed below for review.
+- Fix 4 built 2026-12-16 (see "As built" under fix 4). It found fix 5, agreed and built the same day.
 
 ## Fix 4: tests with realistic holdings
 
@@ -186,7 +186,7 @@ the founding limit and fix 2. Proposed for every money test from now on.
   optional trailing field, so older wallets still read it). `wallet banks` prints "no samples yet",
   or the rate with "(median of N samples)"; the JSON has `interbank_samples`.
 
-## Fix 5 (proposed 2026-12-16): payments above about 32 P in one transaction
+## Fix 5 (agreed and built 2026-12-16): payments above about 32 P in one transaction
 
 **What fix 4 found.** A prime pays 1 P in all, so one asset never holds more than 1 P, and a mined
 holding is about 0.5 P or less. A money list carries at most 64 assets. So any transaction that pays
@@ -213,6 +213,15 @@ the ceiling, unless you want the same "amount only, the chain picks" form there 
 more transactions and the wallet, and is the bigger step.
 
 This changes what valid blocks contain, so it waits for the next testnet reset, like the other fixes.
+
+**As built (2026-12-16, approved the same day).** Settle and Repay carry no money list (one that
+does is refused when sent). At inclusion the bank's operations addresses, arrested ones left out,
+must hold the amount plus the fee together ("the operations addresses hold less than the
+redemption" / "... than the loan owes"); then the chain moves the amount from them in role order
+(`payFromOperations`, built on `moveMain`). The wallet's `bank-settle` and `fed-repay` plan only the
+fee. `next_banks_real` now settles a 40 P redemption (more than 64 holdings of 0.5 P) in one
+transaction and checks the refusal when the operations address holds 5 P against 9 P owed. Note
+prices, note payments, bids and FX trades keep their money lists and the ~32 P ceiling.
 
 ## Still open
 

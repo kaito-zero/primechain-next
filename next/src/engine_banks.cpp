@@ -110,11 +110,10 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
         if (b.redemption != Hash256{} || !b.money.empty()) { error = "a redemption carries no money"; return false; }
         break;
     case BankKind::Settle:
-        if (b.bank == Hash256{} || b.redemption == Hash256{} || b.money.empty()) {
-            error = "a settlement names the bank, the redemption and the money";
-            return false;
-        }
+        if (b.bank == Hash256{} || b.redemption == Hash256{}) { error = "a settlement names the bank and the redemption"; return false; }
         if (b.amount != Amount{} || !b.payee.empty()) { error = "a settlement pays the redemption's payee"; return false; }
+        // Bank drill fix 5: the chain takes the primes from the operations addresses, so no money list.
+        if (!b.money.empty()) { error = "a settlement carries no money: the chain pays from the operations addresses"; return false; }
         break;
     case BankKind::Reserve:
         if (b.bank == Hash256{} || b.money.empty()) { error = "a reserve move names the bank and the money"; return false; }
@@ -143,8 +142,10 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
         break;
     }
     case BankKind::Repay:
-        if (b.bank == Hash256{} || b.loan == Hash256{} || b.money.empty()) { error = "a repayment names the bank, the loan and the money"; return false; }
-        if (b.amount != Amount{} || !b.payee.empty() || b.redemption != Hash256{}) { error = "a repayment names only the loan and the money"; return false; }
+        if (b.bank == Hash256{} || b.loan == Hash256{}) { error = "a repayment names the bank and the loan"; return false; }
+        if (b.amount != Amount{} || !b.payee.empty() || b.redemption != Hash256{}) { error = "a repayment names only the loan"; return false; }
+        // Bank drill fix 5: as a settlement.
+        if (!b.money.empty()) { error = "a repayment carries no money: the chain pays from the operations addresses"; return false; }
         break;
     case BankKind::FxTrade: {
         if (b.bank == Hash256{} || !fxCurrencyKnown(b.currency) || (b.side != kFxCustomerBuys && b.side != kFxCustomerSells) ||
@@ -264,8 +265,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         if (!isOperations(b.bank, b.signer)) { error = "only an operations address of the bank settles"; return false; }
         const auto it = banks_.redemptions.find(b.redemption);
         if (it == banks_.redemptions.end() || it->second.bank != b.bank) { error = "unknown or paid redemption"; return false; }
-        if (*moneySum(b.money) != it->second.amount) { error = "a settlement pays exactly what is owed"; return false; }
-        payments.push_back({b.signer, it->second.payee, b.money});
+        if (!operationsCover(b.bank, it->second.amount, b.fee)) { error = "the operations addresses hold less than the redemption"; return false; }
         break;
     }
     case BankKind::Reserve:
@@ -349,8 +349,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         if (!isOperations(b.bank, b.signer)) { error = "only an operations address of the bank repays the Fed"; return false; }
         const auto it = banks_.loans.find(b.loan);
         if (it == banks_.loans.end() || it->second.bank != b.bank) { error = "unknown or repaid loan"; return false; }
-        if (*moneySum(b.money) != it->second.owed) { error = "a repayment pays exactly what is owed"; return false; }
-        payments.push_back({b.signer, fedFundAddress(), b.money});
+        if (!operationsCover(b.bank, it->second.owed, b.fee)) { error = "the operations addresses hold less than the loan owes"; return false; }
         break;
     }
     case BankKind::FxTrade: {
@@ -492,6 +491,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         break;
     }
     case BankKind::Repay:
+        payFromOperations(b.bank, fedFundAddress(), banks_.loans.at(b.loan).owed, item);  // checked: they hold it
         banks_.loans.erase(b.loan);
         unfreezeIfClear(b.bank);
         break;
@@ -507,10 +507,13 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         banks_.redemptions.emplace(redemptionId(b), Redemption{b.bank, b.signer, b.payee, b.amount, h + parameter(Param::RedeemDeadline)});
         break;
     }
-    case BankKind::Settle:
+    case BankKind::Settle: {
+        const Redemption& r = banks_.redemptions.at(b.redemption);
+        payFromOperations(b.bank, r.payee, r.amount, item);  // checked: they hold it
         banks_.redemptions.erase(b.redemption);
         unfreezeIfClear(b.bank);
         break;
+    }
     case BankKind::Reserve: {
         reserve_moved_.insert(b.bank);  // the deadline step retries this bank's overdue redemptions now
         Bank& bank = banks_.banks.at(b.bank);
@@ -644,6 +647,25 @@ Amount Engine::mainHeld(const Address& a) const {
 }
 
 Amount Engine::reserveHeld(const Hash256& bank) const { return mainHeld(reserveAddress(bank)); }
+
+// Bank drill fix 5 (agreed 2026-12-16): settlements and Fed repayments name no money; the chain takes
+// the primes from the bank's operations addresses in role order, as for the Fed shares at founding.
+// Arrested addresses neither count nor pay. The signer, an operations address, pays the fee first.
+bool Engine::operationsCover(const Hash256& bank, const Amount& amount, const Amount& fee) const {
+    Amount held;
+    for (const auto& r : banks_.banks.at(bank).roles)
+        if (r.role == BankRole::Operations && !arrested(r.address)) held = *held.add(mainHeld(r.address));
+    const auto need = amount.add(fee);
+    return need && !(held < *need);
+}
+
+void Engine::payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item) {
+    Amount left = amount;
+    for (const auto& r : banks_.banks.at(bank).roles)
+        if (r.role == BankRole::Operations && !arrested(r.address) && left != Amount{})
+            left = *left.sub(moveMain(r.address, to, left, item));
+    if (left != Amount{}) throw std::logic_error("the operations addresses held less than checked");
+}
 
 Amount Engine::reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const {
     const auto base = bankDeposits(banks_.banks.at(bank)).add(owed_redemptions);

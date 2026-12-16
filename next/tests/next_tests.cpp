@@ -2172,21 +2172,27 @@ void banksTests() {
     const Hash256 rid = redemptionId(redeem);
     require(e.banks().redemptions.count(rid) && e.banks().banks.at(id).deposits.at(C1.address) == Amount(300),
             "the redemption is pending; 300u of deposits left");
-    const Amount c2_before = e.balance(C2.address, a);
+    const Amount c2_before = e.mainBalance(C2.address);
     BankTx settle = makeBank(e, O, BankKind::Settle, 1, a);
     settle.bank = id;
     settle.redemption = rid;
-    settle.money = {{a, Amount(199)}};
+    settle.money = {{a, Amount(200)}};
+    signBank(e, settle, O, everyone);
+    require(!e.submitBank(settle, error) && error == "a settlement carries no money: the chain pays from the operations addresses",
+            "bank drill fix 5: a settlement names no money: " + error);
+    settle.money.clear();
+    settle.redemption[0] ^= 1;  // no such redemption
     signBank(e, settle, O, everyone);
     require(e.submitBank(settle, error), "form ok");
     mineOne(e, miners);
-    require(e.banks().redemptions.count(rid) && e.nonce(O.address) == 1, "a settlement pays exactly what is owed (refused, fix 1)");
+    require(e.banks().redemptions.count(rid) && e.nonce(O.address) == 1, "an unknown redemption is refused (fix 1: the nonce is used)");
     settle.nonce = 2;
-    settle.money = {{a, Amount(200)}};
+    settle.redemption = rid;
     signBank(e, settle, O, everyone);
     require(e.submitBank(settle, error), "settle: " + error);
     mineOne(e, miners);
-    require(!e.banks().redemptions.count(rid) && e.balance(C2.address, a) == *c2_before.add(Amount(200)), "C2 was paid 200u");
+    require(!e.banks().redemptions.count(rid) && e.mainBalance(C2.address) == *c2_before.add(Amount(200)),
+            "the chain paid C2 200u from the operations address");
 
     // 5. Reserve: O moves 150u into the reserve account; only the chain pays out of it.
     BankTx reserve = makeBank(e, O, BankKind::Reserve, 3, a);
@@ -2299,7 +2305,6 @@ void banksTests() {
     settle = makeBank(e, O, BankKind::Settle, ++o_nonce, a);
     settle.bank = id;
     settle.redemption = lid;
-    settle.money = {{a, Amount(220)}};
     signBank(e, settle, O, everyone);
     require(e.submitBank(settle, error), "settle: " + error);
     mineOne(e, miners);
@@ -2415,7 +2420,6 @@ void banksTests() {
         BankTx pay = makeBank(e, O, BankKind::Settle, ++o_nonce, big);
         pay.bank = id;
         pay.redemption = run_id;
-        pay.money = {{big, rest}};
         signBank(e, pay, O, everyone);
         require(e.submitBank(pay, error), "settle: " + error);
         mineOne(e, miners);  // the transfer applies before the bank transactions of the same block
@@ -2559,7 +2563,6 @@ void banksTests() {
     BankTx repay = makeBank(e, O, BankKind::Repay, ++o_nonce, big);
     repay.bank = id;
     repay.loan = lid1;
-    repay.money = {{big, owed1}};
     signBank(e, repay, O, everyone);
     require(e.submitBank(repay, error), "repay: " + error);
     mineOne(e, miners);
@@ -3216,10 +3219,11 @@ void banksRealTests() {
     send(C1, D.address, ps(50));
     require(e.banks().banks.at(id).deposits.at(C1.address) == ps(50), "50 P of deposits");
 
-    // 3. Redeem 20 P to C2; O settles from its holdings, which takes more than 16 assets.
+    // 3. Redeem 40 P to C2, above the ~32 P one money list carries: the chain pays it from the operations
+    // address (bank drill fix 5).
     BankTx redeem = makeBank(e, C1, BankKind::Redeem, e.nonce(C1.address) + 1, feeAsset(C1.address, {}));
     redeem.bank = id;
-    redeem.amount = ps(20);
+    redeem.amount = ps(40);
     redeem.payee = C2.address;
     signBank(e, redeem, C1, everyone);
     require(e.submitBank(redeem, error), "redeem: " + error);
@@ -3230,13 +3234,12 @@ void banksRealTests() {
         BankTx settle = makeBank(e, O, BankKind::Settle, e.nonce(O.address) + 1, Integer(2));
         settle.bank = id;
         settle.redemption = rid;
-        settle.money = gather(O.address, ps(20), kMaxNoteMoney, nullptr);
-        settle.fee_asset = feeAsset(O.address, settle.money);
-        require(sum(settle.money) == ps(20) && settle.money.size() > 16, "20 P from " + std::to_string(settle.money.size()) + " assets");
+        settle.fee_asset = feeAsset(O.address, {});
+        require(gather(O.address, ps(40), kMaxNoteMoney, nullptr).size() == kMaxNoteMoney, "40 P is more than 64 holdings of 0.5 P");
         signBank(e, settle, O, everyone);
         require(e.submitBank(settle, error), "settle: " + error);
         mineOne(e, miners);
-        require(!e.banks().redemptions.count(rid) && e.mainBalance(C2.address) == ps(20), "C2 was paid 20 P");
+        require(!e.banks().redemptions.count(rid) && e.mainBalance(C2.address) == ps(40), "C2 was paid 40 P");
     }
 
     // 4. FX at parameter 74 (10 P). The bank buys 0.1 BTC from C1 for 10 P: the first price sample.
@@ -3290,7 +3293,27 @@ void banksRealTests() {
     require(!e.banks().fx_locks.count(t1) && e.mainBalance(fxEscrowAddress()) == Amount{} && e.mainBalance(O.address) == *o_before.add(ps(10)),
             "undisputed: the 10 P went to the bank");
     require(e.banks().fx_prices.at(kFxBtc).size() == 2 && fxPrice(e.banks(), kFxBtc) == ps(100), "the settled buy is the second sample");
-    std::cout << "banks_real: founding at 1,000 P, a 50 P deposit, a 20 P settlement, FX at 10 P (price, lock, fill, release) "
+    // 5. Fix 5: a settlement the operations addresses cannot cover is refused at inclusion, with its reason.
+    {
+        BankTx more = makeBank(e, C1, BankKind::Redeem, e.nonce(C1.address) + 1, feeAsset(C1.address, {}));
+        more.bank = id;
+        more.amount = ps(9);
+        more.payee = C2.address;
+        signBank(e, more, C1, everyone);
+        require(e.submitBank(more, error), "redeem: " + error);
+        mineOne(e, miners);
+        send(O, F1.address, *e.mainBalance(O.address).sub(ps(5)));  // O keeps 5 P
+        BankTx settle = makeBank(e, O, BankKind::Settle, e.nonce(O.address) + 1, feeAsset(O.address, {}));
+        settle.bank = id;
+        settle.redemption = redemptionId(more);
+        signBank(e, settle, O, everyone);
+        require(e.submitBank(settle, error), "form ok: " + error);
+        mineOne(e, miners);
+        require(e.banks().redemptions.count(redemptionId(more)) && e.lastRefusals().size() == 1 &&
+                    e.lastRefusals()[0].second == "the operations addresses hold less than the redemption",
+                "9 P owed, 5 P held: refused at inclusion");
+    }
+    std::cout << "banks_real: founding at 1,000 P, a 50 P deposit, a 40 P settlement, FX at 10 P (price, lock, fill, release) "
                  "from mined holdings ok in "
               << seconds() - t0 << " s\n";
 }

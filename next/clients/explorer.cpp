@@ -462,12 +462,12 @@ int block() {
             std::cout << ": capital " << primeText(money) << " P from " << t.founders.size() << " founder(s)";
         }
         if (t.kind == BankKind::Redeem) std::cout << ": redeem " << primeText(t.amount) << " P to " << t.payee;
-        if (t.kind == BankKind::Settle) std::cout << ": paid " << primeText(money) << " P";
+        if (t.kind == BankKind::Settle) std::cout << ": pays redemption " << hex(t.redemption).substr(0, 16) << " from the operations addresses";
         if (t.kind == BankKind::Reserve) std::cout << ": " << primeText(money) << " P to the reserve";
         if (t.kind == BankKind::Release) std::cout << ": " << primeText(money) << " P out of the reserve";
         if (t.kind == BankKind::Rate) std::cout << ": deposit rate " << t.rate << " basis points a year";
         if (t.kind == BankKind::Borrow) std::cout << ": borrow " << primeText(t.amount) << " P from the Fed against " << t.notes.size() << " note(s)";
-        if (t.kind == BankKind::Repay) std::cout << ": repay " << primeText(money) << " P to the Fed";
+        if (t.kind == BankKind::Repay) std::cout << ": repays Fed loan " << hex(t.loan).substr(0, 16) << " from the operations addresses";
         if (t.kind == BankKind::FxTrade) {  // the public price history: real trades, with the price they imply
             u128 scale = 1;
             for (std::uint64_t i = 0; i < fxDecimals(t.currency); ++i) scale *= 10;

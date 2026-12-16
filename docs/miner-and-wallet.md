@@ -136,11 +136,11 @@ The explorer shows one note with `note ID` and lists notes in `block H --full`.
 | `tx HASH` | included, or refused at height H with the reason (a refused transaction paid its fee and used its nonce, nothing else) |
 | `transfer --to DEPOSIT_ADDRESS ...` | deposit at an active bank (main-chain primes) |
 | `bank-redeem --bank ID --amount X [--to PAYEE]` | turn in deposits; the bank pays PAYEE within parameter 50 blocks |
-| `bank-settle --bank ID --redemption ID --query PATH` | (operations key) pay a redemption |
+| `bank-settle --bank ID --redemption ID --query PATH` | (operations key) pay a redemption; the chain takes it from the bank's operations addresses |
 | `bank-reserve --bank ID --amount X` | (operations key) move primes into the reserve account |
 | `bank-release --bank ID --amount X` | (operations key) take primes out of the reserve account, while not frozen and down to parameter 62 of the deposits |
 | `fed-borrow --bank ID --notes ID[,ID] --amount X` | (operations key) borrow from the Fed fund against notes the address holds (the discount window) |
-| `fed-repay --bank ID --loan ID --query PATH` | (operations key) repay a Fed loan, exactly what is owed |
+| `fed-repay --bank ID --loan ID --query PATH` | (operations key) repay a Fed loan, exactly what is owed, taken by the chain from the operations addresses |
 | `fx-quote --bank ID --currency BTC\|USDT --side buy\|sell --primes X --amount N --until HEIGHT --out FILE` | (operations key) sign a quote for a customer; no connection needed |
 | `fx-buy --query PATH --quote FILE` | (customer) checks the quote is signed by an operations address of the bank, then locks the quoted primes; the bank pays the currency and fills |
 | `fx-pay --quote FILE --to ADDR --other-tx TXID` | (operations key) pay primes for currency the customer sent |

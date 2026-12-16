@@ -452,6 +452,10 @@ private:
     // Moves up to `amount` of main-chain primes from `from` to `to`, asset by asset (in asset order, from
     // its holdings); returns what moved.
     Amount moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item);
+    // Bank drill fix 5: whether the bank's operations addresses (not arrested) hold amount + fee together,
+    // and the move of `amount` from them, in role order, to `to` (settlements, Fed repayments).
+    bool operationsCover(const Hash256& bank, const Amount& amount, const Amount& fee) const;
+    void payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item);
     Amount reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const;  // rho of deposits plus unpaid redemptions
     void defaultFedLoans();           // part 2, in bankStep: Fed loans past their deadline
     void bankStep();                  // part 2, after settleOverdueRedemptions: activation, rates, interest
