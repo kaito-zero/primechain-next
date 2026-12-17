@@ -123,6 +123,8 @@ const std::vector<ParamSpec> kSpecs = {
     {Param::FxMinSample, "smallest FX trade for the valuation price (micro-units)", 1, u128(1) << 100, 10000000},
     {Param::FxCapBtc, "open BTC position before any price (satoshi)", 0, u128(1) << 63, 100000000},
     {Param::FxCapUsdt, "open USDT position before any price (micro-USDT)", 0, u128(1) << 63, 100000000000ULL},
+    {Param::FedMinInterest, "interest of a Fed loan, at least (blocks)", 0, 10000000, 11520},  // a day
+    {Param::MinBlockIntervalMs, "minimum block interval (ms)", 0, 3600000, 0},
 };
 
 u128 at(const ParameterValues& v, Param id) { return v.at(static_cast<std::uint32_t>(id)); }
@@ -172,6 +174,19 @@ std::string checkParameters(const ParameterValues& values) {
     // can never make a gap impossible to close.
     if (at(values, Param::RangesPerBlock) * at(values, Param::MaxRangeComposites) < (u128(1) << 17))
         return "ranges per block times composites per range below 131,072";
+    // Bank drill 2026-12-15, fix 2: every minimum in P must be reachable with mined holdings of about
+    // 0.5 P per prime within the asset limit of its transaction (minimum <= limit x 0.5 P). Founding
+    // capital ([83]) is paid in by transfers beforehand, so no single transaction carries it.
+    {
+        constexpr u128 kHolding = 500000;  // about one finder's share of a prime, in micro-units
+        const u128 list = u128(kMaxNoteMoney) * kHolding;
+        if (at(values, Param::FxMinSample) > list)
+            return "parameter 88 (smallest FX trade for the price) above 64 assets of 0.5 P";
+        if (at(values, Param::MinFedLoan) > list)  // a repayment pays the whole loan in at most 64 assets
+            return "parameter 49 (smallest Fed loan) above 64 assets of 0.5 P";
+        if (at(values, Param::RingDeposit) + at(values, Param::MinFee) > kHolding)  // one asset pays both
+            return "ring deposit plus minimum fee above one asset of 0.5 P";
+    }
     return {};
 }
 
