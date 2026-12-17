@@ -12,6 +12,7 @@
 #include "primechain_next/parameters.hpp"
 #include "primechain_next/registry.hpp"
 #include "primechain_next/store.hpp"
+#include <array>
 
 #include <functional>
 #include <map>
@@ -80,6 +81,12 @@ struct Genesis {
     std::vector<ValidatorRecord> validators;
 };
 
+
+// Admission to the waiting lists (memory audit 2026-12-17): local policy of each validator.
+constexpr std::size_t kMaxWaitingPerSender = 16;
+constexpr std::uint64_t kMaxNonceAhead = 16;
+constexpr std::size_t kMaxWaitingBytes = 32u << 20;
+constexpr std::uint64_t kMaxWaitingBlocks = 1000;
 
 class Engine {
 public:
@@ -515,6 +522,18 @@ private:
     std::vector<PrimeSubmission> pending_primes_;
     std::vector<GovernanceTx> pending_governance_;
     MempoolDrops drops_;  // A3.2 N3 (F9), statistics
+    // Admission to the waiting lists (memory audit 2026-12-17; the validators' own policy, not a block rule):
+    // per sender at most kMaxWaitingPerSender items and nonces at most kMaxNonceAhead past the chain's; per
+    // list at most kMaxWaitingBytes; an item still waiting after kMaxWaitingBlocks is dropped. Rebuilt after
+    // every block from the lists themselves (rebuildWaiting).
+    enum WaitingList : std::size_t { kWaitTransfers, kWaitGovernance, kWaitCommits, kWaitPayees, kWaitNotes, kWaitBanks, kWaitLists };
+    std::map<Hash256, std::uint64_t> waiting_since_;      // item hash -> the height when it arrived
+    std::map<std::string, std::size_t> waiting_by_;       // sender (or "key:" + a governance signer) -> items waiting
+    std::array<std::size_t, kWaitLists> waiting_bytes_{}; // encoded bytes per list
+    bool admitWaiting(WaitingList list, const std::string& who, std::optional<std::uint64_t> nonce, const Bytes& encoded,
+                      std::string& error);
+    void rebuildWaiting();
+    bool canPay(const Address& who, const Integer& asset, const Amount& amount) const;
     std::vector<GovernanceTx> included_governance_;
     struct Tally {
         GovernanceProposal proposal;

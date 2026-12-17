@@ -278,6 +278,15 @@ list in under a minute. This does not change any block; it is the validators' ow
 3. Each list also has a byte limit (32 MB), besides the 10,000 items.
 4. A transaction still waiting after 1,000 blocks is dropped.
 
+**Built (2026-12-17):** as proposed, in `Engine::admitWaiting` and `Engine::rebuildWaiting`
+(constants `kMaxWaitingPerSender`, `kMaxNonceAhead`, `kMaxWaitingBytes`, `kMaxWaitingBlocks` in engine.hpp).
+Ring commits must hold the deposit and fee; a ring payee change counts against the current payee. A governance
+vote waits only if it is signed by an active validator, and votes have only the byte limit (a validator may vote
+many parameters at once). What follows from it: coins received in a block can be spent from the next block on,
+not in the same one (a wallet waits for inclusion, as it already does). If a vote set the minimum fee (parameter
+MinFee) and the ring deposit to 0, notes, bank transactions and commits from empty addresses could wait again
+(at most 16 per address, 32 MB per list).
+
 With the fix the waiting lists hold at most ~5 x 32 MB; with the connections above the worst case is about
 500 MB on top of the validator's ~150 MB and the pages it can give back: under the 1,200 MB cap.
 

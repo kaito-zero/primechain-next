@@ -143,7 +143,8 @@ RingReveal makeReveal(std::uint64_t height, std::uint64_t index, const Secret& s
 }
 void commit(Engine& e, const RingCommit& c) {
     std::string error;
-    require(e.submitRingCommit(c, error), "commit submitted: " + error);
+    const bool ok = e.submitRingCommit(c, error);
+    require(ok, "commit submitted: " + error);
 }
 void reveal(Engine& e, const RingReveal& v) {
     std::string error;
@@ -468,7 +469,11 @@ void ruleTests() {
             closeNext(f, A, A);
             const Secret sx{salt(44), kMinus43};
             const Integer fa = fundedAsset(f, A, Amount(1));  // a prime A holds (2 and 3 have no holders)
-            commit(f, makeCommit(f, N, sx, fa, Amount{}));
+            {   // memory audit 2026-12-17: refused on arrival, so it never waits
+                std::string why;
+                const bool ok = f.submitRingCommit(makeCommit(f, N, sx, fa, Amount{}), why);
+                require(!ok && why.find("insufficient balance") != std::string::npos, "fee: a commit by an address with nothing is refused: " + why);
+            }
             Block b = closeNext(f, A, A);
             require(b.ring_commits.empty() && f.nonce(N.address) == 0, "fee: a commit by an address with nothing is not included");
             const Amount before = f.assets().pool(AssetId::main(fa));
@@ -518,12 +523,16 @@ void ruleTests() {
         require(low.rings().commits().empty(), "all settled");
         require(Engine::replay(low.policy(), Genesis{}, low.blocks(), low.ringBatches(), error).has_value(), "replays: " + error);
     }
-    // 4. Insufficient funds for the deposit: accepted for the queue, not included.
+    // 4. Insufficient funds for the deposit: refused on arrival (memory audit 2026-12-17), not included.
     {
         World w;
         Engine& e = w.e;
         const RingCommit c = makeCommit(e, w.N, kSecretA, w.a_asset);
-        commit(e, c);
+        {
+            std::string why;
+            const bool ok = e.submitRingCommit(c, why);
+            require(!ok && why == "insufficient balance for the deposit and fee", "no deposit, no waiting: " + why);
+        }
         Block b = w.next();
         require(b.ring_commits.empty() && e.nonce(w.N.address) == 0 && e.rings().commits().empty(), "not included without the deposit");
         // A deposit other than the parameter is refused as well: A can pay the fee, so it is included as refused

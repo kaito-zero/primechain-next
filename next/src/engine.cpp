@@ -415,8 +415,87 @@ bool Engine::submitTransfer(const Transfer& t, std::string& error) {
     if (!checkTransferForm(t, error)) return false;
     if (t.nonce <= nonce(t.sender)) { error = "nonce already used"; return false; }
     if (arrested(t.sender)) { error = arrestText(t.sender); return false; }
+    for (const auto& in : t.inputs)  // memory audit 2026-12-17: only what the sender holds now waits
+        if (ledger_.owned(AssetId{in.ring, in.asset, in.index}, t.sender) < in.amount) {
+            error = "the sender does not hold the inputs (asset " + AssetId{in.ring, in.asset, in.index}.str() + ")";
+            return false;
+        }
+    if (!admitWaiting(kWaitTransfers, t.sender, t.nonce, encode(t), error)) return false;
     pending_transfers_.push_back(t);
     return true;
+}
+
+namespace {
+std::string govKey(const Bytes& key) {  // a governance signer in waiting_by_ (not an address: "key:" and the raw hash)
+    const Hash256 h = sha3(key);
+    return "key:" + std::string(h.begin(), h.end());
+}
+}  // namespace
+
+bool Engine::canPay(const Address& who, const Integer& asset, const Amount& amount) const {
+    return !(ledger_.owned(AssetId::main(asset), who) < amount);
+}
+
+bool Engine::admitWaiting(WaitingList list, const std::string& who, std::optional<std::uint64_t> n, const Bytes& encoded,
+                          std::string& error) {
+    if (waiting_bytes_[list] + encoded.size() > kMaxWaitingBytes) {
+        error = "busy: the mempool holds the most bytes allowed for this kind (32 MB)";
+        return false;
+    }
+    if (n && *n > nonce(who) + kMaxNonceAhead) {
+        error = "nonce too far ahead: at most " + std::to_string(kMaxNonceAhead) + " past the chain's (" + std::to_string(nonce(who)) + ")";
+        return false;
+    }
+    // Votes come only from active validators (checked before), who may vote many parameters in one block.
+    if (const auto it = waiting_by_.find(who); list != kWaitGovernance && it != waiting_by_.end() && it->second >= kMaxWaitingPerSender) {
+        error = "busy: " + std::to_string(kMaxWaitingPerSender) + " transactions of this sender are waiting already";
+        return false;
+    }
+    const Hash256 h = sha3(encoded);
+    if (!waiting_since_.emplace(h, height_).second) { error = "already waiting"; return false; }
+    ++waiting_by_[who];
+    waiting_bytes_[list] += encoded.size();
+    return true;
+}
+
+// After every block: items waiting longer than kMaxWaitingBlocks, or whose fee can no longer be paid, are
+// dropped; then the counts, bytes and arrival heights are rebuilt from what is left.
+void Engine::rebuildWaiting() {
+    std::map<Hash256, std::uint64_t> since;
+    std::map<std::string, std::size_t> by;
+    std::array<std::size_t, kWaitLists> bytes{};
+    const Amount min_fee = Amount::fromRaw(parameter(Param::MinFee));
+    auto sweep = [&](auto& list, WaitingList which, std::uint64_t& dropped, auto who, auto pays) {
+        std::erase_if(list, [&](const auto& item) {
+            const Bytes enc = encode(item);
+            const Hash256 h = sha3(enc);
+            const auto it = waiting_since_.find(h);
+            const std::uint64_t at = it == waiting_since_.end() ? height_ : it->second;
+            if (height_ > at + kMaxWaitingBlocks || !pays(item) || !since.emplace(h, at).second) {
+                ++dropped;
+                return true;
+            }
+            ++by[who(item)];
+            bytes[which] += enc.size();
+            return false;
+        });
+    };
+    sweep(pending_transfers_, kWaitTransfers, drops_.transfers, [](const Transfer& t) { return t.sender; },
+          [&](const Transfer& t) { return !(ledger_.owned(AssetId{t.fee_ring, t.fee_asset, t.fee_index}, t.sender) < t.fee); });
+    sweep(pending_governance_, kWaitGovernance, drops_.governance, [](const GovernanceTx& g) { return govKey(g.signer_key); },
+          [](const GovernanceTx&) { return true; });
+    sweep(pending_ring_commits_, kWaitCommits, drops_.ring_commits, [](const RingCommit& c) { return c.discoverer; },
+          [&](const RingCommit& c) { const auto cost = c.deposit.add(min_fee); return cost && canPay(c.discoverer, c.deposit_asset, *cost); });
+    sweep(pending_ring_payees_, kWaitPayees, drops_.ring_payees,
+          [&](const RingPayee& p) { const RingEntry* r = registry_.ring(p.ring); return r ? r->payees.back().second : Address{}; },
+          [](const RingPayee&) { return true; });
+    sweep(pending_notes_, kWaitNotes, drops_.notes, [](const NoteTx& n) { return n.signer; },
+          [&](const NoteTx& n) { return canPay(n.signer, n.fee_asset, n.fee); });
+    sweep(pending_banks_, kWaitBanks, drops_.banks, [](const BankTx& b) { return b.signer; },
+          [&](const BankTx& b) { return canPay(b.signer, b.fee_asset, b.fee); });
+    waiting_since_ = std::move(since);
+    waiting_by_ = std::move(by);
+    waiting_bytes_ = bytes;
 }
 
 bool Engine::applyTransfer(const Transfer& t, std::string& error) {
@@ -508,6 +587,14 @@ bool Engine::submitGovernance(const GovernanceTx& tx, std::string& error) {
         return false;
     }
     if (!checkGovernanceForm(tx, error)) return false;
+    if (tx.kind == GovernanceTxKind::Vote) {  // memory audit 2026-12-17: only active validators' votes wait
+        const Hash256 voter = sha3(tx.signer_key);
+        if (std::none_of(validators_.begin(), validators_.end(), [&](const ValidatorRecord& v) { return sha3(v.consensus_key) == voter; })) {
+            error = "governance: voter is not an active validator";
+            return false;
+        }
+    }
+    if (!admitWaiting(kWaitGovernance, govKey(tx.signer_key), std::nullopt, encode(tx), error)) return false;
     pending_governance_.push_back(tx);
     return true;
 }
@@ -720,6 +807,7 @@ std::optional<Block> Engine::closeBlock(const PrimeSubmission& prime, std::strin
     candidates.banks = std::move(pending_banks_);
     pending_banks_.clear();
     auto block = closeAccepted(accepted, candidates, /*strict=*/false, error);
+    rebuildWaiting();
     std::erase_if(pending_ring_reveals_, [&](const RingReveal& v) {
         std::string ignored;
         return !matchReveal(v, height_ + 1, ignored);
@@ -1910,6 +1998,7 @@ std::optional<Block> Engine::applyDecidedPrime(const PrimeSubmission& prime, con
         std::string ignored;
         return !matchReveal(v, height_ + 1, ignored);
     });
+    rebuildWaiting();
     pending_primes_.clear();
     return block;
 }

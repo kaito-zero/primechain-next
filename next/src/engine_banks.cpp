@@ -208,6 +208,8 @@ bool Engine::submitBank(const BankTx& b, std::string& error) {
     if (!checkBankForm(b, error)) return false;
     if (b.nonce <= nonce(b.signer)) { error = "nonce already used"; return false; }
     if (arrested(b.signer)) { error = arrestText(b.signer); return false; }
+    if (!canPay(b.signer, b.fee_asset, b.fee)) { error = "the fee holding cannot pay the fee"; return false; }
+    if (!admitWaiting(kWaitBanks, b.signer, b.nonce, encode(b), error)) return false;
     pending_banks_.push_back(b);
     return true;
 }

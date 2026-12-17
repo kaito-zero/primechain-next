@@ -478,6 +478,68 @@ Integer assetWith(const Engine& e, const Miner& who, std::uint64_t min) {
 
 void mineOne(Engine& e, const std::vector<Miner>& miners) { mineTo(e, nextPrime(e.chainFrontier().get_ui()), miners); }
 
+// One block as validators close it (buildPrimeContents, applyDecidedPrime): what is left out keeps waiting.
+void mineDecided(Engine& e, const std::vector<Miner>& miners) {
+    const auto p = nextPrime(e.chainFrontier().get_ui());
+    submit(e, makeRange(e, miners[0], e.chainFrontier().get_ui() + 1, p - 1));
+    while (e.decideNextRange()) {}
+    std::string error;
+    const PrimeSubmission prime = makePrime(e, miners[1], e.acceptedFrontier().get_ui() + 1);
+    const auto contents = e.buildPrimeContents(prime, error);
+    require(contents && e.applyDecidedPrime(prime, *contents, error).has_value(), "decided prime: " + error);
+}
+
+// Memory audit 2026-12-17: who may wait, how many, how far ahead, how long.
+void admissionTests() {
+    Policy policy;
+    policy.epoch_length = 100000;
+    const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
+    Engine e(policy);
+    mineTo(e, 200, miners);
+    const Miner& A = miners[0];
+    const Miner nobody = newMiner();
+    const Integer asset = assetWith(e, A, 100000);
+    std::string error;
+    auto to = [&](std::uint64_t nonce, const Miner* from = nullptr) {
+        return makeTransfer(e, from ? *from : miners[0], {{asset, Amount(2)}}, {{asset, Amount(1), nobody.address}}, asset, 1, nonce);
+    };
+    // 1. A sender with nothing cannot make anything wait.
+    require(!e.submitTransfer(to(1, &nobody), error) && error.find("does not hold the inputs") != std::string::npos,
+            "no coins, no waiting: " + error);
+    // 2. Nonces at most 16 past the chain's.
+    require(!e.submitTransfer(to(17), error) && error.find("too far ahead") != std::string::npos, "nonce 17 refused: " + error);
+    require(e.submitTransfer(to(16), error), "nonce 16 waits: " + error);
+    // 3. At most 16 waiting per sender (two signings of one nonce are two items); the same item twice is refused.
+    const Transfer second = to(15);
+    for (std::uint64_t n = 2; n <= 15; ++n) require(e.submitTransfer(to(n), error), "waiting " + std::to_string(n) + ": " + error);
+    require(e.submitTransfer(to(15), error), "another signing of nonce 15 is another item: " + error);
+    require(e.pendingTransferCount() == 16, "16 waiting, with a gap at nonce 1");
+    require(!e.submitTransfer(to(1), error) && error.find("are waiting already") != std::string::npos, "a 17th is refused: " + error);
+    require(!e.submitTransfer(second, error), "and nothing more from this sender");
+    // 4. They wait for nonce 1 (the gap), but not for ever: dropped after 1,000 blocks; then the sender is free.
+    mineDecided(e, miners);
+    require(e.pendingTransferCount() == 16, "still waiting after a block: " + std::to_string(e.pendingTransferCount()));
+    require(!e.submitTransfer(to(1), error), "still full after a block");
+    const std::uint64_t start = e.height();
+    while (e.height() <= start + kMaxWaitingBlocks) mineDecided(e, miners);
+    require(e.pendingTransferCount() == 0, "dropped after 1,000 blocks");
+    require(e.submitTransfer(to(1), error), "the sender may send again: " + error);
+    mineDecided(e, miners);
+    require(e.nonce(A.address) == 1 && e.pendingTransferCount() == 0, "and it is included");
+    // 5. Governance: only an active validator's vote waits (this engine has none).
+    GovernanceTx g;
+    g.kind = GovernanceTxKind::Vote;
+    g.proposal.network_id = e.policy().network_id;
+    g.proposal.kind = GovernanceKind::ParamChange;
+    g.proposal.changes.push_back({static_cast<std::uint32_t>(Param::MinFee), 1, 2});
+    g.proposal.expiry_height = e.height() + 100;
+    g.proposal.sequence = 1;
+    g.signer_key = A.key.public_key;
+    g.signature = sign(A, governanceSigningPayload(g));
+    require(!e.submitGovernance(g, error) && error.find("not an active validator") != std::string::npos, "a stranger's vote: " + error);
+    std::cout << "  admission: no coins refused, 16 ahead at most, 16 per sender, dropped after 1,000 blocks, strangers' votes refused\n";
+}
+
 void transferTests() {
     Policy policy;
     policy.max_outputs = 8;
@@ -538,40 +600,50 @@ void transferTests() {
         u.signature = sign(X, transferSigningPayload(u));
         require(!e.submitTransfer(u, error), "unknown sender without key rejected");
     }
-    // At inclusion (both pass submission checks): a nonce gap waits (left out); an overspend with the next
-    // nonce is included as refused (bank drill fix 1): it pays its fee and uses its nonce, nothing else.
+    // At inclusion (all pass submission checks): a nonce gap waits (left out); a second transfer spending the
+    // coins the first one spends is included as refused (bank drill fix 1): it pays its fee and uses its nonce.
+    // (An overspend of coins the sender never held is refused on arrival: memory audit 2026-12-17.)
     const Transfer gap = makeTransfer(e, A, {{asset, Amount(2)}}, {{asset, Amount(1), receivers[1].address}}, asset, 1, 3);
     const Miner& B = miners[1];
-    const Integer b_asset = assetWith(e, B, 1);
-    const Transfer overspend = makeTransfer(e, B, {{b_asset, *e.balance(B.address, b_asset).add(Amount(1))}},
-                                            {{b_asset, e.balance(B.address, b_asset), A.address}}, b_asset, 1, 1);
-    require(e.submitTransfer(gap, error) && e.submitTransfer(overspend, error) && e.submitTransfer(t, error),
+    const Integer b_asset = assetWith(e, B, 2);
+    Integer b_fee = b_asset;
+    for (std::uint64_t p = 5; p <= e.chainFrontier().get_ui(); p = nextPrime(p))
+        if (Integer(p) != b_asset && !(e.balance(B.address, p) < Amount(1))) { b_fee = p; break; }
+    require(b_fee != b_asset, "B holds a second asset for the fee");
+    const Amount b_all = e.balance(B.address, b_asset);
+    const Transfer spend = makeTransfer(e, B, {{b_asset, b_all}}, {{b_asset, *b_all.sub(Amount(1)), A.address}}, b_asset, 1, 1);
+    std::vector<TransferInput> again_in{{b_asset, *b_all.sub(Amount(1))}, {b_fee, Amount(1)}};
+    if (b_fee < b_asset) std::swap(again_in[0], again_in[1]);
+    const Transfer overspend = makeTransfer(e, B, again_in, {{b_asset, *b_all.sub(Amount(1)), A.address}}, b_fee, 1, 2);
+    require(e.submitTransfer(gap, error) && e.submitTransfer(spend, error) && e.submitTransfer(overspend, error) &&
+                e.submitTransfer(t, error),
             "submission-time checks pass: " + error);
-    const Amount b_before = e.balance(B.address, b_asset);
+    const Amount b_before = e.balance(B.address, b_fee);
     mineOne(e, miners);
     {
         const Block& blk = e.blocks().back();
-        require(blk.transfers.size() == 2 && encode(blk.transfers[0]) == encode(overspend) && encode(blk.transfers[1]) == encode(t),
-                "the overspend (refused) and the funded transfer are included; the gap is not");
-        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 0}}, "the overspend is marked refused");
+        require(blk.transfers.size() == 3 && encode(blk.transfers[0]) == encode(spend) && encode(blk.transfers[1]) == encode(overspend) &&
+                    encode(blk.transfers[2]) == encode(t),
+                "the spend, the second spend (refused) and the funded transfer are included; the gap is not");
+        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 1}}, "the second spend is marked refused");
         require(e.lastRefusals().size() == 1 && e.lastRefusals()[0].first == sha3(encode(overspend)) &&
                     e.lastRefusals()[0].second.find("insufficient balance") != std::string::npos,
                 "the reason is known to the engine that applied it");
     }
-    require(e.nonce(A.address) == 2 && e.nonce(B.address) == 1, "the gap changes nothing; the refusal uses B's nonce");
-    require(e.balance(B.address, b_asset) == *b_before.sub(Amount(1)),
-            "the refusal pays only its fee: " + b_before.str() + " -> " + e.balance(B.address, b_asset).str());
+    require(e.nonce(A.address) == 2 && e.nonce(B.address) == 2, "the gap changes nothing; the refusal uses B's nonce");
+    require(e.balance(B.address, b_fee) == *b_before.sub(Amount(1)) && e.balance(B.address, b_asset) == Amount{},
+            "the refusal pays only its fee: " + b_before.str() + " -> " + e.balance(B.address, b_fee).str());
     {   // Replay checks the marks: a refused transfer unmarked, or a good one marked, makes the block invalid.
         auto unmarked = e.blocks();
-        unmarked.back().refused.clear();
+        unmarked.back().refused.clear();  // the second spend then fails as an ordinary transfer
         require(!Engine::replay(policy, unmarked, error) && error.find("invalid transfer in block") != std::string::npos,
                 "an unmarked refusal is invalid: " + error);
         auto wrong = e.blocks();
-        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 1}};
+        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 1}};  // the good spend marked
         require(!Engine::replay(policy, wrong, error) && error.find("marked refused applies") != std::string::npos,
                 "a marked good transfer is invalid: " + error);
         auto beyond = e.blocks();
-        beyond.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Banks, 0}};
+        beyond.back().refused = {{RefusedSection::Transfers, 1}, {RefusedSection::Banks, 0}};
         require(!Engine::replay(policy, beyond, error) && error.find("names no transaction") != std::string::npos,
                 "a mark beyond the lists is invalid: " + error);
         Block copy;
@@ -1572,12 +1644,26 @@ void capsTests() {
         const Miner& A = miners[0];
         const Integer asset = assetWith(e, A, 10000);
         const Miner B = newMiner();
+        // At most 16 transfers wait per sender (memory audit 2026-12-17): A first funds 20 senders.
+        std::vector<Miner> senders;
+        std::vector<TransferOutput> funding;
+        for (int i = 0; i < 20; ++i) {
+            senders.push_back(newMiner());
+            funding.push_back({asset, Amount(100), senders.back().address});
+        }
+        require(e.submitTransfer(makeTransfer(e, A, {{asset, Amount(2001)}}, funding, asset, 1, 1), error), "funding: " + error);
+        mineTo(e, nextPrime(e.chainFrontier().get_ui()), miners);
+        require(e.balance(senders.back().address, asset) == Amount(100), "the senders are funded");
         std::vector<Transfer> ts;
         std::size_t total = 0;
         for (std::uint64_t n = 1; total < (1u << 20) + (64u << 10); ++n) {
-            ts.push_back(makeTransfer(e, A, {{asset, Amount(2)}}, {{asset, Amount(1), B.address}}, asset, 1, n));
-            total += encode(ts.back()).size();
-            require(e.submitTransfer(ts.back(), error), "transfer queued: " + error);
+            for (const auto& from : senders) {
+                if (total >= (1u << 20) + (64u << 10)) break;
+                ts.push_back(makeTransfer(e, from, {{asset, Amount(2)}}, {{asset, Amount(1), B.address}}, asset, 1, n));
+                total += encode(ts.back()).size();
+                const bool queued = e.submitTransfer(ts.back(), error);
+                require(queued, "transfer queued: " + error);
+            }
         }
         const auto p = nextPrime(e.chainFrontier().get_ui());
         const auto a = e.chainFrontier().get_ui() + 1;
@@ -2421,8 +2507,14 @@ void banksTests() {
         pay.bank = id;
         pay.redemption = run_id;
         signBank(e, pay, O, everyone);
-        require(e.submitBank(pay, error), "settle: " + error);
-        mineOne(e, miners);  // the transfer applies before the bank transactions of the same block
+        {   // O holds nothing yet, so its settlement may not wait (memory audit 2026-12-17); after the loan it may.
+            std::string why;
+            const bool early = e.submitBank(pay, why);
+            require(!early && why == "the fee holding cannot pay the fee", "an empty fee holding cannot queue: " + why);
+        }
+        mineOne(e, miners);
+        { std::string why; const bool ok = e.submitBank(pay, why); require(ok, "settle: " + why); }
+        mineOne(e, miners);
         require(e.banks().redemptions.empty() && !e.banks().banks.at(id).frozen && heldBy(O.address) == Amount{},
                 "settled with nothing to spare: unfrozen");
     }
@@ -2439,6 +2531,7 @@ void banksTests() {
     {
         const bool queued = e.submitTransfer(makeTransfer(e, C1, {{big, Amount(10001)}}, {{big, Amount(10000), O.address}}, big, 1, ++c1_nonce), error);
         require(queued, "C1 lends O again: " + error);
+        mineOne(e, miners);  // O's fee holding must hold the fee when the fill arrives (memory audit 2026-12-17)
         BankTx fill = makeBank(e, O, BankKind::Reserve, ++o_nonce, big);
         fill.bank = id;
         fill.money = {{big, Amount(9000)}};
@@ -3444,7 +3537,7 @@ int main(int argc, char** argv) {
         const std::string mode = argc > 1 ? argv[1] : "engine";
         if (mode == "codec") codecTests();
         else if (mode == "engine") engineTests();
-        else if (mode == "transfers") { transferTests(); distributionTests(); }
+        else if (mode == "transfers") { transferTests(); distributionTests(); admissionTests(); }
         else if (mode == "persistence") persistenceTests();
         else if (mode == "notes_bench") notesBench(argv[2], std::stoull(argv[3]), argc > 4 ? std::stoull(argv[4]) : 50);
         else if (mode == "scrub_bench") scrubBench(argv[2], argc > 3 ? std::stod(argv[3]) : 1e18);

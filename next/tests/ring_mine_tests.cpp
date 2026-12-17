@@ -992,12 +992,28 @@ void issuanceTests(const Vectors& vec) {
                     e.assets().pool(x) == Amount(1), "the award moves; the fee goes to the pool in the same prime");
         require(e.stateRoot() != root, "the state root covers ring primes that moved");
         const Amount rest = e.assets().owned(x, m.address);
-        require(e.submitTransfer(makeTransfer(e, m, x, rest, G.address), error), "form: " + error);
+        // More than m holds is refused on arrival (memory audit 2026-12-17).
+        {
+            std::string why;
+            const bool ok = e.submitTransfer(makeTransfer(e, m, x, rest, G.address), why);
+            require(!ok && why.find("does not hold the inputs") != std::string::npos, "an overspend never waits: " + why);
+        }
+        // Two spends that each fit but not together: the second is included as refused (bank drill fix 1);
+        // only its fee (in the ring prime) is taken.
+        {
+            std::string why;
+            const bool first = e.submitTransfer(makeTransfer(e, m, x, Amount(2), G.address), why);
+            require(first, "first spend: " + why);
+            Transfer t2 = makeTransfer(e, m, x, *rest.sub(Amount(1)), G.address);
+            t2.nonce += 1;
+            t2.signature = sign(m, transferSigningPayload(t2));
+            const bool second = e.submitTransfer(t2, why);
+            require(second, "second spend waits: " + why);
+        }
         b = closeNext(e, run.miners.at("A"), run.miners.at("B"));
-        // Bank drill fix 1: included as refused; only the fee (in the ring prime) is taken.
-        require(b.transfers.size() == 1 && b.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 0}} &&
-                    e.assets().owned(x, m.address) == *rest.sub(Amount(1)) && e.assets().pool(x) == Amount(2),
-                "one unit too many (with the fee): refused, the fee paid in the ring prime");
+        require(b.transfers.size() == 2 && b.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 1}} &&
+                    e.assets().owned(x, m.address) == *rest.sub(Amount(4)) && e.assets().pool(x) == Amount(3),
+                "the second spend: refused, the fee paid in the ring prime");
         Bytes raw = encode(e.blocks()[e.blocks().size() - 2].transfers[0]);
         Transfer back;
         require(decode(raw, back, e.policy().limits, error) && encode(back) == raw && back.inputs[0].ring == 3, "v2 codec round trip");

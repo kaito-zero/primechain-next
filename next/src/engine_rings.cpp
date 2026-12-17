@@ -88,6 +88,11 @@ bool Engine::submitRingCommit(const RingCommit& c, std::string& error) {
     if (!checkRingCommitForm(c, error)) return false;
     if (c.nonce <= nonce(c.discoverer)) { error = "nonce already used"; return false; }
     if (arrested(c.discoverer)) { error = arrestText(c.discoverer); return false; }
+    {
+        const auto cost = c.deposit.add(Amount::fromRaw(parameter(Param::MinFee)));
+        if (!cost || !canPay(c.discoverer, c.deposit_asset, *cost)) { error = "insufficient balance for the deposit and fee"; return false; }
+    }
+    if (!admitWaiting(kWaitCommits, c.discoverer, c.nonce, encode(c), error)) return false;
     pending_ring_commits_.push_back(c);
     return true;
 }
@@ -157,7 +162,9 @@ bool Engine::submitRingPayee(const RingPayee& p, std::string& error) {
         return false;
     }
     if (!checkRingPayeeForm(p, error)) return false;
-    if (p.nonce <= nonce(registry_.ring(p.ring)->payees.back().second)) { error = "nonce already used"; return false; }
+    const Address payee = registry_.ring(p.ring)->payees.back().second;
+    if (p.nonce <= nonce(payee)) { error = "nonce already used"; return false; }
+    if (!admitWaiting(kWaitPayees, payee, p.nonce, encode(p), error)) return false;
     pending_ring_payees_.push_back(p);
     return true;
 }
