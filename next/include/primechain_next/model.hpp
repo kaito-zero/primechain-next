@@ -393,6 +393,7 @@ Hash256 bankId(const BankTx& found);         // sha3 over the found's signing pa
 Hash256 redemptionId(const BankTx& redeem);  // sha3 over the redeem's signing payload
 Address reserveAddress(const Hash256& bank); // the keyless reserve account: "pcrs1_" + 40 hex
 Hash256 fedLoanId(const BankTx& borrow);      // sha3 over the borrow's signing payload
+Address fedLoanAddress(const Hash256& loan); // the keyless holder of a defaulted Fed loan's notes: "pcfl1_" + 40 hex
 Address fedFundAddress();                     // the keyless Fed fund: "pcfd1_" + 40 hex
 constexpr std::size_t kMaxPledgedNotes = 64;
 Hash256 fxTradeId(const BankTx& trade);       // sha3 over the trade's signing payload

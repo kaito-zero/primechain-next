@@ -1367,15 +1367,23 @@ discount window; deposit insurance stays after the testnet.
     (parameter 66; parameter 67, the 30% for other notes, is unused). The amount must be at least
     parameter 70 (1 P) and fit the pledged value, the bank's limit (parameter 69: 10 x its paid-in Fed
     shares, open loans and the new loan's interest included) and what the fund holds; a bank has at most
-    16 open Fed loans. Rate: the discount rate below, fixed for the whole term at borrowing (owed =
-    amount plus simple interest for the term). Open to a frozen bank. Loan ID = SHA3 over the signed
+    16 open Fed loans. Rate: the discount rate below, fixed at borrowing; since 2026-12-17 a loan owes
+    simple interest for the blocks used, at least for parameter 77 (11,520 blocks, a day) or its term if
+    shorter. Open to a frozen bank. Loan ID = SHA3 over the signed
     borrow.
   - **repay (8):** an operations address pays exactly what is owed to the fund; the pledges end. As a
     settlement (fix 5), it names no money: the chain takes it from the operations addresses.
   - **Pledged notes** cannot be endorsed; payments on them still go to the holder (the bank).
-  - **Not repaid:** in the first block after the deadline the open pledged notes pass to the fund (their
-    payments flow to it), what they still owe counts against the loan, and the bank is frozen while
-    anything stays owed (then by our rule it unfreezes once repaid).
+  - **Not repaid (rules of 2026-12-17, after the second bank drill):** in the first block after the deadline
+    the chain takes what is owed from the operations addresses, never from the reserve account. If that
+    covers it, the loan closes, the notes stay the bank's and nothing freezes. Otherwise the bank is
+    frozen, interest goes on, the chain tries again every 100 blocks, and the open pledged notes pass to
+    the loan's own keyless account (`pcfl1_...`). What is paid on them there goes to the fund each block, up
+    to the debt: only money received counts, ring units at face value. Paid in full, whoever paid: notes
+    still open go back to the address that pledged them, money above the debt to the first operations
+    address, and the bank unfreezes if nothing else is overdue. A note whose ring is at auction passes
+    when the auction is over. Code: `defaultFedLoans`, `closeFedLoan`; test `next_banks`.
+    **Open:** a note held by a keyless account cannot claim its pledged ring, as nobody signs for it.
 - **The interbank rate:** every priced note issued by one bank's role address to another bank's is a
   sample, unless the two banks share an owner: the yearly rate it implies (price to total over the time
   to its last payment, capped at 1,000%). The chain keeps the latest 16; the rate is their **median**

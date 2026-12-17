@@ -123,6 +123,7 @@ const std::vector<ParamSpec> kSpecs = {
     {Param::FxMinSample, "smallest FX trade for the valuation price (micro-units)", 1, u128(1) << 100, 10000000},
     {Param::FxCapBtc, "open BTC position before any price (satoshi)", 0, u128(1) << 63, 100000000},
     {Param::FxCapUsdt, "open USDT position before any price (micro-USDT)", 0, u128(1) << 63, 100000000000ULL},
+    {Param::FedMinInterest, "interest of a Fed loan, at least (blocks)", 0, 10000000, 11520},  // a day
 };
 
 u128 at(const ParameterValues& v, Param id) { return v.at(static_cast<std::uint32_t>(id)); }

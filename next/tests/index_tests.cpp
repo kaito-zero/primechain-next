@@ -435,7 +435,7 @@ void codecTest() {
     banks.redemptions.push_back(query::RedemptionEntry{sha3(Bytes{11}), Redemption{be.id, "pcx-c", "pcx-e", Amount(200), 95}});
     banks.discount_rate = 700;
     banks.interbank_rate = 500;
-    banks.loans.push_back(query::LoanEntry{sha3(Bytes{12}), FedLoan{be.id, "pcx-o", Amount(602), 120, {sha3(Bytes{13})}}});
+    banks.loans.push_back(query::LoanEntry{sha3(Bytes{12}), FedLoan{be.id, "pcx-o", Amount(600), Amount(2), 500, 90, 100, 120, {sha3(Bytes{13})}}});
     query::ItemAnswer applied;  // bank drill fix 1: an item included as refused carries the follower's reason
     applied.hash = sha3(Bytes{14});
     applied.kind = query::ItemKind::Bank;

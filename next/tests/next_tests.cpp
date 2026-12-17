@@ -2546,9 +2546,9 @@ void banksTests() {
     mineOne(e, miners);
     ++o_nonce;
     const Hash256 lid1 = fedLoanId(borrow);
-    const Amount owed1 = *Amount(600).add(termInterest(Amount(600), discountRate(e.banks(), 200, 500), 30));
-    require(e.banks().loans.count(lid1) && e.banks().loans.at(lid1).owed == owed1 && heldBy(O.address) == *o_before.add(Amount(599)),
-            "600u lent (less O's fee), owed with interest for the term");
+    require(e.banks().loans.count(lid1) && e.banks().loans.at(lid1).principal == Amount(600) && e.banks().loans.at(lid1).rate == 2000 &&
+                e.banks().loans.at(lid1).least == e.height() + 30 && heldBy(O.address) == *o_before.add(Amount(599)),
+            "600u lent (less O's fee); the rate is fixed, the least interest is the term's (30 blocks, below parameter 77)");
     {
         NoteTx pass = makeNote(e, O, NoteKind::Endorse, o_nonce + 1, big, nid, {}, F1.address);
         require(!e.submitNote(pass, error) && error == "the note is pledged to the Fed fund",
@@ -2567,7 +2567,21 @@ void banksTests() {
     require(e.submitBank(repay, error), "repay: " + error);
     mineOne(e, miners);
     require(e.banks().loans.empty(), "repaid: the pledge ends");
-    // Default: borrow again against the same note and do not repay; the note passes to the fund.
+    // Interest for the blocks used (2026-12-17): 10 P at 20% a year, a day at least; payments take interest first.
+    {
+        FedLoan l{id, O.address, Amount(10000000), Amount{}, 2000, 1000, 1000 + 11520, 1000 + 345600, {}};
+        const Amount day = termInterest(l.principal, 2000, 11520);
+        require(day == Amount(5479) && fedLoanOwed(l, 1001) == Amount(10005479) && fedLoanOwed(l, 1000 + 11520) == Amount(10005479) &&
+                    fedLoanOwed(l, 1000 + 23040) == Amount(10010958) && fedLoanOwed(l, 1000 + 345600) == Amount(10164383),
+                "a Fed loan costs the blocks used, a day at least");
+        fedLoanPay(l, Amount(4383), 1000 + 345600);
+        require(l.principal == Amount(10000000) && l.interest == Amount(160000) && fedLoanOwed(l, 1000 + 345600) == Amount(10160000),
+                "a small payment lowers the interest only");
+        fedLoanPay(l, Amount(5160000), 1000 + 345600);
+        require(l.principal == Amount(5000000) && l.interest == Amount{} && fedLoanOwed(l, 1000 + 345600 + 11520) == Amount(5002739),
+                "then the principal; interest runs on what is left");
+    }
+    // Not repaid by a bank that can pay (2026-12-17): the chain takes it from the operations address; the note stays O's.
     BankTx borrow2 = makeBank(e, O, BankKind::Borrow, ++o_nonce, big);
     borrow2.bank = id;
     borrow2.notes = {nid};
@@ -2577,14 +2591,60 @@ void banksTests() {
     mineOne(e, miners);
     const std::uint64_t loan_due = e.banks().loans.at(fedLoanId(borrow2)).due;
     while (e.height() <= loan_due) mineOne(e, miners);
-    require(e.banks().loans.empty() && e.notes().at(nid).holder == fedFundAddress() && !e.banks().banks.at(id).frozen,
-            "not repaid: the note passes to the fund, which it covers; nothing stays owed");
-    const Amount fund_before = heldBy(fedFundAddress());
+    require(e.banks().loans.empty() && e.notes().at(nid).holder == O.address && !e.banks().banks.at(id).frozen &&
+                heldBy(fedFundAddress()) == Amount(90 + 90 + 1000),
+            "not repaid: the bank had the money, so the chain took it; the fund is whole, the note free, no freeze");
+    // Not repaid by a bank without money: O sends all it has away. The note goes to the loan's own account, the
+    // bank is frozen, and only what the issuer really pays lowers the debt; the rest goes back to the bank.
+    clearOfBoundary(5);
     {
-        NoteTx pay = makeNote(e, O2, NoteKind::Pay, 4, big, nid, {}, {}, {{big, Amount(1000)}});
-        require(e.submitNote(pay, error), "pay: " + error);
+        const NoteTx owe2 = makeNote(e, O2, NoteKind::Issue, 4, big, {}, {{e.height() + 20, Amount(1000)}}, O.address);
+        require(e.submitNote(owe2, error), "a second note: " + error);
         mineOne(e, miners);
-        require(heldBy(fedFundAddress()) == *fund_before.add(Amount(1000)), "the issuer now pays the fund");
+        const Hash256 nid2 = noteId(owe2);
+        o_nonce = e.nonce(O.address);
+        BankTx b3 = makeBank(e, O, BankKind::Borrow, ++o_nonce, big);
+        b3.bank = id;
+        b3.notes = {nid2};
+        b3.amount = Amount(600);
+        signBank(e, b3, O, everyone);
+        require(e.submitBank(b3, error), "borrow a third time: " + error);
+        mineOne(e, miners);
+        const Hash256 lid3 = fedLoanId(b3);
+        const std::uint64_t due3 = e.banks().loans.at(lid3).due;
+        const Address taken = fedLoanAddress(lid3);
+        auto empty = [&] {  // O keeps nothing (the fee comes out of the last asset)
+            std::vector<TransferInput> in;
+            std::vector<TransferOutput> out;
+            for (const auto& x : seen_assets) {
+                const Amount have = e.balance(O.address, x);
+                if (have == Amount{}) continue;
+                in.push_back({x, have});
+                out.push_back({x, have, F1.address});
+            }
+            if (out.empty()) return;
+            for (auto& o : out)
+                if (Amount(1) < o.amount) { o.amount = *o.amount.sub(Amount(1)); require(e.submitTransfer(makeTransfer(e, O, in, out, o.asset, 1, ++o_nonce), error), "O empties: " + error); break; }
+        };
+        while (e.height() < due3 - 1) mineOne(e, miners);
+        empty();
+        mineOne(e, miners);
+        require(heldBy(O.address) == Amount{} && e.height() == due3, "O holds nothing at the deadline");
+        mineOne(e, miners);
+        require(e.notes().at(nid2).holder == taken && e.banks().banks.at(id).frozen && e.banks().loans.count(lid3) &&
+                    fedLoanOwed(e.banks().loans.at(lid3), e.height()) == Amount(600),
+                "nothing to take: the note passes, the bank is frozen, all of it stays owed");
+        const Amount fund0 = heldBy(fedFundAddress());
+        require(e.submitNote(makeNote(e, O2, NoteKind::Pay, 5, big, nid2, {}, {}, {{big, Amount(250)}}), error), "pay 250u: " + error);
+        mineOne(e, miners);
+        require(heldBy(fedFundAddress()) == *fund0.add(Amount(250)) && fedLoanOwed(e.banks().loans.at(lid3), e.height()) == Amount(350) &&
+                    e.banks().banks.at(id).frozen && heldBy(taken) == Amount{},
+                "a payment on the note lowers the debt as it arrives");
+        require(e.submitNote(makeNote(e, O2, NoteKind::Pay, 6, big, nid2, {}, {}, {{big, Amount(500)}}), error), "pay 500u: " + error);
+        mineOne(e, miners);
+        require(e.banks().loans.empty() && heldBy(fedFundAddress()) == *fund0.add(Amount(600)) && heldBy(O.address) == Amount(150) &&
+                    e.notes().at(nid2).holder == O.address && !e.banks().banks.at(id).frozen,
+                "paid in full: 150u above the debt and the note's open rest go back to the bank, which unfreezes");
     }
 
     // 9c. The FX desk (built 2026-12-07). Bank 1's capital is 3,000u, so its net open position is at most

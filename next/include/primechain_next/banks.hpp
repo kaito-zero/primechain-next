@@ -100,9 +100,13 @@ struct FxSample {
 struct FedLoan {
     Hash256 bank{};
     Address borrower;               // the operations address that borrowed (and repays)
-    Amount owed;                    // principal and interest for the whole term
+    Amount principal;               // what is left of the amount lent
+    Amount interest;                // unpaid interest up to `since`
+    std::uint64_t rate{0};          // yearly, basis points, fixed at borrowing
+    std::uint64_t since{0};         // interest on the principal runs from this block
+    std::uint64_t least{0};         // and at least to this one (parameter 77)
     std::uint64_t due{0};           // the last block in which it may be repaid
-    std::vector<Hash256> notes;     // pledged: they pass to the Fed fund if the loan is not repaid
+    std::vector<Hash256> notes;     // pledged: they pass to fedLoanAddress if the loan is not repaid
     bool operator==(const FedLoan&) const = default;
 };
 
@@ -144,6 +148,10 @@ Amount reserveShare(const Amount& amount, std::uint64_t rho);
 Amount bankInterest(const Amount& balance, std::uint64_t rate);
 // Simple interest on `amount` at `rate` basis points a year for `blocks` blocks, rounded down, without wrapping.
 Amount termInterest(const Amount& amount, std::uint64_t rate, std::uint64_t blocks);
+// What a Fed loan owes in block `height`: principal and interest for the blocks used (rules of 2026-12-17).
+Amount fedLoanOwed(const FedLoan& l, std::uint64_t height);
+// A payment of `paid` (at most what is owed) in block `height`: interest first, then principal.
+void fedLoanPay(FedLoan& l, const Amount& paid, std::uint64_t height);
 // The interbank rate: the median of the samples (0 without any). The discount rate: that plus the spread,
 // at least the floor and at most four times the floor (basis points a year).
 // One interbank sample (bank drill 2026-12-15, fix 3): the yearly rate in basis points implied by a note

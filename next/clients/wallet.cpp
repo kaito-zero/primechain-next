@@ -1985,7 +1985,8 @@ int bankCommand(BankKind kind) {
         for (const auto& e : ans->loans)
             if (e.id == b.loan) l = &e;
         if (!l) { std::cerr << what << ": no open Fed loan " << hex(b.loan) << " of this bank\n"; return 1; }
-        std::cout << "  owed to the Fed: " << primeText(l->loan.owed) << " P, due by height " << l->loan.due << "\n";
+        std::cout << "  owed to the Fed: " << primeText(fedLoanOwed(l->loan, ans->height + 1)) << " P in the next block ("
+                  << rateText(l->loan.rate) << " a year for the blocks used), due by height " << l->loan.due << "\n";
         std::vector<NoteMoney> none;  // fix 5: as a settlement
         if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
@@ -2771,7 +2772,7 @@ int banksList() {
         for (std::size_t i = 0; i < a->loans.size(); ++i) {
             const auto& e = a->loans[i];
             std::cout << (i ? "," : "") << "{\"id\":\"" << hex(e.id) << "\",\"bank\":\"" << hex(e.loan.bank) << "\",\"borrower\":\""
-                      << e.loan.borrower << "\",\"owed\":\"" << primeText(e.loan.owed) << "\",\"due\":" << e.loan.due
+                      << e.loan.borrower << "\",\"owed\":\"" << primeText(fedLoanOwed(e.loan, a->height + 1)) << "\",\"rate_bp\":" << e.loan.rate << ",\"due\":" << e.loan.due
                       << ",\"notes\":" << e.loan.notes.size() << "}";
         }
         std::cout << "],\"more\":" << (a->more ? "true" : "false") << "}\n";
@@ -2780,7 +2781,7 @@ int banksList() {
     std::cout << "discount rate (a Fed loan now): " << rateText(a->discount_rate) << " a year; interbank rate: "
               << interbankText(a->interbank_rate, a->interbank_samples) << "\n";
     for (const auto& e : a->loans)
-        std::cout << "Fed loan " << hex(e.id) << ": " << primeText(e.loan.owed) << " P owed by " << e.loan.borrower << ", due by height "
+        std::cout << "Fed loan " << hex(e.id) << ": " << primeText(fedLoanOwed(e.loan, a->height + 1)) << " P owed now (" << rateText(e.loan.rate) << " a year) by " << e.loan.borrower << ", due by height "
                   << e.loan.due << (e.loan.due < a->height ? " (OVERDUE)" : "") << ", " << e.loan.notes.size() << " note(s) pledged\n";
     for (const auto& e : a->redemptions)
         std::cout << "redemption " << hex(e.id) << ": " << primeText(e.redemption.amount) << " P to " << e.redemption.payee

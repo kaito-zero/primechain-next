@@ -334,7 +334,11 @@ struct AnswerWriter {
             w.hash(e.id);
             w.hash(e.loan.bank);
             w.text(e.loan.borrower);
-            w.amount(e.loan.owed);
+            w.amount(e.loan.principal);
+            w.amount(e.loan.interest);
+            w.varint(e.loan.rate);
+            w.varint(e.loan.since);
+            w.varint(e.loan.least);
             w.varint(e.loan.due);
             w.varint(e.loan.notes.size());
             for (const auto& n : e.loan.notes) w.hash(n);
@@ -563,7 +567,8 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         for (std::uint64_t i = 0; i < n; ++i) {
             LoanEntry e;
             std::uint64_t count = 0;
-            if (!r.hash(e.id) || !r.hash(e.loan.bank) || !r.text(e.loan.borrower, kMaxText) || !r.amount(e.loan.owed) ||
+            if (!r.hash(e.id) || !r.hash(e.loan.bank) || !r.text(e.loan.borrower, kMaxText) || !r.amount(e.loan.principal) ||
+                !r.amount(e.loan.interest) || !r.varint(e.loan.rate) || !r.varint(e.loan.since) || !r.varint(e.loan.least) ||
                 !r.varint(e.loan.due) || !readCount(r, count) || count > kMaxPledgedNotes)
                 return false;
             e.loan.notes.assign(count, Hash256{});

@@ -983,6 +983,13 @@ Address fedFundAddress() {
     return keylessAddress("pcfd1_", sha3(w.data()));
 }
 
+Address fedLoanAddress(const Hash256& loan) {
+    Writer w;
+    w.text("primechain-next/fed-loan");
+    w.hash(loan);
+    return keylessAddress("pcfl1_", sha3(w.data()));
+}
+
 Address reserveAddress(const Hash256& bank) {
     Writer w;
     w.text("primechain-next/reserve-account");

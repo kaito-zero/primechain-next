@@ -140,7 +140,7 @@ The explorer shows one note with `note ID` and lists notes in `block H --full`.
 | `bank-reserve --bank ID --amount X` | (operations key) move primes into the reserve account |
 | `bank-release --bank ID --amount X` | (operations key) take primes out of the reserve account, while not frozen and down to parameter 62 of the deposits; `--asset P` takes one prime only. A large amount goes out in several releases (at most 64 primes each), each checked by the chain on its own |
 | `fed-borrow --bank ID --notes ID[,ID] --amount X` | (operations key) borrow from the Fed fund against notes the address holds (the discount window) |
-| `fed-repay --bank ID --loan ID --query PATH` | (operations key) repay a Fed loan, exactly what is owed, taken by the chain from the operations addresses |
+| `fed-repay --bank ID --loan ID --query PATH` | (operations key) repay a Fed loan, exactly what is owed in the block that includes it (interest for the blocks used, a day at least), taken by the chain from the operations addresses |
 | `fx-quote --bank ID --currency BTC\|USDT --side buy\|sell --primes X --amount N --until HEIGHT --out FILE` | (operations key) sign a quote for a customer; no connection needed |
 | `fx-buy --query PATH --quote FILE` | (customer) checks the quote is signed by an operations address of the bank, then locks the quoted primes; the bank pays the currency and fills |
 | `fx-pay --quote FILE --to ADDR --other-tx TXID` | (operations key) pay primes for currency the customer sent |

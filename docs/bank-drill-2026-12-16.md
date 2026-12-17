@@ -46,7 +46,7 @@ Coins came from val1's testnet miner; the Bitcoin and Tron transactions are made
 term again. The reference miners ran at 1 s instead of 4 s meanwhile (about 84 blocks a minute instead
 of about 20), then went back.
 
-## Proposed rules for Fed loans (2026-12-17, for review; not built)
+## New rules for Fed loans (approved and built 2026-12-17; live at the next testnet reset)
 
 The founder agreed on 2026-12-17: the Fed returns what it collects above the debt, a bank that can pay
 is made to pay before its notes are taken, and interest runs only for the time used. Exact rules:
@@ -73,6 +73,10 @@ the 10.000475 P, and A keeps its 20.001 P note. Had A been empty, the note would
 and of B's 20.001 P the Fed would have kept what was owed and A received about 10 P.
 
 These change the block rules and the state: next testnet reset.
+
+As built: the notes the Fed takes are held by a keyless account of that loan, so a payment counts however it
+arrives (from the issuer, an account-lien sweep or ring income), and what is left there at the end is the bank's. The
+minimum interest is parameter 77. Open: a note held by a keyless account cannot claim a ring pledged for it.
 
 ## The ring auction (same day)
 

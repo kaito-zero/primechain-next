@@ -451,13 +451,15 @@ private:
     Amount mainHeld(const Address& a) const;        // main-chain primes an address holds, together (its holdings)
     // Moves up to `amount` of main-chain primes from `from` to `to`, asset by asset (in asset order, from
     // its holdings); returns what moved.
-    Amount moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item);
+    // `rings`: after the main-chain primes also the ring primes, at face value (as in account-lien sweeps).
+    Amount moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item, bool rings = false);
     // Bank drill fix 5: whether the bank's operations addresses (not arrested) hold amount + fee together,
     // and the move of `amount` from them, in role order, to `to` (settlements, Fed repayments).
     bool operationsCover(const Hash256& bank, const Amount& amount, const Amount& fee) const;
-    void payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item);
+    Amount payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item);  // what they paid
     Amount reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const;  // rho of deposits plus unpaid redemptions
     void defaultFedLoans();           // part 2, in bankStep: Fed loans past their deadline
+    void closeFedLoan(const Hash256& id);  // paid in full: what the Fed still holds for it goes back to the bank
     void bankStep();                  // part 2, after settleOverdueRedemptions: activation, rates, interest
     // The FX desk: would the bank's net open position stay within parameter 71 (or the caps 75/76 before a
     // currency has a price) after it buys (or sells) `amount` of the currency? Reducing it is always allowed.

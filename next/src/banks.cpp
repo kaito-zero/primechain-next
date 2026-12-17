@@ -34,6 +34,25 @@ Amount termInterest(const Amount& amount, std::uint64_t rate, std::uint64_t bloc
     return Amount::fromRaw(x / d * n + x % d * n / d);
 }
 
+Amount fedLoanOwed(const FedLoan& l, std::uint64_t height) {
+    const std::uint64_t to = std::max(height, l.least);
+    auto owed = l.principal.add(l.interest);
+    if (owed && to > l.since) owed = owed->add(termInterest(l.principal, l.rate, to - l.since));
+    return owed ? *owed : Amount::max();
+}
+
+void fedLoanPay(FedLoan& l, const Amount& paid, std::uint64_t height) {
+    if (paid == Amount{}) return;
+    const Amount interest = *fedLoanOwed(l, height).sub(l.principal);
+    if (paid < interest) {
+        l.interest = *interest.sub(paid);
+    } else {
+        l.interest = Amount{};
+        l.principal = *l.principal.sub(*paid.sub(interest));
+    }
+    l.since = std::max(height, l.least);
+}
+
 std::uint64_t interbankSample(const Amount& total, const Amount& price, std::uint64_t term) {
     const u128 t = total.raw(), p = price.raw();
     u128 gain_ppm = t > p ? (t - p) * 1000000 / p : 0;  // both below 2^101: below 2^121
@@ -186,7 +205,11 @@ void encode(Writer& w, const BankTable& t) {
         w.hash(id);
         w.hash(l.bank);
         w.text(l.borrower);
-        w.amount(l.owed);
+        w.amount(l.principal);
+        w.amount(l.interest);
+        w.varint(l.rate);
+        w.varint(l.since);
+        w.varint(l.least);
         w.varint(l.due);
         w.varint(l.notes.size());
         for (const auto& n : l.notes) w.hash(n);
@@ -296,7 +319,8 @@ bool decode(Reader& r, BankTable& t, std::size_t max_text) {
         Hash256 id{};
         FedLoan l;
         std::uint64_t count = 0;
-        if (!r.hash(id) || !r.hash(l.bank) || !r.text(l.borrower, max_text) || !r.amount(l.owed) || !r.varint(l.due) ||
+        if (!r.hash(id) || !r.hash(l.bank) || !r.text(l.borrower, max_text) || !r.amount(l.principal) || !r.amount(l.interest) ||
+            !r.varint(l.rate) || !r.varint(l.since) || !r.varint(l.least) || !r.varint(l.due) ||
             !r.varint(count) || count > kMaxPledgedNotes || count > r.remaining())
             return false;
         l.notes.assign(count, Hash256{});
