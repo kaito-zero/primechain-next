@@ -29,6 +29,7 @@ using Message = std::variant<Proposal, Vote, Decision, SyncRequest, RangeSubmiss
 struct Timing {  // D11: base 1 s, doubling per round, capped at 60 s; logical milliseconds
     std::uint64_t base_ms{1000};
     std::uint64_t cap_ms{60000};
+    std::uint64_t min_interval_ms{0};  // the wait after a decision before the next block's round 0
     std::uint64_t timeout(std::uint64_t round) const;
 };
 
@@ -147,7 +148,7 @@ private:
     enum class Step : std::uint8_t { Propose, Prevote, Precommit };
     struct Timer {
         std::uint64_t due;
-        std::uint8_t kind;  // 0 propose, 1 prevote, 2 precommit
+        std::uint8_t kind;  // 0 propose, 1 prevote, 2 precommit, 3 retransmit, 4 end of the wait
         std::uint64_t round;
     };
     struct RoundState {
@@ -205,6 +206,9 @@ private:
     std::map<std::uint64_t, RoundState> rounds_;
     std::set<std::uint64_t> prevote_timer_started_, precommit_timer_started_, polka_done_;
     std::vector<Timer> timers_;
+    // Between a decision and the minimum block interval: messages for the new instance are kept, a
+    // decision by others is still taken, but this node neither proposes nor votes.
+    bool waiting_{false};
     std::vector<Vote> sent_;
     std::vector<Proposal> proposed_;
     std::map<Hash256, bool> valid_cache_;

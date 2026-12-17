@@ -99,6 +99,7 @@ enum class Param : std::uint32_t {
     FxCapBtc = 75,                 // a bank's open BTC position before any priced BTC trade, at most, in satoshi
     FxCapUsdt = 76,                // a bank's open USDT position before any priced USDT trade, at most, in micro-USDT
     FedMinInterest = 77,           // blocks of interest a Fed loan costs, at least (or its term if shorter)
+    MinBlockIntervalMs = 78,       // a validator neither proposes nor votes for the next block sooner (0: no wait)
 };
 
 // A3.2 N2: room kept in a validator message ([72]) for a proposal's or decision's own fields around
