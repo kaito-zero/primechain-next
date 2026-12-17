@@ -6,6 +6,7 @@
 #include "primechain_next/consensus.hpp"
 #include "primechain_next/merkle.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 using namespace primechain::next;
 using namespace primechain::next::consensus;
@@ -218,6 +220,7 @@ struct Options {
     Policy policy{};
     Retention retention{};
     bool rings{false};           // B3.6: ring traffic (commits, reveals, work) from the miner
+    Timing timing{};             // round timeouts and the minimum block interval
 };
 
 struct Harness {
@@ -294,7 +297,7 @@ struct Harness {
             dirs.resize(i + 1);
             if (opt.persistent) dirs[i] = (fs::path(root) / ("node" + std::to_string(i))).string();
         }
-        nodes[i].emplace(vals[i].consensus.pair.public_key, secret(i), freshEngine(i), crypt, Timing{}, opt.retention);
+        nodes[i].emplace(vals[i].consensus.pair.public_key, secret(i), freshEngine(i), crypt, opt.timing, opt.retention);
         std::vector<Outgoing> out;
         nodes[i]->start(now, out);
         dispatch(static_cast<std::uint32_t>(i), out);
@@ -305,7 +308,7 @@ struct Harness {
     }
     void restart(std::size_t i) {
         nodes[i].emplace(Node::restore(vals[i].consensus.pair.public_key, secret(i), freshEngine(i), *saved[i], crypt,
-                                       Timing{}, opt.retention));
+                                       opt.timing, opt.retention));
         std::vector<Outgoing> out;
         nodes[i]->start(now, out);
         dispatch(static_cast<std::uint32_t>(i), out);
@@ -666,6 +669,62 @@ void chainTest(std::uint64_t target) {
               << ", decisions held " << instances << ", certificates verified " << verified << ", logical "
               << net.now / 1000 << " s, events " << net.events << ", " << seconds(start) << " s wall, " << checks
               << " checks)\n";
+}
+
+// ---------------------------------------------------------------- the minimum block interval
+// Each validator waits the interval on its own clock after it sees a decision, so a block comes no sooner
+// than the interval after the previous one (less the spread in when validators saw it), the chain keeps
+// that pace with a validator down, and without the interval it runs at the speed of its messages.
+std::vector<std::uint64_t> intervalGaps(std::uint64_t interval, std::uint64_t blocks, bool crash_one) {
+    Options o;
+    o.mldsa = false;
+    o.timing.min_interval_ms = interval;
+    Harness net(o);
+    net.dmin = 2;
+    net.dmax = 40;
+    require(net.runUntil([&] { return net.reached(3); }, 600'000), "the chain starts");
+    if (crash_one) net.crash(2, false);
+    std::vector<std::uint64_t> at;  // when node 0 saw each new height
+    std::uint64_t seen = net.nodes[0]->engine().height();
+    const std::uint64_t h0 = seen;
+    require(net.runUntil(
+                [&] {
+                    const std::uint64_t h = net.nodes[0]->engine().height();
+                    if (h != seen) {
+                        seen = h;
+                        at.push_back(net.now);
+                    }
+                    return h >= h0 + blocks;
+                },
+                100'000'000),
+            "the chain keeps going");
+    net.requireConsistent("interval");
+    std::vector<std::uint64_t> gaps;
+    for (std::size_t i = 1; i < at.size(); ++i) gaps.push_back(at[i] - at[i - 1]);
+    return gaps;
+}
+
+void intervalTest() {
+    const std::uint64_t t = 5000, spread = 2 * 40;  // two message delays: the decision, then the proposal
+    auto summary = [](const std::vector<std::uint64_t>& g) {
+        const auto [lo, hi] = std::minmax_element(g.begin(), g.end());
+        std::uint64_t sum = 0;
+        for (auto x : g) sum += x;
+        return std::make_tuple(*lo, sum / g.size(), *hi);
+    };
+    const auto free = intervalGaps(0, 30, false);
+    const auto paced = intervalGaps(t, 30, false);
+    const auto down = intervalGaps(t, 15, true);
+    const auto [f_lo, f_avg, f_hi] = summary(free);
+    const auto [p_lo, p_avg, p_hi] = summary(paced);
+    const auto [d_lo, d_avg, d_hi] = summary(down);
+    require(f_avg < t / 10, "without the interval blocks come at message speed");
+    require(p_lo + spread >= t, "no block sooner than the interval (less the spread in seeing the decision)");
+    require(p_avg <= t + 4 * spread, "with the interval the chain keeps its pace");
+    require(d_lo + spread >= t, "a validator down: still no block sooner than the interval");
+    std::cout << "consensus interval: PASS (gaps in logical ms, min/avg/max: no interval " << f_lo << "/" << f_avg << "/"
+              << f_hi << ", interval " << t << ": " << p_lo << "/" << p_avg << "/" << p_hi << ", one validator down: "
+              << d_lo << "/" << d_avg << "/" << d_hi << ")\n";
 }
 
 // ---------------------------------------------------------------- (b) one validator crashed permanently
@@ -1483,6 +1542,7 @@ int main(int argc, char** argv) {
     try {
         if (mode == "chain") chainTest(arg ? arg : 2000);
         else if (mode == "crash") crashTest();
+        else if (mode == "interval") intervalTest();
         else if (mode == "g2") g2Test();
         else if (mode == "partition") partitionTest();
         else if (mode == "byzantine4") byzantine4Test();
@@ -1497,7 +1557,7 @@ int main(int argc, char** argv) {
         else if (mode == "rings_byzantine") ringsByzantineTest();
         else if (mode == "rings_fuzz") fuzzTest(arg ? arg : 4, true);
         else {
-            std::cerr << "usage: primechain-next-consensus-tests chain|crash|g2|partition|byzantine4|byzantine3|"
+            std::cerr << "usage: primechain-next-consensus-tests chain|crash|interval|g2|partition|byzantine4|byzantine3|"
                          "governance|retention|header|fuzz [n]|rings|rings_crash|rings_partition|rings_byzantine|rings_fuzz [n]\n";
             return 2;
         }
