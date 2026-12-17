@@ -77,7 +77,7 @@ enum class Param : std::uint32_t {
     PublicBackoffSeconds = 56,     // [79] seconds a backed-off address is refused
     MaxMemoBytes = 57,             // [80] memo bytes per transfer, at most; 0 turns memos off (T1-0, D16)
     // M3 banks, part 1 (monetary-layer.md, "Onboarding a bank", "Deposits are notes").
-    BankMinCapital = 58,           // [83] the founders' contributions together, at least, in micro-units (new banks only)
+    BankMinCapital = 58,           // [83] the founders' declared shares together, at least, in micro-units (new banks only)
     BankWaiting = 59,              // [84] blocks a registered bank waits before it may take deposits
     RedeemDeadline = 60,           // [50] blocks a bank has to pay a redemption before the reserve pays and it is frozen
     // M3 banks, part 2.
@@ -98,6 +98,8 @@ enum class Param : std::uint32_t {
     FxMinSample = 74,              // [88] smallest FX trade counted for the valuation price, in micro-units
     FxCapBtc = 75,                 // a bank's open BTC position before any priced BTC trade, at most, in satoshi
     FxCapUsdt = 76,                // a bank's open USDT position before any priced USDT trade, at most, in micro-USDT
+    FedMinInterest = 77,           // blocks of interest a Fed loan costs, at least (or its term if shorter)
+    MinBlockIntervalMs = 78,       // a validator neither proposes nor votes for the next block sooner (0: no wait)
 };
 
 // A3.2 N2: room kept in a validator message ([72]) for a proposal's or decision's own fields around
