@@ -69,10 +69,14 @@ Durable Node::durable() const {
 // D20: timeouts and retention are liveness and storage settings, not validity rules: nodes agree on
 // every block whatever they use. The table holds the network's agreed values; a node follows them
 // for the block being decided unless its operator overrides them locally.
+// The minimum block interval is one of these settings too: each validator waits on its own clock after
+// it sees a decision, so no block comes sooner than that after the previous one as an honest validator
+// saw it (a quorum needs honest votes), and block validity does not depend on anyone's clock.
 Timing Node::timing() const {
     if (timing_override_) return *timing_override_;
     return {static_cast<std::uint64_t>(engine_.parameter(Param::TimeoutBaseMs)),
-            static_cast<std::uint64_t>(engine_.parameter(Param::TimeoutCapMs))};
+            static_cast<std::uint64_t>(engine_.parameter(Param::TimeoutCapMs)),
+            static_cast<std::uint64_t>(engine_.parameter(Param::MinBlockIntervalMs))};
 }
 
 Retention Node::retention() const {
@@ -205,6 +209,7 @@ void Node::resetInstanceState() {
     precommit_timer_started_.clear();
     polka_done_.clear();
     timers_.clear();
+    waiting_ = false;
     sent_.clear();
     proposed_.clear();
     valid_cache_.clear();
@@ -257,7 +262,15 @@ void Node::start(std::uint64_t now, std::vector<Outgoing>& out) {
 void Node::beginInstance(std::uint64_t now, std::vector<Outgoing>& out) {
     resetInstanceState();
     loadInstanceContext();
-    startRound(0, now, out);
+    // Only a new block waits (k = 0, after a closing prime); its range decisions follow at once. The
+    // first block does not wait.
+    const std::uint64_t wait = previous_id_ && id_.k == 0 ? timing().min_interval_ms : 0;
+    if (wait > 0) {
+        waiting_ = true;
+        timers_.push_back({now + wait, 4, 0});
+    } else {
+        startRound(0, now, out);
+    }
     // Replay messages that arrived early for this instance; drop those for instances now past.
     auto pending = future_.find(id_);
     std::vector<std::pair<Message, std::uint32_t>> replay;
@@ -334,7 +347,7 @@ std::optional<Value> Node::getValue() {
 
 void Node::propose(std::uint64_t now, std::vector<Outgoing>& out) {
     const auto self = selfIndex();
-    if (!self || *self != proposer(round_) || step_ != Step::Propose) return;
+    if (waiting_ || !self || *self != proposer(round_) || step_ != Step::Propose) return;
     for (const auto& p : proposed_)
         if (p.round == round_) return;
     std::optional<Value> value = valid_;
@@ -436,7 +449,7 @@ void Node::evaluate(std::uint64_t now, std::vector<Outgoing>& out) {
         auto& rs = rounds_[round_];
         const std::uint64_t r = round_;
         // Rules 1-2: prevote on the round's proposal.
-        if (step_ == Step::Propose && rs.proposal) {
+        if (!waiting_ && step_ == Step::Propose && rs.proposal) {
             const auto& p = *rs.proposal;
             const Hash256 h = valueHash(p.value);
             const bool unlocked = locked_round_ == -1 || valueHash(*locked_) == h;
@@ -478,7 +491,8 @@ void Node::evaluate(std::uint64_t now, std::vector<Outgoing>& out) {
             changed = true;
         }
         // Rule 6: any precommit quorum starts the precommit timer.
-        if (count(rs.precommits, {}, true) >= q && precommit_timer_started_.insert(r).second) schedule(2, r, now);
+        if (!waiting_ && count(rs.precommits, {}, true) >= q && precommit_timer_started_.insert(r).second)
+            schedule(2, r, now);
         // Rule 7: a precommit quorum for a known valid value decides, in any round.
         for (const auto& [round, state] : rounds_) {
             std::map<Hash256, std::size_t> tally;
@@ -500,8 +514,8 @@ void Node::evaluate(std::uint64_t now, std::vector<Outgoing>& out) {
                 }
             }
         }
-        // Rule 8: n - q + 1 distinct senders in a higher round skip ahead to it.
-        for (auto it = rounds_.upper_bound(round_); it != rounds_.end(); ++it) {
+        // Rule 8: n - q + 1 distinct senders in a higher round skip ahead to it (not while waiting).
+        for (auto it = rounds_.upper_bound(round_); !waiting_ && it != rounds_.end(); ++it) {
             std::set<std::uint32_t> senders;
             for (const auto& [signer, v] : it->second.prevotes) senders.insert(signer);
             for (const auto& [signer, v] : it->second.precommits) senders.insert(signer);
@@ -527,6 +541,13 @@ void Node::tick(std::uint64_t now, std::vector<Outgoing>& out) {
                 if (p.round == round_) broadcast(p, out);
             if (!proposed_.empty() || selfIndex()) propose(now, out);
             schedule(3, round_, now);
+            continue;
+        }
+        if (t.kind == 4) {  // the minimum block interval has passed: round 0 starts
+            if (waiting_) {
+                waiting_ = false;
+                startRound(0, now, out);
+            }
             continue;
         }
         if (t.round != round_) continue;
