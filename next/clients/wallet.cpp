@@ -116,7 +116,7 @@ int usage() {
                  "                                        turn in deposits; the bank pays PAYEE (default you) in primes\n"
                  "  bank-settle --network ID --connect HOST:PORT --query PATH --key OPS --bank ID --redemption ID [--yes]\n"
                  "  bank-reserve --network ID --connect HOST:PORT --key OPS --bank ID --amount X [--yes]\n"
-                 "  bank-release --network ID --connect HOST:PORT --key OPS --bank ID --amount X [--yes]\n"
+                 "  bank-release --network ID --connect HOST:PORT --key OPS --bank ID --amount X [--asset P] [--yes]\n"
                  "                                        take primes out of the reserve, down to parameter 62 of deposits\n"
                  "  bank-rate --network ID --connect HOST:PORT --key OPS --bank ID --rate PCT [--yes]\n"
                  "                                        set the yearly deposit rate; a cut applies after parameter 61 blocks\n"
@@ -1197,6 +1197,31 @@ bool planMoney(const wire::Account& a, const Amount& amount, const Amount& fee, 
     return true;
 }
 
+// `amount` from a reserve account's main-chain holdings (largest first; with --asset, that prime only), in
+// lists of at most kMaxNoteMoney primes: one release each. Empty with `error` if the holdings are short.
+std::vector<std::vector<NoteMoney>> releaseParts(const wire::Account& reserve, const Amount& amount, std::string& error) {
+    std::vector<NoteMoney> pool;
+    for (const auto& h : reserve.holdings)
+        if (h.ring == 0 && h.amount != Amount(0) && (opt("asset").empty() || h.asset == Integer(opt("asset")))) pool.push_back({h.asset, h.amount});
+    std::stable_sort(pool.begin(), pool.end(), [](const NoteMoney& x, const NoteMoney& y) { return y.amount < x.amount; });
+    std::vector<std::vector<NoteMoney>> out;
+    Amount left = amount;
+    for (const auto& m : pool) {
+        if (left == Amount(0)) break;
+        if (out.empty() || out.back().size() == kMaxNoteMoney) out.emplace_back();
+        const Amount take = m.amount < left ? m.amount : left;
+        out.back().push_back({m.asset, take});
+        left = *left.sub(take);
+    }
+    if (left != Amount(0)) {
+        error = "the holdings" + std::string(reserve.truncated ? " listed" : "") + " do not cover " + primeText(amount) + " P";
+        return {};
+    }
+    for (auto& part : out)
+        std::sort(part.begin(), part.end(), [](const NoteMoney& x, const NoteMoney& y) { return x.asset < y.asset; });
+    return out;
+}
+
 Amount moneyTotal(const std::vector<NoteMoney>& money) {
     Amount t;
     for (const auto& m : money) t = *t.add(m.amount);
@@ -1902,10 +1927,37 @@ int bankCommand(BankKind kind) {
         if (!parseAmount(opt("amount"), x, error) || x == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }
         const auto ra = conn.account(reserveAddress(b.bank), 10, error);
         if (!ra) { std::cerr << what << ": " << error << "\n"; return 2; }
-        if (!planMoney(*ra, x, Amount(0), b.money, ignored, error)) { std::cerr << what << ": reserve account: " << error << "\n"; return 1; }
+        // One release lists at most 64 primes, and a reserve holds small pieces (10% of each coin deposited):
+        // a larger amount goes out in several releases (bank drill 2026-12-16, finding 1).
+        const auto parts = releaseParts(*ra, x, error);
+        if (parts.empty()) { std::cerr << what << ": reserve account: " << error << "\n"; return 1; }
+        const auto nonces = freeNonces(*a, readSentLog(), parts.size());
         std::vector<NoteMoney> none;
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
-        break;
+        Amount fees;
+        for (std::size_t i = 0; i < parts.size(); ++i) fees = *fees.add(fee);
+        if (!planMoney(*a, Amount(0), fees, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (parts.size() > 1)
+            std::cout << what << ": " << primeText(x) << " P in " << parts.size() << " releases (each lists at most " << kMaxNoteMoney
+                      << " primes); the chain checks the reserve rule at each\n";
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            b.money = parts[i];
+            b.nonce = nonces.at(i);
+            std::cout << what << ":\n";
+            printBankTx(b, std::cout);
+        }
+        if (!confirm(what)) return 1;
+        Amount sent;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            b.money = parts[i];
+            b.nonce = nonces.at(i);
+            b.public_key.clear();
+            if (const int rc = finishBank(b, k, a->key_registered, conn, what); rc != 0) {
+                if (parts.size() > 1) std::cerr << what << ": stopped; " << primeText(sent) << " of " << primeText(x) << " P sent\n";
+                return rc;
+            }
+            sent = *sent.add(moneyTotal(b.money));
+        }
+        return 0;
     }
     case BankKind::Borrow: {
         if (!parseAmount(opt("amount"), b.amount, error) || b.amount == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }

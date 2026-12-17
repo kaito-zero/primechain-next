@@ -25,9 +25,10 @@ Coins came from val1's testnet miner; the Bitcoin and Tron transactions are made
 
 1. **A reserve release carries at most about 3.2 P.** The reserve gets 10% of each coin deposited, so it
    holds pieces of about 0.05 P, and a release lists at most 64 of them. Nothing is stuck (a bank can
-   release several times), but taking 100 P out needs over 30 transactions. Proposal: the release names
-   only the amount and the chain picks the coins, as for settlements (fix 5). Changes the block rules:
-   next reset. Not yet agreed.
+   release several times), but taking 100 P out needs over 30 transactions. **Decided 2026-12-17:** no
+   change to the chain, because the bank should choose which primes it takes (some have earned more ring
+   income than others). The wallet splits a large release into several; tried live the same day (3.9 P
+   in two releases).
 2. **Repaying the Fed early saves nothing.** A loan owes the interest of the whole term (345,600 blocks)
    from the start; this one was repaid after a few blocks and cost the full 0.073972 P. This is as
    designed; whether the interest should follow the time used is open.
@@ -44,6 +45,34 @@ Coins came from val1's testnet miner; the Bitcoin and Tron transactions are made
 345,600 to 1,000 blocks, in force from height 9,307, and back from 10,639; a 1 P loan afterwards had the full
 term again. The reference miners ran at 1 s instead of 4 s meanwhile (about 84 blocks a minute instead
 of about 20), then went back.
+
+## Proposed rules for Fed loans (2026-12-17, for review; not built)
+
+The founder agreed on 2026-12-17: the Fed returns what it collects above the debt, a bank that can pay
+is made to pay before its notes are taken, and interest runs only for the time used. Exact rules:
+
+1. **Interest for the blocks used.** A loan's rate is fixed at borrowing, as now. What is owed at block h is
+   the amount plus interest for the blocks since the loan was made, and for at least a new parameter,
+   11,520 blocks (a day at 7.5 s), or the loan's term if that is shorter. `fed-repay` pays what is owed in
+   the block that includes it; the wallet shows it beforehand. The limit per bank (parameter 69) still
+   counts each loan with its full-term interest.
+2. **At the deadline the chain collects.** In the first block after it, the chain takes what is owed from
+   the bank's operations addresses, in role order. If that covers it, the loan closes, the pledged notes
+   are free again and the bank is not frozen. The reserve account is never used: it protects customers.
+   Unpaid withdrawals due in the same block are paid first.
+3. **If that is not enough,** the bank is frozen, the rest stays owed at the same rate, and the pledged
+   notes pass to the Fed. The chain tries the operations addresses again every 100 blocks.
+4. **Only money received counts.** Today a note counts against the loan at once, for all it still owes,
+   even if its issuer never pays. Instead each payment on it lowers the loan when it arrives.
+5. **The rest goes back.** When the loan is paid in full, whoever paid, the notes still open return to
+   the bank, the part of a payment above the debt goes to its first operations address, and the bank
+   unfreezes if nothing else is overdue.
+
+Example, the drill's loan 1: Bank A owed 10.000475 P and held far more. Under these rules the chain takes
+the 10.000475 P, and A keeps its 20.001 P note. Had A been empty, the note would have passed to the Fed,
+and of B's 20.001 P the Fed would have kept what was owed and A received about 10 P.
+
+These change the block rules and the state: next testnet reset.
 
 ## The ring auction (same day)
 
