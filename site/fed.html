@@ -77,16 +77,16 @@
 <p>From 2026-12-12 the design routes <strong>all protocol income</strong> to it: the Fed tax, transfer fees, and the ring share that would go to holders of the genesis primes 2 and 3 (which have no holders). Today's code still pays transfer fees to validators every 100-block epoch; that will change. <span class="tag designed">designed</span></p>
 
 <h3>Worked example: one block with the 5% tax</h3>
-<p>A block closes with prime p. The gap before p holds 19 composite numbers.</p>
+<p>Each block covers the numbers between the previous prime and the next one. Example: the chain stands at prime <strong>887</strong>; the next prime is <strong>907</strong>. The numbers 888, 889, &hellip;, 906 are all composite: <strong>19 composite numbers</strong> (907 &minus; 887 &minus; 1). Miners prove each of them composite; one miner proves 907 prime, which closes the block.</p>
 <table>
 <tr><th>Step</th><th>Micro-units</th></tr>
 <tr><td>Main reward (parameter 1)</td><td>1,000,000</td></tr>
 <tr><td>Fed tax, 5%, taken first</td><td>50,000 to the Fed fund</td></tr>
 <tr><td>Left for the miners</td><td>950,000</td></tr>
 <tr><td>Prime finder, 50%</td><td>475,000</td></tr>
-<tr><td>Composite miners, 50%, per composite: 475,000 ÷ 19</td><td>25,000 each</td></tr>
+<tr><td>Composite miners, 50%: 475,000 ÷ 19 composites</td><td>25,000 per composite number</td></tr>
 </table>
-<p>Total issuance is unchanged: the tax is part of the reward, not extra money. While the fund holds at least its target, the tax is 0 and miners split the full 1,000,000 (500,000 and 500,000).</p>
+<p>A miner who proved 5 of the 19 composites gets 5 &times; 25,000 = 125,000. Total issuance is unchanged: the tax is part of the reward, not extra money. While the fund holds at least its target, the tax is 0 and miners split the full 1,000,000 (500,000 and 500,000).</p>
 
 <h3>The target</h3>
 <p>The target (parameter 93) has two parts. The <strong>lending core</strong> is sized to the banking system's liabilities (proposed: a share of total bank deposits, with a fixed minimum). Running costs never touch it. The <strong>operating reserve</strong> is a voted number of epochs of pay and dividends, so pay continues through a slow patch. Before any bank exists, the fund simply fills. <span class="tag designed">designed</span></p>
