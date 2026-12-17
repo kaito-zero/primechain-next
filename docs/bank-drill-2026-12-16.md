@@ -18,7 +18,8 @@ Coins came from val1's testnet miner; the Bitcoin and Tron transactions are made
 | FX: customer sells, bank pays 5 P | passed |
 | Interbank loan, 20 P for 3,000 blocks | passed; rate 7.00% from one sample (fix 3) |
 | Fed loan of 10 P against that note, repaid | passed; 10.073972 P owed, as computed by hand |
-| Fed loan default | not run |
+| Fed loan not repaid, pledged note still open | passed: in the first block after the deadline the note passed to the Fed and the loan closed; the note's 20.001 P was then paid to the Fed |
+| Fed loan not repaid, pledged note already paid off | passed: the bank was frozen and a deposit refused with its reason; it opened again once it repaid |
 
 ## Findings
 
@@ -30,6 +31,19 @@ Coins came from val1's testnet miner; the Bitcoin and Tron transactions are made
 2. **Repaying the Fed early saves nothing.** A loan owes the interest of the whole term (345,600 blocks)
    from the start; this one was repaid after a few blocks and cost the full 0.073972 P. This is as
    designed; whether the interest should follow the time used is open.
+
+3. **After a default the Fed keeps the whole note.** Bank A owed 10.000475 P and lost a note worth
+   20.001 P; the difference stayed in the Fed fund. The design says the notes pass to the fund and does
+   not mention a surplus (in a ring auction the surplus goes back to the borrower). Open: should the
+   Fed return what it collects above the loan?
+4. **A defaulting bank is not made to pay.** Bank A held far more than the 5 P it owed, and the chain only
+   froze it. An unpaid withdrawal, by contrast, is taken from the reserve and the operations addresses.
+   Open: should an overdue Fed loan be taken from the operations addresses too?
+
+**How the default was run.** Validators val2 and val3 voted parameter 68 (the longest Fed loan) from
+345,600 to 1,000 blocks, in force from height 9,307, and back from 10,639; a 1 P loan afterwards had the full
+term again. The reference miners ran at 1 s instead of 4 s meanwhile (about 84 blocks a minute instead
+of about 20), then went back.
 
 ## The ring auction (same day)
 
