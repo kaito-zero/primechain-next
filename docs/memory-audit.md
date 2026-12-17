@@ -237,3 +237,54 @@ memory.
 **Before a public chain (adds to the list above):** deposits move from the light state into state store
 tables, with the notes and the ring registry; a pace for blocks that the disk estimates hold to (the
 minimum interval); disk alerts on the validators.
+
+## Revisit before the public testnet (2026-12-17)
+
+Measured on testnet 4 (build 0787749, height ~13,900) and from testnet 3's whole run (299,432 blocks).
+
+**The chain's own growth is fine.** The validator's own memory (`rss_anon`) stayed between 89 and 155 MB
+over testnet 3's 300,000 blocks; the steps are snapshots and allocator retention, not growth. Pages of the
+state store files (`rss_file`) grew about 0.85 MB per 1,000 blocks (255 MB at the end), which the system can
+take back. Disk: testnet 3's chain directory was 539 MB at 299,432 blocks, **1.8 KB per block**. Seals and
+certificates look large on a young chain (38 MB and 27 MB at 13,900 blocks) because the node keeps them for
+the last 1,000 blocks plus one checkpoint every 100: over the long run about 330 B per block together.
+
+**What outside clients can make a validator hold (bounded by the code):**
+
+| | Bound | Worst case |
+|---|---|---|
+| public connections | 256, 8 per address | |
+| replies waiting per connection | 1 MB (`public_send_bytes`) | 256 MB |
+| a frame being read per connection | 256 KB (parameter MessageBytes) | 64 MB |
+| submissions waiting for their check | 16 MB (`public_queue_bytes`) | 16 MB |
+| **waiting transfers, notes, bank transactions, ring commits, ring payees** | **10,000 items each (parameter 8), no byte limit** | **see below** |
+
+**Finding: the waiting lists can be filled by anyone, for good.** On arrival a transfer (likewise a note, a
+bank transaction, a ring commit) is checked for its form, its signature and that its nonce is not used; not
+that the sender holds anything. A transaction whose nonce is ahead of the chain's waits for the ones before
+it and is never dropped. So one client with a fresh key and no coins can send 10,000 transfers with nonces
+far ahead: the list stays full (every honest transfer is answered "busy") and nothing ever clears it. The
+largest transfer is 57 KB encoded (1,000 outputs, key, memo; a one-output transfer with its key is 5.5 KB),
+several times that decoded in memory: 10,000 of them are about 0.6 GB encoded and likely 1.5 GB or more in
+memory, against the 1,200 MB cap. The validators relay accepted submissions to each other, so all three would
+fill at once. At the per-client limits (50 frames a second, 8 connections per address) one address fills the
+list in under a minute. This does not change any block; it is the validators' own admission policy.
+
+**Proposed fix (local policy, no block rule changes, so no reset):**
+
+1. A sender may have at most 16 transactions waiting, with nonces at most 16 above the chain's.
+2. A transfer is admitted only if the sender holds its inputs now; other kinds only if the fee holding can
+   pay. Checked again when the chain moves; what can no longer be paid is dropped.
+3. Each list also has a byte limit (32 MB), besides the 10,000 items.
+4. A transaction still waiting after 1,000 blocks is dropped.
+
+With the fix the waiting lists hold at most ~5 x 32 MB; with the connections above the worst case is about
+500 MB on top of the validator's ~150 MB and the pages it can give back: under the 1,200 MB cap.
+
+**Disk with outside miners.** The pace is limited by the validators' CPU, at most about 85 blocks a minute
+(seen on testnet 4 with 1 s miners), about 120,000 blocks a day: **about 220 MB a day per validator**. Free:
+val1 18 GB, val2 15 GB (also the follower and its index), val3 32 GB; val2 lasts about 6-8 weeks at that pace.
+The journals are 1.3-3.1 GB. Before opening: a disk check in the health log with an alert below 5 GB.
+
+**Still open from earlier revisits:** notes, deposits and the ring registry in the light state (written in full
+every block); not a problem at drill sizes.
