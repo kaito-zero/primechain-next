@@ -89,7 +89,7 @@ bool Engine::submitRingCommit(const RingCommit& c, std::string& error) {
     if (c.nonce <= nonce(c.discoverer)) { error = "nonce already used"; return false; }
     if (arrested(c.discoverer)) { error = arrestText(c.discoverer); return false; }
     {
-        const auto cost = c.deposit.add(Amount::fromRaw(parameter(Param::MinFee)));
+        const auto cost = c.deposit.add(leastFee(c));
         if (!cost || !canPay(c.discoverer, c.deposit_asset, *cost)) { error = "insufficient balance for the deposit and fee"; return false; }
     }
     if (!admitWaiting(kWaitCommits, c.discoverer, c.nonce, encode(c), error)) return false;
@@ -113,7 +113,7 @@ bool Engine::applyRingCommit(const RingCommit& c, std::uint64_t index, std::stri
     const AssetId asset = AssetId::main(c.deposit_asset);
     // A commit pays the minimum fee (parameter MinFee in force, a policy tool) to the fee pool, in
     // the deposit's asset, besides the deposit, so commits are never free even at deposit 0.
-    const Amount fee = Amount::fromRaw(parameter(Param::MinFee));
+    const Amount fee = leastFee(c);
     const std::optional<Amount> cost = c.deposit.add(fee);
     if (!cost) { error = "deposit and fee overflow"; return false; }
     if (ledger_.owned(asset, c.discoverer) < *cost) { error = "insufficient balance for the deposit and fee"; return false; }

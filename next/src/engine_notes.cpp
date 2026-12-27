@@ -53,7 +53,7 @@ bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
     if (n.network_id != policy_.network_id) { error = "wrong network"; return false; }
     if (n.signer.empty()) { error = "missing signer"; return false; }
     if (n.nonce == 0) { error = "nonces start at 1"; return false; }
-    if (n.fee < Amount::fromRaw(parameter(Param::MinFee))) { error = "fee below minimum"; return false; }
+    if (n.fee < leastFee(n)) { error = "fee below minimum"; return false; }
     if (!ledger_.isMainPrime(n.fee_asset)) { error = "unknown fee asset"; return false; }
     for (std::size_t i = 0; i < n.money.size(); ++i) {
         if (i > 0 && !(n.money[i - 1].asset < n.money[i].asset)) { error = "money must be in strictly increasing asset order"; return false; }

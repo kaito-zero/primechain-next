@@ -228,7 +228,7 @@ bool Engine::checkCashForm(const CashTx& t, std::string& error) const {
                 if (t.money[j].asset == t.money[i].asset) { error = "an asset twice in the payment"; return false; }
         }
         if (!ledger_.isMainPrime(t.fee_asset)) { error = "unknown fee asset"; return false; }
-        if (t.fee < Amount::fromRaw(parameter(Param::MinFee))) { error = "fee below the minimum"; return false; }
+        if (t.fee < leastFee(t)) { error = "fee below the minimum"; return false; }
         return checkSigned(cashSigningPayload(t), t.buyer, t.public_key, t.signature, error);
     }
     if (t.kind == CashTxKind::Seal) {
@@ -236,7 +236,7 @@ bool Engine::checkCashForm(const CashTx& t, std::string& error) const {
         if (t.nonce == 0) { error = "nonces start at 1"; return false; }
         if (t.seals.empty() || t.seals.size() > kMaxCashSealsPerTx) { error = "1 to 16 seals at a time"; return false; }
         if (!ledger_.isMainPrime(t.fee_asset)) { error = "unknown fee asset"; return false; }
-        if (t.fee < Amount::fromRaw(parameter(Param::MinFee))) { error = "fee below the minimum"; return false; }
+        if (t.fee < leastFee(t)) { error = "fee below the minimum"; return false; }
         return checkSigned(cashSigningPayload(t), t.buyer, t.public_key, t.signature, error);
     }
     if (t.kind == CashTxKind::Claim) {

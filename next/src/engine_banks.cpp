@@ -43,7 +43,7 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
     if (b.network_id != policy_.network_id) { error = "wrong network"; return false; }
     if (b.signer.empty()) { error = "missing signer"; return false; }
     if (b.nonce == 0) { error = "nonces start at 1"; return false; }
-    if (b.fee < Amount::fromRaw(parameter(Param::MinFee))) { error = "fee below minimum"; return false; }
+    if (b.fee < leastFee(b)) { error = "fee below minimum"; return false; }
     if (!ledger_.isMainPrime(b.fee_asset)) { error = "unknown fee asset"; return false; }
     if (b.name.size() > kMaxBankName) { error = "bank name too long"; return false; }
     if (!checkMoneyForm(b.money, error)) return false;

@@ -2892,8 +2892,27 @@ block, 1,000 to start, and the four rules below:
 4. **Paying with small pieces:** note payments, FX trades and cash buys list at most 256 pieces (about
    12.8 P of Fed money; 64 before); larger sums are paid in several transactions.
 5. **Transactions (parameter 98):** the transfers of a block list at most 2,000 pieces together, and each
-   other kind of transaction at most half as many. A transfer counts its inputs and outputs, less one for
-   the fee; the others count the assets they list, and two. What does not fit waits.
+   other kind of transaction at most half as many. What does not fit waits.
+
+**What a piece is (founder, 2026-12-27): one prime sent to one receiver.** A transfer counts its outputs. Its
+inputs need no count: each is also in an output, but for one that pays the fee. Notes, bank transactions and
+cash buys count the primes they list, and two for the record they change; a commit counts two.
+
+**The fee (founder, 2026-12-27): at least 10u (0.00001 P) for each piece,** the price of a cash stamp. The
+validators can vote it between 0 and 10,000u (0.01 P). Primes and ranges are free, a cash spend pays with its
+stamp, and what the chain itself pays costs no fee. All fees go to the Fed fund.
+
+| Payment | Pieces | Least fee |
+|---|---|---|
+| Part of one prime to one person | 1 | 10u |
+| Ten primes to one person | 10 | 100u |
+| 200 primes to one person | 200 | 2,000u |
+| One prime split among 1,000 people | 1,000 | 10,000u (0.01 P) |
+| A note issued | 2 | 20u |
+| A note paid with one prime | 3 | 30u |
+
+A fee is paid from one prime. That is easy at 10u; at the highest fee a prime of 0.45 P pays for 45 pieces, and
+larger payments have to be split.
 
 ### Pay, like a salary (agreed 2026-12-12)
 

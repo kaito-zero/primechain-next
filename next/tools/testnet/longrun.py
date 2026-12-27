@@ -251,7 +251,7 @@ class Run:
         out = os.path.join(net.root, "transfer-last.txt")
         f = open(out, "wb")
         args = [net.wallet_bin, "transfer", "--network", net.network, "--connect", "127.0.0.1:%d" % net.public(via),
-                "--bind", "127.0.0.3", "--key", net.keys["alice"], "--to", net.bob, "--amount", "1000u", "--fee", "1u",
+                "--bind", "127.0.0.3", "--key", net.keys["alice"], "--to", net.bob, "--amount", "1000u",
                 "--wait", "180", "--yes"]
         self.transfers_sent = getattr(self, "transfers_sent", 0) + 1
         if self.transfers_sent % 2 == 0:  # T1-0: every other transfer carries a memo

@@ -78,7 +78,7 @@ bool Engine::submitPuzzle(const PuzzleTx& t, std::string& error) {
     if (t.kind == PuzzleKind::Commit) {
         if (t.nonce <= nonce(t.solver)) { error = "nonce already used"; return false; }
         if (arrested(t.solver)) { error = arrestText(t.solver); return false; }
-        const auto cost = t.deposit.add(Amount::fromRaw(parameter(Param::MinFee)));
+        const auto cost = t.deposit.add(leastFee(t));
         if (!cost || !canPay(t.solver, t.deposit_asset, *cost)) { error = "insufficient balance for the deposit and fee"; return false; }
         n = t.nonce;
     }
@@ -105,7 +105,7 @@ bool Engine::applyPuzzle(const PuzzleTx& t, std::uint64_t index, std::string& er
         if (t.deposit != z.spec.deposit) { error = "deposit differs from the puzzle's deposit"; return false; }
         if (t.nonce != nonce(t.solver) + 1) { error = "nonce out of order"; return false; }
         const AssetId asset = AssetId::main(t.deposit_asset);
-        const Amount fee = Amount::fromRaw(parameter(Param::MinFee));
+        const Amount fee = leastFee(t);
         const std::optional<Amount> cost = t.deposit.add(fee);
         if (!cost) { error = "deposit and fee overflow"; return false; }
         if (ledger_.owned(asset, t.solver) < *cost) { error = "insufficient balance for the deposit and fee"; return false; }

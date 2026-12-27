@@ -18,7 +18,7 @@ const std::vector<ParamSpec> kSpecs = {
     {Param::FinderShareBp, "prime finder share (bp)", 0, kBp, 5000},
     {Param::MaxRangeComposites, "composites per range", 1, 1024, 1024},    // 1,024 is also the decoder's bound
     {Param::MaxIntegerBytes, "main-chain integer bytes", 16, 64, 64},      // 64 is also the decoder's bound
-    {Param::MinFee, "minimum fee", 0, kMaxMoney, 1},
+    {Param::MinFee, "minimum fee per piece", 0, 10000, 10},
     {Param::MaxOutputs, "outputs per transfer", 1, 100000, 1000},
     {Param::EpochLength, "epoch length (blocks)", 1, 1000000000, 100},
     {Param::GovernanceNotice, "governance notice (blocks)", 1, 1000000000, 100},
@@ -192,7 +192,7 @@ std::string checkParameters(const ParameterValues& values) {
             return "parameter 88 (smallest FX trade for the price) above 256 assets of 0.45 P";
         if (at(values, Param::MinFedLoan) > list)  // a repayment pays the whole loan in at most 64 assets
             return "parameter 49 (smallest Fed loan) above 256 assets of 0.45 P";
-        if (at(values, Param::RingDeposit) + at(values, Param::MinFee) > kHolding)  // one asset pays both
+        if (at(values, Param::RingDeposit) + 2 * at(values, Param::MinFee) > kHolding)  // one asset pays both; a commit is 2 pieces
             return "ring deposit plus minimum fee above one asset of 0.45 P";
     }
     return {};

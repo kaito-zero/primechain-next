@@ -1501,10 +1501,10 @@ void limitsTest(const std::string& binary, std::uint16_t base) {
             Transfer t;
             t.network_id = net.network;
             t.sender = a;
-            t.inputs.push_back({h.asset, Amount(2)});
+            t.inputs.push_back({h.asset, Amount(11)});
             t.outputs.push_back({h.asset, Amount(1), "PCsomeone"});
             t.fee_asset = h.asset;
-            t.fee = Amount(1);
+            t.fee = Amount(10);
             t.nonce = nonce;
             t.signature = *crypto::signProtocolMessage(alice.secret_key, transferSigningPayload(t), error);
             const auto f = frameOf(t, ctx);
@@ -1700,7 +1700,7 @@ void walletTest(const std::string& binary, std::uint16_t base) {
                 slurp(bob2_key).rfind("PCNXKEY2", 0) == 0 && addressOf(net, bob2_key) == bob,
             "lock adds a passphrase and keeps the address:\n" + slurp(net.root + "/bob-lock.txt"));
     const std::string alice = addressOf(net, key);
-    const auto [rc1, sent] = wallet({"transfer", "--yes", "--key", key, "--to", bob, "--amount", "1000u", "--fee", "1u", "--memo",
+    const auto [rc1, sent] = wallet({"transfer", "--yes", "--key", key, "--to", bob, "--amount", "1000u", "--memo",
                                      "invoice 42", "--wait", "90"},
                                     "transfer");
     require(rc1 == 0 && sent.find(": accepted") != std::string::npos && sent.find("included by height") != std::string::npos,
@@ -1716,11 +1716,11 @@ void walletTest(const std::string& binary, std::uint16_t base) {
     const std::string prime = sent.substr(at + 9, sent.find(' ', at + 9) - at - 9);
     {   // T1b: Bob pays 100 back with his locked hybrid key; a wrong passphrase is refused first.
         const auto [rcw, wrong] = wallet({"transfer", "--yes", "--key", bob2_key, "--passphrase-file", bad_pass, "--to", alice,
-                                          "--amount", "100u", "--fee", "1u"},
+                                          "--amount", "100u"},
                                          "bob-wrong-pass");
         require(rcw == 1 && wrong.find("wrong passphrase") != std::string::npos, "a wrong passphrase is refused:\n" + wrong);
         const auto [rcb, back] = wallet({"transfer", "--yes", "--key", bob2_key, "--passphrase-file", pass, "--to", alice, "--amount",
-                                         "100u", "--fee", "1u", "--asset", prime, "--wait", "90"},
+                                         "100u", "--asset", prime, "--wait", "90"},
                                         "bob-pays-back");
         require(rcb == 0 && back.find(": accepted") != std::string::npos && back.find("included by height") != std::string::npos,
                 "Bob's hybrid transfer is accepted and included:\n" + back);
@@ -1733,13 +1733,13 @@ void walletTest(const std::string& binary, std::uint16_t base) {
                                    "127.0.0.1:" + std::to_string(net.publicPort(i)), "--bind", "127.0.0.3"},
                         out) == 0,
                 "Bob's balance");
-        require(slurp(out).find("holding: prime " + prime + " 899") != std::string::npos,
-                "validator " + std::to_string(i) + " shows Bob 899 of prime " + prime + " (1000 - 100 - fee 1):\n" + slurp(out));
+        require(slurp(out).find("holding: prime " + prime + " 890") != std::string::npos,
+                "validator " + std::to_string(i) + " shows Bob 890 of prime " + prime + " (1000 - 100 - fee 10):\n" + slurp(out));
     }
     const auto [rc2, after] = wallet({"balance", "--key", key}, "alice-after");
     require(rc2 == 0 && after.find("nonce: 1") != std::string::npos && after.find("key_registered: yes") != std::string::npos,
             "Alice's nonce is 1 after the transfer");
-    std::cout << "  Alice sent 1000 micro-units of prime " << prime << " to Bob (fee 1); Bob (hybrid key, locked) sent 100 back;"
+    std::cout << "  Alice sent 1000 micro-units of prime " << prime << " to Bob (fee 10); Bob (hybrid key, locked) sent 100 back;"
                  " every validator shows it\n";
     for (std::size_t i = 0; i < 3; ++i) net.stop(i);
     std::cout << "net wallet: PASS (" << checks << " checks, " << seconds() - t0 << " s)\n";
@@ -1865,7 +1865,7 @@ void stallTest(const std::string& binary, std::uint16_t base) {
     relay.mode(StallRelay::Mode::FirstBigSend);
     const std::string bob = addressOf(net, newMinerKey(net, "bob"));
     {
-        const auto [rc, out, took] = wallet({"transfer", "--yes", "--key", key, "--to", bob, "--amount", "1000u", "--fee", "1u", "--wait", "90"},
+        const auto [rc, out, took] = wallet({"transfer", "--yes", "--key", key, "--to", bob, "--amount", "1000u", "--wait", "90"},
                                             via, "stall-transfer");
         require(rc == 0 && out.find("asking again on a fresh connection") != std::string::npos && out.find("included by height") != std::string::npos,
                 "a transfer whose answer stalled is sent again and included:\n" + out);
@@ -2004,7 +2004,7 @@ void cashWalletTest(const std::string& binary, std::uint16_t base) {
         b.kind = BankKind::Found;
         b.signer = address("founder");
         for (const auto& h : f.holdings) if (h.ring == 0 && h.amount != Amount(0)) { b.fee_asset = h.asset; break; }
-        b.fee = Amount(1);
+        b.fee = Amount(20);
         b.nonce = f.nonce + 1;
         b.name = "Cash Wallet Bank";
         b.founders = {{address("founder"), Amount(3000)}};
@@ -2190,6 +2190,7 @@ void mempoolTest() {
     rec.payout_address = crypto::addressFromProtocolPublicKey(payout->public_key);
     Policy policy;
     policy.network_id = "test-mempool";
+    policy.min_fee_micro_units = 1;
     policy.epoch_length = 1000;
     const Bytes payload = validatorBindingPayload(policy.network_id, rec);
     rec.consensus_signature = *crypto::signProtocolMessage(key->secret_key, payload, error);

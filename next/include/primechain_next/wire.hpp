@@ -269,6 +269,7 @@ struct Account {
     bool key_registered{false};  // a transfer may leave its public key out once registered
     bool truncated{false};
     std::vector<AccountHolding> holdings;  // in asset order (after the request's cursor), at most kMaxHoldings
+    std::uint64_t piece_fee{0};  // the least fee for each piece (parameter 5), so that a wallet can work out a fee
     bool operator==(const Account&) const = default;
 };
 

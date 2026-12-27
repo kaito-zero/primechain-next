@@ -37,7 +37,7 @@ constexpr std::uint32_t kAuthBytes = 2 + kMaxSignature;
 constexpr std::uint32_t kAccountRequestBytes = 2 + kMaxNetworkId;
 constexpr std::uint32_t kAccountPageRequestBytes = kAccountRequestBytes + kVarint + (kVarint + kMaxMainInteger) + kVarint;
 constexpr std::uint32_t kHoldingBytes = kVarint + (kVarint + kMaxMainInteger) + kVarint + 19;  // amount: 128-bit varint
-constexpr std::uint32_t kAccountBytes = (2 + kMaxNetworkId) + kVarint + 32 + kVarint + 1 + 1 + kVarint +
+constexpr std::uint32_t kAccountBytes = (2 + kMaxNetworkId) + kVarint + 32 + kVarint + 1 + 1 + kVarint + kVarint +
                                         static_cast<std::uint32_t>(kMaxHoldings) * kHoldingBytes;
 // T1a: the query socket (query.hpp: kMaxRequestBytes, kMaxAnswerBytes and kMaxReasonBytes).
 constexpr std::uint32_t kQueryRequestBytes = 1024;
@@ -326,6 +326,7 @@ struct BodyWriter {
         w.varint(a.nonce);
         w.u8(a.key_registered ? 1 : 0);
         w.u8(a.truncated ? 1 : 0);
+        w.varint(a.piece_fee);
         w.varint(a.holdings.size());
         for (const auto& h : a.holdings) {
             w.varint(h.ring);
@@ -564,7 +565,7 @@ bool decodeTyped(Type type, const Bytes& body, Message& out, const Limits& limit
         std::uint8_t registered = 0, truncated = 0;
         std::uint64_t count = 0;
         if (!r.text(a.address, kMaxNetworkId) || !r.varint(a.height) || !r.hash(a.tip) || !r.varint(a.nonce) ||
-            !r.u8(registered) || registered > 1 || !r.u8(truncated) || truncated > 1 || !r.varint(count) ||
+            !r.u8(registered) || registered > 1 || !r.u8(truncated) || truncated > 1 || !r.varint(a.piece_fee) || !r.varint(count) ||
             count > kMaxHoldings || count > r.remaining())
             return fail("bad account");
         a.key_registered = registered == 1;

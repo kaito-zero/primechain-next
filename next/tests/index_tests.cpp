@@ -132,10 +132,10 @@ Transfer makeTransfer(const Engine& e, const Miner& from, const Integer& asset, 
     Transfer t;
     t.network_id = e.policy().network_id;
     t.sender = from.address;
-    t.inputs = {{asset, Amount(amount * to.size() + 1)}};
+    t.inputs = {{asset, Amount((amount + 1) * to.size())}};
     for (const auto& r : to) t.outputs.push_back({asset, Amount(amount), r});
     t.fee_asset = asset;
-    t.fee = Amount(1);
+    t.fee = Amount(to.size());  // 1u a piece
     t.nonce = e.nonce(from.address) + 1;
     t.memo.assign(memo.begin(), memo.end());
     if (!e.hasKey(from.address)) t.public_key = from.key.public_key;
@@ -176,7 +176,7 @@ void requireSameFiles(const std::string& a, const std::string& b, const std::str
 
 struct World {
     std::string root;
-    Policy policy;
+    Policy policy = [] { Policy p; p.min_fee_micro_units = 1; return p; }();  // 1u a piece
     Genesis genesis;
     std::vector<Miner> miners, receivers, payouts;
     std::optional<Engine> engine;

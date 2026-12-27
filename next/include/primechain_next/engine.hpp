@@ -66,7 +66,7 @@ struct Policy {
     // Genesis starting values of some parameters (D20); they seed the parameter table and are
     // changed afterwards only by vote. Other parameters start from `parameters`, else their defaults.
     std::uint64_t reward_micro_units{1000000};  // D8
-    std::uint64_t min_fee_micro_units{1};       // D16 (v1: 1 micro-unit)
+    std::uint64_t min_fee_micro_units{10};      // per piece (founder, 2026-12-27; v1: 1 per transfer)
     std::uint64_t max_outputs{1000};            // D16 bulk-send cap
     std::uint64_t epoch_length{100};            // D17: the fee pool goes to the Fed fund every N blocks
     std::uint64_t governance_notice{100};       // A3-2: minimum blocks between quorum and effect
@@ -551,6 +551,9 @@ private:
     static std::size_t piecesOf(const BankTx& b);
     static std::size_t piecesOf(const PuzzleTx& z);
     static std::size_t piecesOf(const CashTx& c);
+    // The least fee of a transaction: [5] for each piece (2026-12-27).
+    template <class T>
+    Amount leastFee(const T& t) const { return Amount::fromRaw(parameter(Param::MinFee) * piecesOf(t)); }
     std::size_t piecesPerBlock(bool transfers) const;  // [98]: of the transfers, or of each other list
     // Moves up to `amount` of main-chain primes from `from` to `to`, piece by piece (the largest first, from
     // its holdings); returns what moved.

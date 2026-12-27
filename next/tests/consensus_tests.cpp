@@ -215,7 +215,7 @@ struct Options {
     bool persistent{false};      // engines on a Store, so nodes can crash and restart
     std::uint64_t seed{1};
     std::uint64_t chunk{1000};   // largest range a miner submits (small values give several ranges per block)
-    Policy policy{};
+    Policy policy = [] { Policy p; p.min_fee_micro_units = 1; return p; }();  // 1u a piece
     Retention retention{};
     bool rings{false};           // B3.6: ring traffic (commits, reveals, work) from the miner
 };
@@ -394,7 +394,7 @@ struct Harness {
             const Hash256 id = quadraticRingId(Integer(p.d));
             if (e.rings().byId(id)) p.stage = 3;
             if (p.stage == 0 && earlier_open && e.height() >= 4) {
-                const Amount need = *Amount::fromRaw(e.parameter(Param::RingDeposit)).add(Amount::fromRaw(e.parameter(Param::MinFee)));
+                const Amount need = *Amount::fromRaw(e.parameter(Param::RingDeposit)).add(Amount::fromRaw(2 * e.parameter(Param::MinFee)));
                 for (const auto& x : e.assets().assets())
                     if (x.isMain() && !(e.balance(miner.address, x.q) < need)) {
                         RingCommit& c = p.commit;
@@ -1588,7 +1588,7 @@ void cashTest(const std::string& vectors) {
         b.kind = BankKind::Found;
         b.signer = net.miner.address;
         b.fee_asset = a;
-        b.fee = Amount(1);
+        b.fee = Amount(2);  // 2 pieces
         b.nonce = top().nonce(net.miner.address) + 1;
         b.name = "Cash Consensus Bank";
         b.founders = {{net.miner.address, Amount(3000)}};
@@ -1639,7 +1639,7 @@ void cashTest(const std::string& vectors) {
         t.money = {{a, Amount(std::uint64_t(id.second) * leaves.size())}};
         t.leaves = std::move(leaves);
         t.fee_asset = a;
-        t.fee = Amount(1);
+        t.fee = Amount(3);  // 2 pieces and the prime it pays with
         t.nonce = top().nonce(O.address) + 1;
         if (!top().hasKey(O.address)) t.public_key = O.pair.public_key;
         t.signature = sign(O, cashSigningPayload(t));

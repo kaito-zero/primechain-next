@@ -61,7 +61,7 @@ side is refused there from its header.
 | 49 | STATUS | V, P, B | protocol version, genesis hash, height, tip hash, open instance h, k, round, build commit (≤ 64 bytes); from N3 also the chain frontier and the accepted frontier (integers ≤ 64 bytes), for miners | fixed: 336 (188 before N3) |
 | 50 | SUBMISSION_RESULT | V, P | sha3 of the submission's body, code (1 accepted, 2 refused, 3 busy), reason (≤ 256 bytes); all zero for a refusal made from a frame's header (the body was not read) | fixed: 299 |
 | 51 | ACCOUNT_REQUEST | P | an address (≤ 256 bytes); proposed in N3 (`miner-and-wallet.md`) | fixed: 258 |
-| 52 | ACCOUNT | P | address, height, tip, last nonce, key registered (0/1), truncated (0/1), count ≤ 1,000, then per holding: ring, asset, index, amount; the validator's answer, not a proof (A4) | fixed: 113,322 |
+| 52 | ACCOUNT | P | address, height, tip, last nonce, key registered (0/1), truncated (0/1), the least fee per piece (parameter 5, 2026-12-27), count ≤ 1,000, then per holding: ring, asset, index, amount; the validator's answer, not a proof (A4) | fixed: 113,332 |
 | 53–62 | HISTORY_REQUEST … QUERY_STATUS_REQUEST | Q | a follower's query requests (T1a, below) | fixed: 1,024 |
 | 63 | QUERY_ANSWER | Q | the request's type, then its answer (T1a, below) | fixed: 4 MB + 1 |
 | 64 | QUERY_REFUSED | Q | the request's type, a reason (≤ 256 bytes) | fixed: 259 |

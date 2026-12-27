@@ -19,7 +19,7 @@ enum class Param : std::uint32_t {
     FinderShareBp = 2,          // [2] prime finder's share; composites get the rest (D8)
     MaxRangeComposites = 3,     // [3] composites per range (D4)
     MaxIntegerBytes = 4,        // [4] main-chain integer size (D14)
-    MinFee = 5,                 // [5] minimum transfer fee (D16)
+    MinFee = 5,                 // [5] minimum fee per piece (D16, 2026-12-27)
     MaxOutputs = 6,             // [6] outputs per transfer (D16)
     EpochLength = 7,            // [10] fee pool payout to the Fed fund every N blocks (D17)
     GovernanceNotice = 8,       // [11] blocks between quorum and effect (A3-2)

@@ -56,7 +56,7 @@ int usage() {
                  "                                        --all: also every watched address, with totals\n"
                  "  watch [--address A | --remove A]      watch-only addresses in wallet.conf (no key needed)\n"
                  "  transfer --network ID --connect HOST:PORT --key FILE --to ADDR --amount X\n"
-                 "           [--asset P] [--fee X (1u)] [--memo TEXT] [--wait SECONDS] [--yes]\n"
+                 "           [--asset P] [--fee X (for each piece)] [--memo TEXT] [--wait SECONDS] [--yes]\n"
                  "                                        pay X from any mix of main-chain primes (or only p P);\n"
                  "                                        shows the plan, asks (or --yes); a memo is public and\n"
                  "                                        permanent (at most parameter 80 bytes, 64 at the start)\n"
@@ -74,7 +74,7 @@ int usage() {
                  "  amounts: 2.5 is prime (6 decimals), 2500000u is micro-units; dates YYYY-MM-DD (UTC)\n"
                  "  defaults: ~/.primechain-next/wallet.conf (query, network, connect, key, passphrase-file, watch;\n"
                  "           PRIMECHAIN_NEXT_WALLET_CONF names another file)\n"
-                 "  upgrade --network ID --connect HOST:PORT --key OLD --to ADDR [--fee F (1)] [--yes]\n"
+                 "  upgrade --network ID --connect HOST:PORT --key OLD --to ADDR [--fee X] [--yes]\n"
                  "                                        move every main-chain holding of an old (ML-DSA only)\n"
                  "                                        key to a hybrid address; shows the plan, sends with --yes\n"
                  "  notes (M2, promissory notes; HEIGHT may be +N, blocks from now):\n"
@@ -333,85 +333,102 @@ struct Planned {
 };
 
 // Plans transfers that pay `lines` from main-chain holdings, fewest assets first (largest holdings
-// first), one fee per transfer, a line never split between transfers, at most `max_outputs` outputs
-// and `max_inputs` assets per transfer. Transfer i gets nonces[i]. Empty with `error` if funds are short.
-// The fee of a transfer comes from one holding (the engine takes it in one asset).
-std::vector<Planned> plan(std::vector<wire::AccountHolding> hs, const std::vector<Line>& lines, const Amount& fee,
+// first), a line never split between transfers, at most `max_outputs` outputs and `max_inputs` assets per
+// transfer. Transfer i gets nonces[i]. Empty with `error` if funds are short.
+// The fee is `rate` for each piece: each output, one prime to one receiver, and `extra` more (a note or a bank
+// transaction: 2). It comes from one holding (the engine takes it in one asset), so how many outputs there are
+// and what is left to pay with depend on each other: a transfer is planned again until its fee covers it.
+std::vector<Planned> plan(const std::vector<wire::AccountHolding>& hs, const std::vector<Line>& lines, const Amount& rate,
                           std::size_t max_outputs, std::size_t max_inputs, const std::vector<std::uint64_t>& nonces, const Address& me,
-                          const std::string& asset_only, std::string& error) {
+                          const std::string& asset_only, std::string& error, std::size_t extra = 0) {
     std::vector<wire::AccountHolding> pool;
     for (const auto& h : hs)
         if (h.ring == 0 && h.amount != Amount(0) && (asset_only.empty() || h.asset.get_str() == asset_only)) pool.push_back(h);
     std::stable_sort(pool.begin(), pool.end(), [](const auto& x, const auto& y) { return y.amount < x.amount; });
-    std::vector<Planned> out;
-    std::size_t at = 0;  // the pool entry being spent
+    // What transfers already planned took, by place in the pool: only what is touched, as an account may hold
+    // 200,000 primes.
+    std::map<std::size_t, Amount> spent;
+    std::size_t start = 0;  // everything before it is spent
     struct Open {
-        std::map<Integer, Amount> inputs;
+        std::map<std::size_t, Amount> taken;  // by place in the pool, the fee included
         std::vector<TransferOutput> outputs;
-        Integer fee_asset;
-        std::vector<std::size_t> lines;
+        std::size_t payer{0};                 // the holding that pays the fee
+        Amount fee;
+        std::vector<const Line*> lines;
     };
-    std::optional<Open> cur;
-    auto take = [&](Amount want, std::vector<std::pair<Integer, Amount>>& got) {  // from the pool, in order
-        while (want != Amount(0)) {
-            while (at < pool.size() && pool[at].amount == Amount(0)) ++at;
-            if (at >= pool.size()) return false;
-            const Amount t = pool[at].amount < want ? pool[at].amount : want;
-            pool[at].amount = *pool[at].amount.sub(t);
-            want = *want.sub(t);
-            got.emplace_back(pool[at].asset, t);
+    auto left = [&](const std::map<std::size_t, Amount>& taken, std::size_t i) {
+        Amount a = pool[i].amount;
+        if (const auto it = spent.find(i); it != spent.end()) a = *a.sub(it->second);
+        if (const auto it = taken.find(i); it != taken.end()) a = *a.sub(it->second);
+        return a;
+    };
+    // One transfer that pays these lines, with a fee for at least `pieces`.
+    auto build = [&](const std::vector<const Line*>& paid, std::size_t pieces) -> std::optional<Open> {
+        for (;;) {
+            Open o;
+            o.lines = paid;
+            const auto fee = rate.mul(pieces);
+            if (!fee) { error = "the fee is too large"; return std::nullopt; }
+            o.fee = *fee;
+            o.payer = start;  // the largest holding left that covers it
+            while (o.payer < pool.size() && (left(o.taken, o.payer) < o.fee || left(o.taken, o.payer) == Amount(0))) ++o.payer;
+            if (o.payer >= pool.size()) { error = "no single holding left covers the fee"; return std::nullopt; }
+            o.taken[o.payer] = o.fee;
+            std::size_t at = start;
+            for (const Line* line : paid) {
+                Amount want = line->amount;
+                while (want != Amount(0)) {
+                    while (at < pool.size() && left(o.taken, at) == Amount(0)) ++at;
+                    if (at >= pool.size()) { error = "the holdings do not cover the payments and fees"; return std::nullopt; }
+                    const Amount have = left(o.taken, at), t = have < want ? have : want;
+                    o.taken[at] = *o.taken[at].add(t);
+                    want = *want.sub(t);
+                    o.outputs.push_back({pool[at].asset, t, line->to});
+                }
+            }
+            if (o.outputs.size() + extra <= pieces) return o;
+            pieces = o.outputs.size() + extra;
         }
-        return true;
     };
+    std::vector<Planned> out;
+    std::optional<Open> cur;
     auto close = [&]() {
-        if (!cur || cur->outputs.empty()) return;
         Planned p;
         p.t.network_id = opt("network");
         p.t.sender = me;
-        for (const auto& [asset, amount] : cur->inputs) p.t.inputs.push_back({asset, amount});  // increasing asset order
+        std::map<Integer, Amount> inputs;  // increasing asset order
+        for (const auto& [i, amount] : cur->taken) {
+            inputs[pool[i].asset] = amount;
+            spent[i] = *spent[i].add(amount);
+        }
+        while (start < pool.size() && left({}, start) == Amount(0)) ++start;
+        for (const auto& [asset, amount] : inputs) p.t.inputs.push_back({asset, amount});
         p.t.outputs = cur->outputs;
-        p.t.fee_asset = cur->fee_asset;
-        p.t.fee = fee;
+        p.t.fee_asset = pool[cur->payer].asset;
+        p.t.fee = cur->fee;
         p.t.nonce = nonces.at(out.size());
-        p.lines = cur->lines;
+        for (const Line* line : cur->lines) p.lines.push_back(line->number);
         out.push_back(std::move(p));
         cur.reset();
     };
     for (const auto& line : lines) {
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            const auto saved_pool = pool;
-            const auto saved_at = at;
-            const bool fresh = !cur;
-            Open o = cur ? *cur : Open{};
-            std::vector<std::pair<Integer, Amount>> got;
-            if (fresh) {  // a new transfer pays its fee first, all from one holding (the largest that covers it)
-                std::size_t j = at;
-                while (j < pool.size() && pool[j].amount < fee) ++j;
-                if (j >= pool.size()) { error = "no single holding left covers the fee"; return {}; }
-                pool[j].amount = *pool[j].amount.sub(fee);
-                o.fee_asset = pool[j].asset;
-                o.inputs[o.fee_asset] = *o.inputs[o.fee_asset].add(fee);
-            }
-            if (!take(line.amount, got)) {
-                error = "the holdings do not cover the payments and fees";
-                return {};
-            }
-            for (const auto& [asset, amount] : got) {
-                o.inputs[asset] = *o.inputs[asset].add(amount);
-                o.outputs.push_back({asset, amount, line.to});
-            }
-            o.lines.push_back(line.number);
-            if (o.outputs.size() <= max_outputs && o.inputs.size() <= max_inputs) {
+        for (;;) {
+            std::vector<const Line*> paid = cur ? cur->lines : std::vector<const Line*>{};
+            paid.push_back(&line);
+            auto o = build(paid, (cur ? cur->outputs.size() : 0) + 1 + extra);
+            if (o && o->outputs.size() <= max_outputs && o->taken.size() <= max_inputs) {
                 cur = std::move(o);
                 break;
             }
-            pool = saved_pool;  // does not fit: close the open transfer and put the line in a new one
-            at = saved_at;
-            if (fresh) { error = "one payment needs more than the limits of a transfer"; return {}; }
-            close();
+            if (!cur) {  // alone in its transfer
+                if (o) error = "one payment needs more than the limits of a transfer";
+                return {};
+            }
+            close();  // does not fit: the line goes in a new transfer
         }
     }
-    close();
+    error.clear();
+    if (cur) close();
     return out;
 }
 
@@ -504,11 +521,17 @@ bool appendSentLog(const std::string& text, std::string& error) {
     return ok;
 }
 
-// The fee option: at least 1u (the minimum fee, parameter 5, is checked by the validator).
-bool feeArg(Amount& fee, std::string& error) {
-    if (!parseAmount(opt("fee").empty() ? "1u" : opt("fee"), fee, error)) return false;
-    if (fee == Amount(0)) { error = "the fee must be at least 1u"; return false; }
+// The fee option, for each piece (2026-12-27): --fee X, or else 0 here and the chain's least fee (rateOf).
+bool feeArg(Amount& rate, std::string& error) {
+    rate = Amount(0);
+    if (opt("fee").empty()) return true;
+    if (!parseAmount(opt("fee"), rate, error)) return false;
+    if (rate == Amount(0)) { error = "the fee must be at least 1u"; return false; }
     return true;
+}
+// What to pay for each piece: the option, or the least fee in force (parameter 5), which comes with the account.
+Amount rateOf(const Amount& option, const wire::Account& a) {
+    return option != Amount(0) ? option : Amount(std::max<std::uint64_t>(1, a.piece_fee));
 }
 
 std::string txHash(const Transfer& t) { return hex(sha3(encode(t))); }
@@ -694,7 +717,7 @@ int transfer() {
     const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "transfer: " << error << "\n"; return 2; }
     const SentLog log = readSentLog();
-    auto p = plan(a->holdings, {Line{to, amount, 0}}, fee, 1000, number("max-inputs", 256), freeNonces(*a, log, 1), me, opt("asset"),
+    auto p = plan(a->holdings, {Line{to, amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, log, 1), me, opt("asset"),
                   error);
     if (p.empty()) { std::cerr << "transfer: " << error << "\n"; return 1; }
     for (auto& x : p) x.t.memo.assign(memo.begin(), memo.end());
@@ -734,7 +757,7 @@ int bulkSend() {
     if (!connect(conn, error)) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
     const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
-    auto p = plan(a->holdings, {Line{opt("to"), amount, 0}}, fee, 1000, number("max-inputs", 256), freeNonces(*a, readSentLog(), 1), me,
+    auto p = plan(a->holdings, {Line{opt("to"), amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, readSentLog(), 1), me,
                   "", error);
     if (p.empty()) { std::cerr << "bulk-send: " << error << "\n"; return 1; }
     std::cout << "bulk-send " << primeText(amount) << " P to " << opt("to") << " in " << p.size() << " transfer(s):\n";
@@ -845,7 +868,7 @@ int sendMany() {
     std::vector<Planned> p;
     int rc = 0;
     if (!todo.empty()) {
-        p = plan(a->holdings, todo, fee, number("max-outputs", 100), number("max-inputs", 256), freeNonces(*a, log, todo.size()), me, opt("asset"),
+        p = plan(a->holdings, todo, rateOf(fee, *a), number("max-outputs", 100), number("max-inputs", 256), freeNonces(*a, log, todo.size()), me, opt("asset"),
                  error);
         if (p.empty()) { std::cerr << "send-many: " << error << "\n"; return 1; }
         const std::string memo = opt("memo");  // the same memo on every transfer of the run
@@ -1165,7 +1188,8 @@ int upgrade() {
     if (!loadKey(opt("key"), opt("passphrase-file"), k, error, true)) { std::cerr << "upgrade: " << error << "\n"; return 1; }
     const Address me = addressOfKey(k.public_key);
     if (me == to) { std::cerr << "upgrade: the key already is that address\n"; return 1; }
-    const std::uint64_t fee = number("fee", 1);
+    Amount rate, fees;
+    if (!feeArg(rate, error)) { std::cerr << "upgrade: " << error << "\n"; return 64; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "upgrade: " << error << "\n"; return 1; }
     const auto a = spendableAccount(conn, me, error);
@@ -1192,15 +1216,17 @@ int upgrade() {
         std::size_t payer = i;
         for (std::size_t j = i; j < end; ++j)
             if (hs[payer].amount < hs[j].amount) payer = j;
-        if (hs[payer].amount < *Amount(fee).add(Amount(1))) { dust += end - i; continue; }  // cannot pay a fee
+        const Amount fee = *rateOf(rate, *a).mul(end - i);  // one piece for each prime
+        if (hs[payer].amount < *fee.add(Amount(1))) { dust += end - i; continue; }  // cannot pay a fee
         moved += end - i;
         for (std::size_t j = i; j < end; ++j) {
-            const Amount out = j == payer ? *hs[j].amount.sub(Amount(fee)) : hs[j].amount;
+            const Amount out = j == payer ? *hs[j].amount.sub(fee) : hs[j].amount;
             t.inputs.push_back({hs[j].asset, hs[j].amount});
             t.outputs.push_back({hs[j].asset, out, to});
         }
         t.fee_asset = hs[payer].asset;
-        t.fee = Amount(fee);
+        t.fee = fee;
+        fees = *fees.add(fee);
         t.nonce = a->nonce + plan.size() + 1;
         // Every transfer carries the key until it is registered: the engine looks keys up in
         // finalized state, so a second transfer in the same block would otherwise be refused.
@@ -1209,7 +1235,7 @@ int upgrade() {
         if (plan.size() == kMaxTransfersPerRun) break;
     }
     std::cout << "upgrade " << me << " -> " << to << ": " << moved << " of " << hs.size() << " holdings in " << plan.size()
-              << " transfers, fee " << fee << " each\n";
+              << " transfers, fees " << fees.str() << "u\n";
     if (dust) std::cout << "  " << dust << " holdings too small to pay a fee are left\n";
     if (moved + dust < hs.size()) std::cout << "  the rest: run upgrade again once these are included\n";
     for (const auto& t : plan) {
@@ -1237,12 +1263,14 @@ const char* noteKindName(NoteKind k) {
     return k == NoteKind::Issue ? "issue" : k == NoteKind::Endorse ? "endorse" : k == NoteKind::Pay ? "pay" : k == NoteKind::Claim ? "claim" : "bid";
 }
 
-// Money of `amount` from main-chain holdings (largest first), as note money (increasing asset order); with
-// `fee`, the fee asset too (one holding covers it). Empty with `error` if the holdings are short.
-bool planMoney(const wire::Account& a, const Amount& amount, const Amount& fee, std::vector<NoteMoney>& money, Integer& fee_asset,
-               std::string& error) {
+// Money of `amount` from main-chain holdings (largest first), as note money (increasing asset order), and the
+// fee: `rate` for each piece, which is each prime listed and 2 more, from one holding. With amount 0 only a fee,
+// for `listed` primes that someone else pays. Empty with `error` if the holdings are short.
+bool planMoney(const wire::Account& a, const Amount& amount, const Amount& rate, std::vector<NoteMoney>& money, Integer& fee_asset,
+               Amount& fee, std::string& error, std::size_t listed = 0) {
     money.clear();
     if (amount == Amount(0)) {  // only a fee: the largest holding that covers it
+        fee = *rate.mul(2 + listed);
         const wire::AccountHolding* best = nullptr;
         for (const auto& h : a.holdings)
             if (h.ring == 0 && !(h.amount < fee) && (!best || best->amount < h.amount)) best = &h;
@@ -1250,7 +1278,7 @@ bool planMoney(const wire::Account& a, const Amount& amount, const Amount& fee, 
         fee_asset = best->asset;
         return true;
     }
-    auto p = plan(a.holdings, {Line{"-", amount, 0}}, fee, kMaxNoteMoney, kMaxNoteMoney, {1}, a.address, opt("asset"), error);
+    auto p = plan(a.holdings, {Line{"-", amount, 0}}, rate, kMaxNoteMoney, kMaxNoteMoney + 1, {1}, a.address, opt("asset"), error, 2);
     if (p.size() != 1) {
         if (error.empty()) error = "the holdings do not cover " + primeText(amount) + " P";
         return false;
@@ -1259,6 +1287,7 @@ bool planMoney(const wire::Account& a, const Amount& amount, const Amount& fee, 
     for (const auto& o : p[0].t.outputs) by[o.asset] = *by[o.asset].add(o.amount);
     for (const auto& [asset, x] : by) money.push_back({asset, x});
     fee_asset = p[0].t.fee_asset;
+    fee = p[0].t.fee;
     return true;
 }
 
@@ -1447,7 +1476,6 @@ int noteCommand(NoteKind kind) {
     n.network_id = opt("network");
     n.kind = kind;
     n.signer = me;
-    n.fee = fee;
     n.nonce = freeNonces(*a, readSentLog(), 1).at(0);
     if (kind != NoteKind::Issue && !hashArg("note", n.note, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
     if (kind == NoteKind::Issue && !scheduleArg(a->height, n.schedule, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
@@ -1494,15 +1522,18 @@ int noteCommand(NoteKind kind) {
     Amount price;
     if (kind == NoteKind::Pay || kind == NoteKind::Bid) {
         if (!parseAmount(opt("amount"), amount, error) || amount == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }
-        if (!planMoney(*a, amount, fee, n.money, n.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, amount, rateOf(fee, *a), n.money, n.fee_asset, n.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     } else {
         Integer ignored;
-        if (!planMoney(*a, Amount(0), fee, n.money, n.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), n.money, n.fee_asset, n.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         if (!opt("price").empty()) {  // paid from the holder's holdings (public balances)
             if (!parseAmount(opt("price"), price, error) || price == Amount(0)) { std::cerr << what << ": bad --price\n"; return 64; }
             const auto ha = conn.account(n.holder, 10, error);
             if (!ha) { std::cerr << what << ": " << error << "\n"; return 2; }
-            if (!planMoney(*ha, price, Amount(0), n.money, ignored, error)) { std::cerr << what << ": the holder: " << error << "\n"; return 1; }
+            Amount none_paid;  // the holder pays the price, the signer the fee, which counts the primes of the price
+            std::vector<NoteMoney> none;
+            if (!planMoney(*ha, price, Amount(0), n.money, ignored, none_paid, error)) { std::cerr << what << ": the holder: " << error << "\n"; return 1; }
+            if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, n.fee_asset, n.fee, error, n.money.size())) { std::cerr << what << ": " << error << "\n"; return 1; }
         }
     }
     std::cout << what << ":\n";
@@ -1863,7 +1894,6 @@ int bankCommand(BankKind kind) {
     b.network_id = opt("network");
     b.kind = kind;
     b.signer = me;
-    b.fee = fee;
     b.nonce = freeNonces(*a, readSentLog(), 1).at(0);
     if (kind != BankKind::Found && !hashArg("bank", b.bank, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
     Integer ignored;
@@ -1895,7 +1925,7 @@ int bankCommand(BankKind kind) {
         for (const auto& o : addressList(opt("operations"))) b.roles.push_back({BankRole::Operations, o});
         {
             std::vector<NoteMoney> none;
-            if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+            if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
             Amount capital, held;
             bool partial = false;  // an answer carries at most 1,000 holdings: then the chain decides
             for (const auto& f : b.founders) capital = *capital.add(f.share);
@@ -1923,7 +1953,7 @@ int bankCommand(BankKind kind) {
     case BankKind::Redeem:
         if (!parseAmount(opt("amount"), b.amount, error) || b.amount == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }
         b.payee = opt("to").empty() ? me : opt("to");
-        if (!planMoney(*a, Amount(0), fee, b.money, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), b.money, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     case BankKind::Settle: {
         if (!hashArg("redemption", b.redemption, error)) { std::cerr << what << ": " << error << "\n"; return 64; }
@@ -1940,13 +1970,13 @@ int bankCommand(BankKind kind) {
                   << r->redemption.due << "\n";
         // Bank drill fix 5: the chain pays it from the bank's operations addresses; this wallet pays the fee.
         std::vector<NoteMoney> none;
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Reserve: {
         Amount x;
         if (!parseAmount(opt("amount"), x, error) || x == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }
-        if (!planMoney(*a, x, fee, b.money, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, x, rateOf(fee, *a), b.money, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Release: {
@@ -1961,14 +1991,17 @@ int bankCommand(BankKind kind) {
         if (parts.empty()) { std::cerr << what << ": reserve account: " << error << "\n"; return 1; }
         const auto nonces = freeNonces(*a, readSentLog(), parts.size());
         std::vector<NoteMoney> none;
-        Amount fees;
-        for (std::size_t i = 0; i < parts.size(); ++i) fees = *fees.add(fee);
-        if (!planMoney(*a, Amount(0), fees, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        Amount fees;  // of all the releases, from one holding
+        const Amount rate = rateOf(fee, *a);
+        std::size_t pieces = 0;
+        for (const auto& part : parts) pieces += 2 + part.size();
+        if (!planMoney(*a, Amount(0), rate, none, b.fee_asset, fees, error, pieces - 2)) { std::cerr << what << ": " << error << "\n"; return 1; }
         if (parts.size() > 1)
             std::cout << what << ": " << primeText(x) << " P in " << parts.size() << " releases (each lists at most " << kMaxNoteMoney
                       << " primes); the chain checks the reserve rule at each\n";
         for (std::size_t i = 0; i < parts.size(); ++i) {
             b.money = parts[i];
+            b.fee = *rate.mul(2 + parts[i].size());
             b.nonce = nonces.at(i);
             std::cout << what << ":\n";
             printBankTx(b, std::cout);
@@ -1977,6 +2010,7 @@ int bankCommand(BankKind kind) {
         Amount sent;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             b.money = parts[i];
+            b.fee = *rate.mul(2 + parts[i].size());
             b.nonce = nonces.at(i);
             b.public_key.clear();
             if (const int rc = finishBank(b, k, a->key_registered, conn, what); rc != 0) {
@@ -2000,7 +2034,7 @@ int bankCommand(BankKind kind) {
         }
         if (b.notes.empty()) { std::cerr << what << ": --notes ID[,ID...] is needed\n"; return 64; }
         std::vector<NoteMoney> none;
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Repay: {
@@ -2016,7 +2050,7 @@ int bankCommand(BankKind kind) {
         std::cout << "  owed to the Fed: " << primeText(fedLoanOwed(l->loan, ans->height + 1)) << " P in the next block ("
                   << rateText(l->loan.rate) << " a year for the blocks used), due by height " << l->loan.due << "\n";
         std::vector<NoteMoney> none;  // fix 5: as a settlement
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Service: {
@@ -2033,13 +2067,13 @@ int bankCommand(BankKind kind) {
             b.evidence = s.public_key;
         }
         std::vector<NoteMoney> none;
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     case BankKind::Rate: {
         if (!parseRate(opt("rate"), b.rate)) { std::cerr << what << ": --rate PCT is needed (0 to 100, two decimals at most)\n"; return 64; }
         std::vector<NoteMoney> none;
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         break;
     }
     }
@@ -2154,7 +2188,7 @@ int ringOpen() {
         if (!feeArg(fee, error)) { std::cerr << "ring-open: " << error << "\n"; return 64; }
         const auto a = spendableAccount(conn, me, error);
         if (!a) { std::cerr << "ring-open: " << error << "\n"; return 2; }
-        const Amount need = *deposit.add(fee);
+        const Amount need = *deposit.add(*rateOf(fee, *a).mul(2));  // a commit is 2 pieces
         const wire::AccountHolding* best = nullptr;
         for (const auto& h : a->holdings)
             if (h.ring == 0 && !(h.amount < need) && (!best || best->amount < h.amount)) best = &h;
@@ -2759,7 +2793,7 @@ int puzzleSolve() {
         if (!feeArg(fee, error)) { std::cerr << "puzzle-solve: " << error << "\n"; return 64; }
         const auto a = spendableAccount(conn, me, error);
         if (!a) { std::cerr << "puzzle-solve: " << error << "\n"; return 2; }
-        const Amount need = *deposit.add(fee);
+        const Amount need = *deposit.add(*rateOf(fee, *a).mul(2));  // a commit is 2 pieces
         const wire::AccountHolding* best = nullptr;
         for (const auto& h : a->holdings)
             if (h.ring == 0 && !(h.amount < need) && (!best || best->amount < h.amount)) best = &h;
@@ -3123,7 +3157,6 @@ int fxCommand(const std::string& what) {
     BankTx b;
     b.network_id = opt("network");
     b.signer = me;
-    b.fee = fee;
     b.nonce = freeNonces(*a, readSentLog(), 1).at(0);
     std::vector<NoteMoney> none;
     if (what == "fx-buy" || what == "fx-pay") {
@@ -3188,8 +3221,8 @@ int fxCommand(const std::string& what) {
         }
         if (what == "fx-pay") {  // step 3 (agreed 2026-12-17): the amount; the chain pays from the operations addresses
             b.amount = q.primes;
-            if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
-        } else if (!planMoney(*a, q.primes, fee, b.money, b.fee_asset, error)) {
+            if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        } else if (!planMoney(*a, q.primes, rateOf(fee, *a), b.money, b.fee_asset, b.fee, error)) {
             std::cerr << what << ": " << error << "\n";
             return 1;
         }
@@ -3197,7 +3230,7 @@ int fxCommand(const std::string& what) {
         b.kind = BankKind::FxFill;
         if (!hashArg("bank", b.bank, error) || !hashArg("trade", b.trade, error)) { std::cerr << what << ": needs --bank ID --trade ID\n"; return 64; }
         if (what == "fx-fill" && !hashArg("other-tx", b.other_tx, error)) { std::cerr << what << ": needs --other-tx TXID\n"; return 64; }
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     } else {  // fx-dispute: the quote is the evidence
         b.kind = BankKind::FxDispute;
         b.bank = q.bank;
@@ -3209,7 +3242,7 @@ int fxCommand(const std::string& what) {
             b.quote = quoteId(q);
             if (!hashArg("other-tx", b.other_tx, error)) { std::cerr << what << ": needs --trade ID, or --other-tx TXID (your payment)\n"; return 64; }
         }
-        if (!planMoney(*a, Amount(0), fee, none, b.fee_asset, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
+        if (!planMoney(*a, Amount(0), rateOf(fee, *a), none, b.fee_asset, b.fee, error)) { std::cerr << what << ": " << error << "\n"; return 1; }
     }
     // The public key is part of a first transaction (and so of the trade ID): show the ID it will have.
     if (!a->key_registered) b.public_key = k.public_key;
@@ -3760,18 +3793,17 @@ int cashBuy() {
     t.series = r.kind.first;
     t.denomination = r.kind.second;
     t.leaves = r.leaves;
-    t.fee = fee;
     t.nonce = freeNonces(*a, readSentLog(), 1).at(0);
-    if (!planMoney(*a, due, fee, t.money, t.fee_asset, error)) { std::cerr << "cash-buy: " << error << "\n"; return 1; }
+    if (!planMoney(*a, due, rateOf(fee, *a), t.money, t.fee_asset, t.fee, error)) { std::cerr << "cash-buy: " << error << "\n"; return 1; }
     if (!a->key_registered) t.public_key = c.key.public_key;
-    std::cout << "cash-buy: " << r.leaves.size() << " x " << kindText(r.kind) << " for " << primeText(due) << " P, fee " << primeText(fee) << " P\n";
+    std::cout << "cash-buy: " << r.leaves.size() << " x " << kindText(r.kind) << " for " << primeText(due) << " P, fee " << primeText(t.fee) << " P\n";
     if (!confirm("cash-buy")) return 1;
     const auto sig = signWithKey(c.key.secret_key, cashSigningPayload(t), error);
     if (!sig) { std::cerr << "cash-buy: " << error << "\n"; return 1; }
     t.signature = *sig;
     const std::string hash = hex(cashTxId(t));
     if (!appendSentLog("tx " + hash + " " + std::to_string(t.nonce) + " " + std::to_string(std::time(nullptr)) + " cash-buy " + due.str() + " " +
-                           t.fee_asset.get_str() + "\n" + spendLine(hash, c.me, t.nonce, coinsOf(t.money, t.fee_asset, fee)), error)) {
+                           t.fee_asset.get_str() + "\n" + spendLine(hash, c.me, t.nonce, coinsOf(t.money, t.fee_asset, t.fee)), error)) {
         std::cerr << "cash-buy: " << error << "\n";
         return 1;
     }
@@ -3912,17 +3944,16 @@ int sendSeals(Cash& c, const std::string& what, const std::vector<Hash256>& seal
         t.kind = CashTxKind::Seal;
         t.buyer = c.me;
         t.seals.assign(seals.begin() + from, seals.begin() + std::min(seals.size(), from + kMaxCashSealsPerTx));
-        t.fee = fee;
         t.nonce = freeNonces(*a, readSentLog(), 1).at(0);
         std::vector<NoteMoney> none;
-        if (!planMoney(*a, Amount{}, fee, none, t.fee_asset, error)) return fail(1);
+        if (!planMoney(*a, Amount{}, rateOf(fee, *a), none, t.fee_asset, t.fee, error)) return fail(1);
         if (!a->key_registered) t.public_key = c.key.public_key;
         const auto sig = signWithKey(c.key.secret_key, cashSigningPayload(t), error);
         if (!sig) return fail(1);
         t.signature = *sig;
         const std::string hash = hex(cashTxId(t));
         if (!appendSentLog("tx " + hash + " " + std::to_string(t.nonce) + " " + std::to_string(std::time(nullptr)) + " cash-seal 0 " +
-                               t.fee_asset.get_str() + "\n" + spendLine(hash, c.me, t.nonce, coinsOf({}, t.fee_asset, fee)), error))
+                               t.fee_asset.get_str() + "\n" + spendLine(hash, c.me, t.nonce, coinsOf({}, t.fee_asset, t.fee)), error))
             return fail(1);
         const auto res = c.conn.submit(s, 15, error);
         if (!res) { error += " (kept as pending)"; return fail(1); }

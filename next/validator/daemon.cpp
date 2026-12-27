@@ -1952,6 +1952,7 @@ wire::Account Daemon::accountOf(const Address& address, const std::optional<wire
     a.tip = e.tip();
     a.nonce = e.nonce(address);
     a.key_registered = e.hasKey(address);
+    a.piece_fee = e.minFee();
     // Its holdings in asset order, from the cursor on, and no further than one page.
     e.assets().scanHeld(address, after, [&](const AssetId& x) {
         if (after && !(*after < x)) return true;

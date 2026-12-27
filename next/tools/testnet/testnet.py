@@ -490,7 +490,7 @@ class Testnet:
         out = os.path.join(self.root, "transfer-%d.txt" % int(now() * 1000))
         rc, text = self.tool([self.wallet_bin, "transfer", "--network", self.network, "--connect", "127.0.0.1:%d" % self.public(via),
                               "--bind", "127.0.0.3", "--key", self.keys["alice"], "--to", self.bob, "--amount", "%du" % amount,
-                              "--fee", "1u", "--wait", str(wait_s), "--yes"], out, timeout=wait_s + 60)
+                              "--wait", str(wait_s), "--yes"], out, timeout=wait_s + 60)
         ok = rc == 0 and ": accepted" in text and "included by height" in text
         return ok, text
 

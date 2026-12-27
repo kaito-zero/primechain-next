@@ -20,6 +20,10 @@ namespace crypto = primechain::crypto;
 
 namespace {
 
+struct TestPolicy : Policy {  // 1u a piece: a commit pays 2u, a transfer to one receiver 1u
+    TestPolicy() { min_fee_micro_units = 1; }
+};
+
 std::size_t checks = 0;
 void require(bool condition, const std::string& message) {
     ++checks;
@@ -182,7 +186,7 @@ struct World {
     Miner A = newMiner(), B = newMiner(), C = newMiner(), N = newMiner();  // N never mines
     Engine e;
     Integer a_asset, b_asset, c_asset;
-    explicit World(Policy policy = {}, Genesis genesis = {}, std::uint64_t to = 99) : e(std::move(policy), std::move(genesis)) {
+    explicit World(Policy policy = TestPolicy{}, Genesis genesis = {}, std::uint64_t to = 99) : e(std::move(policy), std::move(genesis)) {
         const Miner* who[] = {&A, &B, &C};
         for (std::uint64_t k = 0; e.height() < to; ++k) closeNext(e, *who[(k + 1) % 3], *who[k % 3]);
         const Amount d = Amount::fromRaw(e.parameter(Param::RingDeposit));
@@ -206,7 +210,7 @@ void raceTests() {
         require(dep == Amount(100000), "deposit starts at 100,000 micro-units");
         const Amount a0 = e.balance(w.A.address, w.a_asset), b0 = e.balance(w.B.address, w.b_asset);
         const Amount pool_a0 = purse(e, w.a_asset);
-        const Amount fee = Amount::fromRaw(e.parameter(Param::MinFee));  // every commit pays it to the pool
+        const Amount fee = Amount::fromRaw(2 * e.parameter(Param::MinFee));  // every commit pays it to the pool
         const Amount pool_end = *pool_a0.add(w.b_asset == w.a_asset ? *fee.add(fee) : fee);
         commit(e, makeCommit(e, w.A, kSecretA, w.a_asset));
         Block b100 = w.next();
@@ -282,7 +286,7 @@ void raceTests() {
         Engine& e = w.e;
         const Amount dep = Amount::fromRaw(e.parameter(Param::RingDeposit));
         const Amount a0 = e.balance(w.A.address, w.a_asset), pool0 = purse(e, w.a_asset);
-        const Amount fee = Amount::fromRaw(e.parameter(Param::MinFee));  // each commit pays it to the pool
+        const Amount fee = Amount::fromRaw(2 * e.parameter(Param::MinFee));  // each commit pays it to the pool
         commit(e, makeCommit(e, w.A, kSecretA, w.a_asset));
         w.next();
         const Secret sb{salt(0xB3), kMinus4};
@@ -342,7 +346,7 @@ void raceTests() {
             refunded |= o.kind == RingOutcome::Kind::Refunded && o.commit_height == 101;
             lost |= o.kind == RingOutcome::Kind::Lost && o.commit_height == 101 && o.ring == 1;
         }
-        require(refunded && lost && e.balance(w.C.address, w.c_asset) == *c0.sub(Amount::fromRaw(e.parameter(Param::MinFee))), "the late loser is refunded (the fee is kept)");
+        require(refunded && lost && e.balance(w.C.address, w.c_asset) == *c0.sub(Amount::fromRaw(2 * e.parameter(Param::MinFee))), "the late loser is refunded (the fee is kept)");
         require(e.rings().rings().size() == 1 && e.rings().commits().empty(), "no second ring");
     }
     std::cout << "ring races: " << checks << " checks passed\n";
@@ -392,7 +396,7 @@ void ruleTests() {
         for (const auto& o : e.lastRingOutcomes()) lost |= o.kind == RingOutcome::Kind::Lost && o.commit_height == 103 && o.ring == 1;
         require(lost, "the copy lost ring 17 to B");
         const Amount dep = Amount::fromRaw(e.parameter(Param::RingDeposit));
-        require(e.balance(w.C.address, w.c_asset) == *c0.add(dep)->sub(Amount::fromRaw(e.parameter(Param::MinFee))), "both of C's deposits refunded, the copier's as a loser (fees kept)");
+        require(e.balance(w.C.address, w.c_asset) == *c0.add(dep)->sub(Amount::fromRaw(2 * e.parameter(Param::MinFee))), "both of C's deposits refunded, the copier's as a loser (fees kept)");
         require(e.rings().commits().empty(), "all settled");
         // Strict replay rejects a ring batch that carries an unmatched reveal.
         std::vector<RingBatch> batches = e.ringBatches();
@@ -406,11 +410,12 @@ void ruleTests() {
     // 2. Invalid certificates, duplicate ring, too large: the reveal matches, so it is included,
     //    the deposit goes to the fee pool and the commit is settled at once (it no longer delays).
     {
-        Policy policy;
+        TestPolicy policy;
         policy.parameters[pid(Param::CertificateBytes)] = 1024;  // the lowest bound, to test the limit
         // B3.8: the five reveals below (one of 2,000 bytes) in one batch need more than the default cost budget.
         policy.parameters[pid(Param::RingBatchCost)] = 100000;
-        policy.parameters[pid(Param::FedTaxBp)] = 0;  // one asset pays five deposits below: a full 500,000
+        policy.parameters[pid(Param::FedTaxBp)] = 0;
+        policy.parameters[pid(Param::RingDeposit)] = 90000;  // one asset of 500,000 pays five deposits and their fees below
         World w(policy);
         Engine& e = w.e;
         const Amount dep = Amount::fromRaw(e.parameter(Param::RingDeposit));
@@ -429,7 +434,7 @@ void ruleTests() {
             {{salt(4), large}, "size limit"},
             {{salt(5), kMinus7}, "already open"},
         };
-        const Amount fee = Amount::fromRaw(e.parameter(Param::MinFee)), each = *dep.add(fee);  // deposit and commit fee
+        const Amount fee = Amount::fromRaw(2 * e.parameter(Param::MinFee)), each = *dep.add(fee);  // deposit and commit fee
         const Integer asset = fundedAsset(e, w.B, *each.mul(bad.size()));
         const Amount pool0 = purse(e, asset), b0 = e.balance(w.B.address, asset);
         for (std::size_t i = 0; i < bad.size(); ++i) {
@@ -464,7 +469,7 @@ void ruleTests() {
     }
     // 3. Eligibility |D| <= F^2 against a small frontier, with deposit 0 (allowed, nothing moves).
     {
-        Policy policy;
+        TestPolicy policy;
         policy.parameters[pid(Param::RingDeposit)] = 0;
         {   // With the minimum fee in force, a commit is never free: N, holding nothing, is refused;
             // A pays only the fee, which goes to the pool.
@@ -472,7 +477,7 @@ void ruleTests() {
             const Miner A = newMiner(), N = newMiner();
             closeNext(f, A, A);
             const Secret sx{salt(44), kMinus43};
-            const Integer fa = fundedAsset(f, A, Amount(1));  // a prime A holds (2 and 3 have no holders)
+            const Integer fa = fundedAsset(f, A, Amount(2));  // a prime A holds (2 and 3 have no holders)
             {   // memory audit 2026-12-17: refused on arrival, so it never waits
                 std::string why;
                 const bool ok = f.submitRingCommit(makeCommit(f, N, sx, fa, Amount{}), why);
@@ -485,7 +490,7 @@ void ruleTests() {
             commit(f, makeCommit(f, A, sx, fa, Amount{}));
             b = closeNext(f, A, A);
             require(b.ring_commits.size() == 1, "fee: A's commit at deposit 0 is included");
-            require(*f.assets().pool(AssetId::main(fa)).sub(before) == Amount(1), "fee: 1 micro-unit to the pool");
+            require(*f.assets().pool(AssetId::main(fa)).sub(before) == Amount(2), "fee: 2 micro-units to the pool, 1 a piece");
             require(f.assets().owned(AssetId::main(fa), A.address) < had, "fee: taken from A");
             require(Engine::replay(f.policy(), Genesis{}, f.blocks(), f.ringBatches(), error).has_value(), "fee: replays: " + error);
         }
@@ -554,7 +559,7 @@ void ruleTests() {
     }
     // 5. Gate 1 closed: rejected on arrival, nothing taken. kappa: one ring per epoch.
     {
-        Policy closed;
+        TestPolicy closed;
         closed.parameters[pid(Param::RingGateOpen)] = 0;
         World w(closed, {}, 5);
         const Amount a0 = w.e.balance(w.A.address, w.a_asset);
@@ -562,7 +567,7 @@ void ruleTests() {
                 "gate 1 closed: commit refused");
         require(w.e.balance(w.A.address, w.a_asset) == a0 && w.e.pendingRingCount() == 0, "nothing taken");
 
-        Policy kappa;
+        TestPolicy kappa;
         kappa.parameters[pid(Param::RingsPerEpoch)] = 1;
         kappa.epoch_length = 10;
         World k(kappa, {}, 21);  // next block 22, epoch 21..30
@@ -643,7 +648,7 @@ NoteTx lienNote(const Engine& e, const Miner& signer, NoteKind kind, const Integ
     n.holder = holder;
     n.money = std::move(money);
     n.fee_asset = asset;
-    n.fee = Amount::fromRaw(e.parameter(Param::MinFee));
+    n.fee = Amount::fromRaw(e.parameter(Param::MinFee) * (2 + n.money.size()));
     n.nonce = e.nonce(signer.address) + 1;
     n.lien_ring = ring;
     n.lien_grace = grace;
@@ -670,7 +675,7 @@ NoteTx lien3(const Engine& e, const Miner& signer, NoteKind kind, const Integer&
 
 void auctionTests() {
     std::string error;
-    Policy policy;
+    TestPolicy policy;
     policy.lien_min_grace = 3;
     policy.auction_blocks = 5;
     World w(policy);
@@ -903,7 +908,7 @@ Val newVal(const std::string& network_id) {
 void governanceTests() {
     // Commits finalized while gate 1 was open may still be revealed after it closes (R2).
     std::string error;
-    Policy policy;
+    TestPolicy policy;
     policy.governance_notice = 2;
     policy.epoch_length = 1000;
     const Val v = newVal(policy.network_id);
@@ -950,7 +955,7 @@ GovernanceTx paramVote(const Engine& e, const Val& v, std::uint32_t id, u128 fro
 
 void capTests() {
     std::string error;
-    Policy policy;
+    TestPolicy policy;
     policy.governance_notice = 2;
     policy.epoch_length = 1000;
     policy.parameters[pid(Param::OpenRingsMax)] = 2;
@@ -1043,7 +1048,7 @@ void persistenceTests() {
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = (fs::path(tmpl) / "chain").string();
     std::string error;
-    Policy policy;
+    TestPolicy policy;
     policy.snapshot_interval = 3;  // snapshots land while commits are open
     const Miner A = newMiner(), B = newMiner(), C = newMiner();
     Hash256 tip{}, state{};

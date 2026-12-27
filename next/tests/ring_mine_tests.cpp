@@ -28,6 +28,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+struct TestPolicy : Policy {  // 1u a piece: a commit pays 2u, a transfer to one receiver 1u
+    TestPolicy() { min_fee_micro_units = 1; }
+};
+
 std::size_t checks = 0;
 void require(bool condition, const std::string& message) {
     ++checks;
@@ -296,7 +300,7 @@ RingReveal makeReveal(std::uint64_t height, std::uint64_t index, const Bytes& s,
 }
 
 Integer fundedAsset(const Engine& e, const Miner& m) {
-    const Amount need = *Amount::fromRaw(e.parameter(Param::RingDeposit)).add(Amount::fromRaw(e.parameter(Param::MinFee)));
+    const Amount need = *Amount::fromRaw(e.parameter(Param::RingDeposit)).add(Amount::fromRaw(2 * e.parameter(Param::MinFee)));
     for (const auto& x : e.assets().assets())
         if (x.isMain() && !(e.balance(m.address, x.q) < need)) return x.q;
     throw std::runtime_error("no funded asset");
@@ -389,7 +393,7 @@ Val newVal(const std::string& network_id) {
 void rowTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.governance_notice = 3;
     policy.parameters[pid(Param::GeneratorBytes)] = 1;  // [65] tiny, so Q(sqrt 97) hits it at q = 43
     const Val val = newVal(policy.network_id);
@@ -706,7 +710,7 @@ void rowTests(const Vectors& vec) {
 void competeTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner(), F = newMiner();
-    Engine e;
+    Engine e{TestPolicy{}};
     for (int k = 0; e.height() < 20; ++k) closeNext(e, A, B);
     const std::uint64_t g4 = openRing(e, A, B, certificate(vec, -4), 1);
     const std::uint64_t g7 = openRing(e, B, A, certificate(vec, -7), 2);
@@ -943,7 +947,7 @@ IssuanceRun namedMiners() {
 }
 
 Policy untaxed() {  // the simulation behind the vectors knows no Fed tax
-    Policy p;
+    TestPolicy p;
     p.parameters[pid(Param::FedTaxBp)] = 0;
     return p;
 }
@@ -952,7 +956,7 @@ Policy untaxed() {  // the simulation behind the vectors knows no Fed tax
 // all of it is due to somebody but for the rounding.
 void taxedIssuance(const Vectors& vec) {
     IssuanceRun run = namedMiners();
-    Engine e;
+    Engine e{TestPolicy{}};
     runSchedule(e, vec, run, 3, static_cast<std::uint64_t>(vec.params.at("blocks")), nullptr, nullptr);
     std::size_t primes = 0, part_idle = 0;
     for (const auto& r : vec.rings) {
@@ -1311,7 +1315,7 @@ void pauseTests(const Vectors& vec) {
     const std::string root = tempDir("pause");
     const std::string dir = root + "/chain";
     const Miner A = newMiner(), B = newMiner(), D = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.governance_notice = 3;
     policy.snapshot_interval = 5;
     const Val val = newVal(policy.network_id);
@@ -1557,7 +1561,7 @@ void pauseTests(const Vectors& vec) {
 void budgetTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.governance_notice = 3;
     // Small numbers, so that the budget binds: a work costs 40, a row 10, a generator 1 per 16,384 byte^2.
     policy.parameters[pid(Param::RingBatchCost)] = 200;
@@ -1657,7 +1661,7 @@ void budgetTests(const Vectors& vec) {
     const auto d = defaultParameters();
     require(d.at(pid(Param::RingBatchCost)) >= 100 && d.at(pid(Param::RingCostSignature)) >= 1 && d.at(pid(Param::RingCostRow)) >= 1,
             "starting values within the bounds");
-    Policy zero;
+    TestPolicy zero;
     zero.parameters[pid(Param::RingCostRow)] = 0;
     bool threw = false;
     try { Engine bad(zero); } catch (const std::invalid_argument&) { threw = true; }
@@ -1861,7 +1865,7 @@ void dryRunTests(const Vectors& vec) {
     std::mt19937_64 rng(20261129);
     const Miner A = newMiner(), B = newMiner(), C = newMiner(), M1 = newMiner(), M2 = newMiner();
     const std::vector<const Miner*> who{&A, &B, &C};
-    Policy policy;
+    TestPolicy policy;
     policy.governance_notice = 3;
     policy.epoch_length = 10;  // fee pool payouts inside the dry runs too
     const Val val = newVal(policy.network_id);
@@ -2033,7 +2037,7 @@ void dryRunTests(const Vectors& vec) {
 void sizeTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.parameters[pid(Param::RingBatchCost)] = 1000000000;  // the cost budget does not bind here
     const Val val = newVal(policy.network_id);
     Genesis genesis;
@@ -2091,7 +2095,7 @@ void sizeTests(const Vectors& vec) {
 void payeeReportTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.report_changes = true;
     const Val val = newVal(policy.network_id);
     Genesis genesis;
@@ -2142,7 +2146,7 @@ void payeeReportTests(const Vectors& vec) {
 void accountLienRingTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner(), E = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.report_changes = true;
     const Val val = newVal(policy.network_id);
     Genesis genesis;
@@ -2183,7 +2187,7 @@ void accountLienRingTests(const Vectors& vec) {
         n.money = std::move(money);
         n.account_lien = kind == NoteKind::Issue;
         n.fee_asset = fundedAsset(e, signer);
-        n.fee = Amount::fromRaw(e.parameter(Param::MinFee));
+        n.fee = Amount::fromRaw(e.parameter(Param::MinFee) * (2 + n.money.size()));
         n.nonce = e.nonce(signer.address) + 1;
         if (!e.hasKey(signer.address)) n.public_key = signer.key.public_key;
         n.signature = sign(signer, noteSigningPayload(n));
@@ -2260,7 +2264,7 @@ void accountLienRingTests(const Vectors& vec) {
 void mortgageIncomeTests(const Vectors& vec) {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner();
-    Policy policy;
+    TestPolicy policy;
     policy.report_changes = true;
     policy.lien_min_grace = 3;
     const Val val = newVal(policy.network_id);
@@ -2293,7 +2297,7 @@ void mortgageIncomeTests(const Vectors& vec) {
         n.lien_ring = ring;
         n.lien_grace = grace;
         n.fee_asset = fundedAsset(e, signer);
-        n.fee = Amount::fromRaw(e.parameter(Param::MinFee));
+        n.fee = Amount::fromRaw(e.parameter(Param::MinFee) * (2 + n.money.size()));
         n.nonce = e.nonce(signer.address) + 1;
         if (!e.hasKey(signer.address)) n.public_key = signer.key.public_key;
         n.signature = sign(signer, noteSigningPayload(n));

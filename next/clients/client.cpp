@@ -580,6 +580,7 @@ std::optional<wire::Account> Connection::account(const Address& address, double 
         all->nonce = next->nonce;
         all->key_registered = next->key_registered;
         all->truncated = next->truncated;
+        all->piece_fee = next->piece_fee;
         all->holdings.insert(all->holdings.end(), next->holdings.begin(), next->holdings.end());
     }
     return all;

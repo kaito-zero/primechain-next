@@ -372,9 +372,10 @@ void Engine::applyAccepted(const AcceptedRange& range) {
 
 // ---------------------------------------------------------------- transfers (D16)
 
-// What a transaction costs every validator, in pieces: the assets it lists (a transfer: its inputs and outputs,
-// one input being the fee's), and two for the signer's own records.
-std::size_t Engine::piecesOf(const Transfer& t) { return t.inputs.size() + t.outputs.size() - (t.inputs.empty() ? 0 : 1); }
+// What a transaction costs every validator, in pieces. A transfer: its outputs, one prime to one receiver each
+// (founder, 2026-12-27). Its inputs need no count: each is also in an output, but for one that pays the fee. The
+// others: the assets they list, and two for the signer's own records.
+std::size_t Engine::piecesOf(const Transfer& t) { return std::max<std::size_t>(1, t.outputs.size()); }
 std::size_t Engine::piecesOf(const RingCommit&) { return 2; }
 std::size_t Engine::piecesOf(const RingPayee&) { return 2; }
 std::size_t Engine::piecesOf(const NoteTx& n) { return 2 + n.money.size(); }
@@ -404,10 +405,9 @@ bool Engine::checkTransferForm(const Transfer& t, std::string& error) const {
     if (t.nonce == 0) { error = "nonces start at 1"; return false; }
     if (t.inputs.empty() || t.outputs.empty()) { error = "transfer needs inputs and outputs"; return false; }
     if (t.outputs.size() > parameter(Param::MaxOutputs)) { error = "too many outputs"; return false; }
-    if (piecesOf(t) > piecesPerBlock(true)) { error = "more inputs and outputs than one block takes (parameter 98): split the transfer"; return false; }
     // T1-0: the memo is checked for its length only, against [80] in force (0: memos are off).
     if (t.memo.size() > parameter(Param::MaxMemoBytes)) { error = "memo longer than parameter 80 allows"; return false; }
-    if (t.fee < Amount::fromRaw(parameter(Param::MinFee))) { error = "fee below minimum"; return false; }
+    if (t.fee < leastFee(t)) { error = "fee below minimum"; return false; }
     std::map<AssetId, Amount> spent;  // per asset: outputs + fee
     auto add = [&](const AssetId& asset, const Amount& amount) {
         const auto sum = spent[asset].add(amount);
@@ -501,7 +501,6 @@ void Engine::rebuildWaiting() {
     std::map<Hash256, std::uint64_t> since;
     std::map<std::string, std::size_t> by;
     std::array<std::size_t, kWaitLists> bytes{};
-    const Amount min_fee = Amount::fromRaw(parameter(Param::MinFee));
     auto sweep = [&](auto& list, WaitingList which, std::uint64_t& dropped, auto who, auto pays) {
         std::erase_if(list, [&](const auto& item) {
             const Bytes enc = encode(item);
@@ -522,7 +521,7 @@ void Engine::rebuildWaiting() {
     sweep(pending_governance_, kWaitGovernance, drops_.governance, [](const GovernanceTx& g) { return govKey(g.signer_key); },
           [](const GovernanceTx&) { return true; });
     sweep(pending_ring_commits_, kWaitCommits, drops_.ring_commits, [](const RingCommit& c) { return c.discoverer; },
-          [&](const RingCommit& c) { const auto cost = c.deposit.add(min_fee); return cost && canPay(c.discoverer, c.deposit_asset, *cost); });
+          [&](const RingCommit& c) { const auto cost = c.deposit.add(leastFee(c)); return cost && canPay(c.discoverer, c.deposit_asset, *cost); });
     sweep(pending_ring_payees_, kWaitPayees, drops_.ring_payees,
           [&](const RingPayee& p) { const RingEntry* r = registry_.ring(p.ring); return r ? r->payees.back().second : Address{}; },
           [](const RingPayee&) { return true; });
@@ -533,7 +532,7 @@ void Engine::rebuildWaiting() {
     sweep(pending_puzzles_, kWaitPuzzles, drops_.puzzles, [](const PuzzleTx& z) { return z.solver; },
           [&](const PuzzleTx& z) {
               if (z.kind != PuzzleKind::Commit) return true;
-              const auto cost = z.deposit.add(min_fee);
+              const auto cost = z.deposit.add(leastFee(z));
               return cost && canPay(z.solver, z.deposit_asset, *cost);
           });
     sweep(pending_cash_, kWaitCash, drops_.cash,  // cash step 3: spends have no sender; they stay while they still apply
@@ -1030,9 +1029,9 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
         const bool form = checkRingCommitForm(c, reason);
         const bool applied = form && applyRingCommit(c, included_ring_commits_.size(), reason);
         const int r = settle(RefusedSection::RingCommits, i, included_ring_commits_.size(), form, applied, reason, encoded, true,
-                             [&](const Hash256& item, std::string& why) {  // a commit's fee: parameter MinFee, in the deposit's asset
+                             [&](const Hash256& item, std::string& why) {  // a commit's fee: the least one, in the deposit's asset
                                  return chargeRefusal(c.discoverer, c.nonce, c.public_key, AssetId::main(c.deposit_asset),
-                                                      Amount::fromRaw(parameter(Param::MinFee)), item, why);
+                                                      leastFee(c), item, why);
                              }, "ring commit");
         if (r < 0) return std::nullopt;
         if (r > 0) {
@@ -2184,14 +2183,13 @@ std::optional<Block> Engine::applyDecidedPrime(const PrimeSubmission& prime, con
     drops_.primes += primes_waiting;
     std::set<Hash256> included;
     for (const auto& t : block->transfers) included.insert(sha3(encode(t)));
-    const Amount min_fee = Amount::fromRaw(parameter(Param::MinFee));
     const u128 max_outputs = parameter(Param::MaxOutputs);
     const u128 max_memo = parameter(Param::MaxMemoBytes);
     std::erase_if(pending_transfers_, [&](const Transfer& t) {
         if (included.count(sha3(encode(t)))) return true;
         // A3.2 N3: a stale nonce, or a form a voted parameter now refuses (no signature check again:
         // the signature was checked on arrival and does not depend on the parameters).
-        if (t.nonce > nonce(t.sender) && !(t.fee < min_fee) && t.outputs.size() <= max_outputs && piecesOf(t) <= piecesPerBlock(true) &&
+        if (t.nonce > nonce(t.sender) && !(t.fee < leastFee(t)) && t.outputs.size() <= max_outputs &&
             t.memo.size() <= max_memo)
             return false;
         ++drops_.transfers;

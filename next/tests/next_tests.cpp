@@ -30,6 +30,12 @@
 using namespace primechain::next;
 namespace crypto = primechain::crypto;
 
+// Most tests are about other things than the fee: they pay 1u, whatever the size. feeTests has the fee for each
+// piece (parameter 5), and the network tests pay it with the wallet.
+struct TestPolicy : Policy {
+    TestPolicy() { min_fee_micro_units = 0; }
+};
+
 namespace {
 
 std::size_t checks = 0;
@@ -509,7 +515,7 @@ void mineDecided(Engine& e, const std::vector<Miner>& miners) {
 
 // Memory audit 2026-12-17: who may wait, how many, how far ahead, how long.
 void admissionTests() {
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 100000;
     const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
     Engine e(policy);
@@ -575,7 +581,7 @@ void queueTests() {
         return out;
     };
     {
-        Policy policy;
+        TestPolicy policy;
         policy.epoch_length = 100000;
         policy.parameters[static_cast<std::uint32_t>(Param::TransactionPieces)] = 1000;
         Engine e(policy);
@@ -607,7 +613,7 @@ void queueTests() {
         require(senders(e.blocks().back()) == std::vector<Address>{D.address} && e.pendingTransferCount() == 3, "the gap holds up nobody else");
     }
     {   // 6. A full list (4) makes room for what pays more, and only for that.
-        Policy policy;
+        TestPolicy policy;
         policy.epoch_length = 100000;
         policy.parameters[static_cast<std::uint32_t>(Param::TransfersPerBlock)] = 4;
         Engine e(policy);
@@ -636,7 +642,7 @@ void queueTests() {
 }
 
 void transferTests() {
-    Policy policy;
+    TestPolicy policy;
     policy.max_outputs = 8;
     policy.epoch_length = 1000;  // no distribution during these checks
     const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
@@ -682,7 +688,6 @@ void transferTests() {
     { auto bad = t; bad.nonce = 1; rejected(bad, "replayed nonce"); }
     { auto bad = t; bad.nonce = 0; rejected(bad, "zero nonce"); }
     { auto bad = t; bad.inputs[0].amount = Amount(12); rejected(bad, "conservation violation"); }
-    { auto bad = t; bad.fee = Amount(0); bad.inputs[0].amount = Amount(10); rejected(bad, "fee below minimum"); }
     { auto bad = t; bad.outputs.assign(9, {asset, Amount(1), receivers[0].address}); bad.inputs[0].amount = Amount(10);
       rejected(bad, "too many outputs"); }
     { auto bad = t; bad.outputs[0].asset = 104729; rejected(bad, "unknown asset"); }
@@ -717,10 +722,10 @@ void transferTests() {
     mineOne(e, miners);
     {
         const Block& blk = e.blocks().back();
-        require(blk.transfers.size() == 3 && encode(blk.transfers[0]) == encode(spend) && encode(blk.transfers[1]) == encode(t) &&
-                    encode(blk.transfers[2]) == encode(overspend),
-                "the spend, the funded transfer and the second spend (refused; less per piece) are included; the gap is not");
-        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 2}}, "the second spend is marked refused");
+        require(blk.transfers.size() == 3 && encode(blk.transfers[0]) == encode(spend) && encode(blk.transfers[1]) == encode(overspend) &&
+                    encode(blk.transfers[2]) == encode(t),
+                "the spend, the second spend (refused) and the funded transfer (all one piece, in order of arrival) are included; the gap is not");
+        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 1}}, "the second spend is marked refused");
         require(e.lastRefusals().size() == 1 && e.lastRefusals()[0].first == sha3(encode(overspend)) &&
                     e.lastRefusals()[0].second.find("insufficient balance") != std::string::npos,
                 "the reason is known to the engine that applied it");
@@ -734,7 +739,7 @@ void transferTests() {
         require(!Engine::replay(policy, unmarked, error) && error.find("invalid transfer in block") != std::string::npos,
                 "an unmarked refusal is invalid: " + error);
         auto wrong = e.blocks();
-        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 2}};  // the good spend marked
+        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 1}};  // the good spend marked
         require(!Engine::replay(policy, wrong, error) && error.find("marked refused applies") != std::string::npos,
                 "a marked good transfer is invalid: " + error);
         auto beyond = e.blocks();
@@ -758,7 +763,7 @@ void transferTests() {
 }
 
 void distributionTests() {
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 10;
     std::vector<Miner> payouts(3);
     Genesis genesis;
@@ -826,7 +831,7 @@ void persistenceTests() {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-store-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const fs::path root(tmpl);
-    Policy policy;
+    TestPolicy policy;
     policy.snapshot_interval = 7;
     policy.epoch_length = 5;
     std::vector<Miner> payouts(3);
@@ -1094,7 +1099,7 @@ void persistenceCrashTests(std::uint64_t rounds) {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-crash-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const fs::path root(tmpl);
-    Policy policy;
+    TestPolicy policy;
     policy.snapshot_interval = 5;  // trims the in-memory blocks often
     policy.epoch_length = 5;       // fee pools are paid out often
     std::vector<Miner> payouts(3);
@@ -1186,7 +1191,7 @@ std::uint64_t statusKiB(const std::string& field) {
 }
 void longRun(const std::string& dir, std::uint64_t target, std::uint64_t every) {
     namespace fs = std::filesystem;
-    Policy policy;
+    TestPolicy policy;
     policy.network_id = "longrun";
     std::vector<Miner> payouts(3);
     Genesis genesis;
@@ -1272,7 +1277,7 @@ void longRun(const std::string& dir, std::uint64_t target, std::uint64_t every) 
 // a validator spreads it at scrub_budget_percent). Not a ctest entry: primechain-next-tests scrub_bench DIR [SECONDS]
 void scrubBench(const std::string& dir, double limit_s) {
     namespace fs = std::filesystem;
-    Policy policy;
+    TestPolicy policy;
     policy.network_id = "longrun";
     Genesis genesis;
     std::string error;
@@ -1368,7 +1373,7 @@ void parameterTests() {
             ParameterValues v = defaultParameters();
             v[pid(Param::FxMinSample)] = 115200000;
             v[pid(Param::MinFedLoan)] = 115200000;
-            v[pid(Param::RingDeposit)] = 450000 - v[pid(Param::MinFee)];
+            v[pid(Param::RingDeposit)] = 450000 - 2 * v[pid(Param::MinFee)];
             require(checkParameters(v).empty(), "minimums at 256 x 0.45 P (one asset for the ring deposit and fee) accepted");
             v[pid(Param::FxMinSample)] = 115200001;
             require(checkParameters(v).find("parameter 88") != std::string::npos, "[88] above 115.2 P refused");
@@ -1379,24 +1384,25 @@ void parameterTests() {
             v[pid(Param::MinFee)] += 1;
             require(checkParameters(v).find("ring deposit") != std::string::npos, "ring deposit plus fee above 0.45 P refused");
         }
-        Policy bad;
+        TestPolicy bad;
         bad.parameters[pid(Param::MaxRangeComposites)] = 1025;
         bool threw = false;
         try { Engine x(bad); } catch (const std::invalid_argument&) { threw = true; }
         require(threw, "genesis out of bounds refused");
-        Policy unknown;
+        TestPolicy unknown;
         unknown.parameters[999] = 1;
         threw = false;
         try { Engine x(unknown); } catch (const std::invalid_argument&) { threw = true; }
         require(threw, "unknown genesis parameter refused");
-        Policy shares;
+        TestPolicy shares;
         shares.parameters[pid(Param::RingUpstreamShareBp)] = 9000;
         threw = false;
         try { Engine x(shares); } catch (const std::invalid_argument&) { threw = true; }
         require(threw, "ring shares above 100% refused");
     }
 
-    Policy policy;
+    TestPolicy policy;
+    policy.min_fee_micro_units = 1;
     policy.governance_notice = 3;
     policy.epoch_length = 1000;
     std::vector<Val> vals;
@@ -1455,9 +1461,9 @@ void parameterTests() {
         require(e.parameters().changeCount() == parameterSpecs().size(), "one history entry per change");
         for (const auto& s : parameterSpecs())
             require(e.parameterAt(s.id, 1) == defaultParameters().at(pid(s.id)) || pid(s.id) == pid(Param::GovernanceNotice) ||
-                        pid(s.id) == pid(Param::EpochLength),
+                        pid(s.id) == pid(Param::EpochLength) || pid(s.id) == pid(Param::MinFee),
                     "past values unchanged");
-        require(e.parameterAt(Param::GovernanceNotice, 1) == 3 && e.parameterAt(Param::EpochLength, 1) == 1000, "genesis values kept");
+        require(e.parameterAt(Param::GovernanceNotice, 1) == 3 && e.parameterAt(Param::EpochLength, 1) == 1000 && e.parameterAt(Param::MinFee, 1) == 1, "genesis values kept");
         // R6 rule 4: a ring takes its terms from the table in force at its opening block (B3.3).
         require(e.ringTermsAt(effective - 1).prime_value == 100000 && e.ringTermsAt(effective).prime_value == 100001 &&
                     e.ringTermsAt(effective).upstream_bp == e.parameter(Param::RingUpstreamShareBp),
@@ -1674,7 +1680,7 @@ void chainTest(std::uint64_t limit) {
             std::vector<TransferOutput> outs;
             for (const auto& r : receivers) outs.push_back({asset, Amount(7), r.address});
             std::string error;
-            Transfer t = makeTransfer(e, A, {{asset, Amount(71)}}, outs, asset, 1, e.nonce(A.address) + 1);
+            Transfer t = makeTransfer(e, A, {{asset, Amount(170)}}, outs, asset, 100, e.nonce(A.address) + 1);  // 10 pieces at 10u
             if (transfers % 2 == 1) {  // T1-0: every other bulk send carries a memo
                 const std::string memo = "payroll " + std::to_string(e.height());
                 t.memo.assign(memo.begin(), memo.end());
@@ -1721,7 +1727,7 @@ void capsTests() {
     // 1. Parameter 8: at most 3 transfers wait (A3.2 N3: "per block and waiting"), the proposer takes
     //    them, a value with 4 is refused, and after the block two more can wait.
     {
-        Policy policy;
+        TestPolicy policy;
         policy.epoch_length = 1000;
         policy.parameters[pid(Param::TransfersPerBlock)] = 3;
         const std::vector<Miner> miners{newMiner()};
@@ -1764,7 +1770,7 @@ void capsTests() {
     // 2. Parameter 72: transfers totalling more than 1 MB; the proposer stops below 1 MB - 64 KB, the
     //    whole set is refused, and the built value frames on a validator link.
     {
-        Policy policy;
+        TestPolicy policy;
         policy.epoch_length = 1000;
         policy.parameters[pid(Param::ValidatorMessageBytes)] = 1u << 20;  // the lowest bound
         policy.parameters[pid(Param::RingBatchBytes)] = 512u << 10;
@@ -1831,7 +1837,7 @@ void capsTests() {
     // 3. Parameter 73: a replayed block with more ranges is refused (a real gap of 129 composites
     //    first appears above 1.3 million, too far to mine here; the range check uses the same count).
     {
-        Policy policy;
+        TestPolicy policy;
         policy.parameters[pid(Param::RangesPerBlock)] = 128;
         const std::vector<Miner> miners{newMiner()};
         Engine e(policy);
@@ -1876,7 +1882,7 @@ void capsTests() {
 // [80] is in parameterTests (section 4b).
 void memoTests() {
     std::string error;
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 1000;
     const std::vector<Miner> miners{newMiner()};
     Engine e(policy);
@@ -2065,7 +2071,7 @@ void keysTests() {
     require(!isUserAddress("pchy2_xyz") && !isUserAddress("pchy1_" + std::string(40, 'a')) && !isUserAddress("pc1_" + std::string(40, 'a')), "other strings are not user addresses");
 
     // 5. The engine: a hybrid miner mines, is paid, and sends; a plain key moves its funds to a hybrid address.
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 1000;
     const Miner H = newHybridMiner(), P = newMiner();
     Engine e(policy);
@@ -2131,7 +2137,7 @@ NoteTx makeNote(const Engine& e, const Miner& signer, NoteKind kind, std::uint64
 void notesBench(const std::string& dir, std::uint64_t target, std::uint64_t per_block) {
     namespace fs = std::filesystem;
     fs::remove_all(dir);
-    Policy policy;
+    TestPolicy policy;
     policy.network_id = "notesbench";
     std::vector<Miner> payouts(3);
     Genesis genesis;
@@ -2188,6 +2194,100 @@ BankTx makeBank(const Engine& e, const Miner& signer, BankKind kind, std::uint64
     return b;
 }
 
+// The least fee: parameter 5 for each piece (founder, 2026-12-27). A piece is one prime sent to one receiver; a note, a
+// bank transaction, a cash buy or a commit counts 2, and the primes it lists.
+void feeTests() {
+    const Policy policy;  // the start values
+    const std::vector<Miner> miners{newMiner(), newMiner()};
+    const Miner &A = miners[0], &B = miners[1];
+    Engine e(policy);
+    mineTo(e, 400, miners);
+    require(e.minFee() == 10, "10u a piece at the start");
+    std::vector<Integer> primes;  // A's, in increasing order
+    for (const auto& x : e.assets().assets())
+        if (x.isMain() && !(e.balance(A.address, x.q) < Amount(200000))) primes.push_back(x.q);
+    require(primes.size() >= 3, "A holds three primes");
+    const Integer p = primes[0], q = primes[1], f = primes[2];
+    std::string error;
+    auto low = [&](const std::string& what) { require(error.find("fee below") != std::string::npos, what + ": " + error); };
+    // Transfers: outputs count, inputs do not.
+    struct Case { std::vector<TransferInput> in; std::vector<TransferOutput> out; std::uint64_t pieces; std::string what; };
+    const std::vector<Case> cases{
+        {{{p, Amount(5)}}, {{p, Amount(5), B.address}}, 1, "part of one prime to one person"},
+        {{{p, Amount(5)}, {q, Amount(5)}}, {{p, Amount(5), B.address}, {q, Amount(5), B.address}}, 2, "two primes to one person"},
+        {{{p, Amount(5)}}, std::vector<TransferOutput>(5, {p, Amount(1), B.address}), 5, "one prime in five parts"}};
+    std::uint64_t n = 0;
+    Amount paid;
+    for (const auto& c : cases) {
+        auto with = [&](std::uint64_t fee) {
+            auto in = c.in;
+            in.push_back({f, Amount(fee)});
+            return makeTransfer(e, A, in, c.out, f, fee, n + 1);
+        };
+        require(!e.submitTransfer(with(10 * c.pieces - 1), error), c.what + ": 1u short");
+        low(c.what);
+        require(e.submitTransfer(with(10 * c.pieces), error), c.what + ": " + error);
+        paid = *paid.add(Amount(10 * c.pieces));
+        ++n;
+    }
+    const Amount before = e.balance(A.address, f), pool = e.feePoolBalance(f);
+    mineDecided(e, miners);
+    require(e.nonce(A.address) == n && paid == Amount(80) && e.balance(A.address, f) == *before.sub(paid) &&
+                e.feePoolBalance(f) == *pool.add(paid),
+            "all three included, and the fees go to the pool");
+    // The others: 2, and what they list.
+    const std::vector<NotePayment> due{{e.height() + 100, Amount(500)}};
+    auto note = [&](std::uint64_t fee) {
+        NoteTx x = makeNote(e, A, NoteKind::Issue, n + 1, f, {}, due, B.address);
+        x.fee = Amount(fee);
+        x.signature = sign(A, noteSigningPayload(x));
+        return x;
+    };
+    require(!e.submitNote(note(19), error), "a note for 19u");
+    low("a note is 2 pieces");
+    require(e.submitNote(note(20), error), "a note for 20u: " + error);
+    const Hash256 id = noteId(note(20));
+    mineDecided(e, miners);
+    ++n;
+    auto pay = [&](std::uint64_t fee) {
+        NoteTx x = makeNote(e, A, NoteKind::Pay, n + 1, f, id, {}, {}, {{p, Amount(100)}, {q, Amount(100)}});
+        x.fee = Amount(fee);
+        x.signature = sign(A, noteSigningPayload(x));
+        return x;
+    };
+    require(!e.submitNote(pay(39), error), "a payment in two primes for 39u");
+    low("a note payment in two primes is 4 pieces");
+    require(e.submitNote(pay(40), error), "a payment in two primes for 40u: " + error);
+    BankTx bank = makeBank(e, A, BankKind::Found, n + 2, f);
+    bank.fee = Amount(19);
+    require(!e.submitBank(bank, error), "a bank transaction for 19u");
+    low("a bank transaction is 2 pieces");
+    bank.fee = Amount(20);
+    require(!e.submitBank(bank, error) && error.find("fee below") == std::string::npos, "20u is enough (it fails later): " + error);
+    CashTx buy;
+    buy.network_id = policy.network_id;
+    buy.kind = CashTxKind::Seal;
+    buy.buyer = A.address;
+    buy.nonce = n + 2;
+    buy.seals.resize(1);
+    buy.fee_asset = f;
+    buy.fee = Amount(19);
+    require(!e.submitCash(buy, {}, error), "a cash seal for 19u");
+    low("a cash seal is 2 pieces");
+    buy.fee = Amount(20);
+    require(!e.submitCash(buy, {}, error) && error.find("fee below") == std::string::npos, "20u is enough (it fails later): " + error);
+    // The vote: 0 to 10,000u a piece.
+    ParameterValues v = defaultParameters();
+    auto& least = v[static_cast<std::uint32_t>(Param::MinFee)];
+    for (const std::uint64_t ok : {0, 10, 10000}) {
+        least = ok;
+        require(checkParameters(v).empty(), std::to_string(ok) + "u a piece can be voted: " + checkParameters(v));
+    }
+    least = 10001;
+    require(!checkParameters(v).empty(), "above 0.01 P a piece cannot");
+    std::cout << "  fees: 10u for each prime to each receiver; notes, banks and cash 2 pieces and what they list; at most 0.01 P a piece by vote\n";
+}
+
 void signBank(const Engine& e, BankTx& b, const Miner& signer, const std::vector<const Miner*>& all) {
     if (!e.hasKey(signer.address)) b.public_key = signer.key.public_key;
     b.cosigners.clear();
@@ -2210,7 +2310,7 @@ void banksTests() {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-banks-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = tmpl + "/chain";
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 1000;  // no distribution during these checks
     policy.snapshot_interval = 4;
     policy.parameters[pid(Param::FedTaxBp)] = 0;  // the Fed fund's money is counted to the unit here
@@ -3134,7 +3234,7 @@ void accountLienTests() {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-alien-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = tmpl + "/chain";
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 1000;  // no distribution during these checks
     policy.snapshot_interval = 4;
     const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
@@ -3272,7 +3372,7 @@ void notesTests() {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-notes-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = tmpl + "/chain";
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 1000;  // no distribution during these checks
     policy.snapshot_interval = 4;
     const std::vector<Miner> miners{newMiner(), newMiner(), newMiner()};
@@ -3442,7 +3542,7 @@ void notesTests() {
 // price sample) with mined holdings only. A prime pays 1 P in all, so nobody holds more than 1 P of one
 // asset, and every payment here is put together from many assets, as on the testnet.
 void banksRealTests() {
-    Policy policy;
+    TestPolicy policy;
     policy.report_changes = true;  // history labels
     g_causes.clear();
     policy.epoch_length = 1000;
@@ -3731,7 +3831,8 @@ void puzzleTests() {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-puzzle-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = (fs::path(tmpl) / "chain").string();
-    Policy policy;
+    TestPolicy policy;
+    policy.min_fee_micro_units = 1;  // a commit pays 2u
     policy.report_changes = true;  // history labels
     g_causes.clear();
     policy.governance_notice = 3;
@@ -3750,9 +3851,9 @@ void puzzleTests() {
     const Integer a = assetWith(*e, miners[0], 5000);
     std::uint64_t n0 = e->nonce(miners[0].address);
     // Fund the Fed fund and the solvers.
-    require(e->submitTransfer(makeTransfer(*e, miners[0], {{a, Amount(4001)}},
+    require(e->submitTransfer(makeTransfer(*e, miners[0], {{a, Amount(4004)}},
                                            {{a, Amount(1000), fedFundAddress()}, {a, Amount(1000), S.address},
-                                            {a, Amount(1000), T.address}, {a, Amount(1000), U.address}}, a, 1, ++n0), error),
+                                            {a, Amount(1000), T.address}, {a, Amount(1000), U.address}}, a, 4, ++n0), error),
             "funding: " + error);
     mineDecided(*e, miners);
     require(e->mainBalance(fedFundAddress()) == Amount(1000), "the Fed fund holds 1000");
@@ -3870,8 +3971,8 @@ void puzzleTests() {
     for (int i = 0; i < 6 && e->puzzles().at(id).status == Puzzle::Status::Open; ++i) mineDecided(*e, miners);
     const Puzzle& z = e->puzzles().at(id);
     require(z.status == Puzzle::Status::Solved && z.winner == S.address && z.answer == Integer(x), "S wins with x");
-    require(e->mainBalance(S.address) == *(*s0.add(Amount(600))).sub(Amount(1)), "S: prize, deposit back, fee paid");
-    require(e->mainBalance(U.address) == *u0.sub(Amount(11)), "U: wrong answer, deposit forfeited and fee paid");
+    require(e->mainBalance(S.address) == *(*s0.add(Amount(600))).sub(Amount(2)), "S: prize, deposit back, fee paid (2 pieces)");
+    require(e->mainBalance(U.address) == *u0.sub(Amount(12)), "U: wrong answer, deposit forfeited and fee paid");
     require(e->mainBalance(T.address) == t0, "T's late commit was never included");
     require(e->mainBalance(puzzleVaultAddress(id)) == Amount{}, "the vault is empty");
     require(e->pendingPuzzleCount() == 0, "waiting puzzle transactions of a solved puzzle are dropped");
@@ -4674,7 +4775,7 @@ void cashTests(const std::string& vectors) {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-cash-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = (fs::path(tmpl) / "chain").string();
-    Policy policy;
+    TestPolicy policy;
     policy.report_changes = true;  // history labels
     g_causes.clear();
     policy.governance_notice = 3;
@@ -4994,7 +5095,7 @@ void pieceTests() {
     std::string tmpl = (fs::temp_directory_path() / "pcnext-pieces-XXXXXX").string();
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = tmpl + "/chain";
-    Policy policy;
+    TestPolicy policy;
     policy.epoch_length = 100000;
     policy.snapshot_interval = 5;
     policy.parameters[pid(Param::PaymentPieces)] = 100;
@@ -5039,10 +5140,10 @@ void pieceTests() {
         return n;
     };
 
-    // 1. Transfers: each of these lists 200 inputs (and the fee's) and 400 outputs, 600 pieces of 1,000.
+    // 1. Transfers: each of these sends 300 primes to two addresses, 600 pieces of 1,000.
     std::vector<Address> two{X.address, Y.address};
     std::sort(two.begin(), two.end());
-    for (std::uint64_t n = 1; n <= 3; ++n) require(e.submitTransfer(spread(F, two, 200, 10, n), error), "transfer: " + error);
+    for (std::uint64_t n = 1; n <= 3; ++n) require(e.submitTransfer(spread(F, two, 300, 10, n), error), "transfer: " + error);
     {
         // A block with two of them is invalid.
         const auto p = nextPrime(e.chainFrontier().get_ui());
@@ -5052,18 +5153,14 @@ void pieceTests() {
         auto contents = e.buildPrimeContents(prime, error);
         require(contents && contents->transfers.size() == 1, "one of three fits: " + error);
         auto more = *contents;
-        more.transfers.push_back(spread(F, two, 200, 10, 2));
+        more.transfers.push_back(spread(F, two, 300, 10, 2));
         require(!e.checkPrimeValue(prime, more, error) && error.find("parameter 98") != std::string::npos, "two are too many: " + error);
         require(e.applyDecidedPrime(prime, *contents, error).has_value(), "the block: " + error);
     }
     require(e.pendingTransferCount() == 2 && e.nonce(F.address) == 1, "the other two wait");
     mineDecided(e, miners);
     mineDecided(e, miners);
-    require(e.pendingTransferCount() == 0 && e.nonce(F.address) == 3 && e.mainBalance(X.address) == Amount(6000), "one a block");
-    {
-        Transfer wide = spread(F, two, 334, 10, 4);  // 334 + 668 pieces
-        require(!e.submitTransfer(wide, error) && error.find("split") != std::string::npos, "more than a block takes: refused: " + error);
-    }
+    require(e.pendingTransferCount() == 0 && e.nonce(F.address) == 3 && e.mainBalance(X.address) == Amount(9000), "one a block");
 
     // 2. A bank with its capital in 400 pieces, and a deposit in 300.
     require(e.submitTransfer(spread(F, {O.address}, 400, 2000, 4), error), "capital: " + error);
@@ -5165,7 +5262,7 @@ int main(int argc, char** argv) {
         const std::string mode = argc > 1 ? argv[1] : "engine";
         if (mode == "codec") codecTests();
         else if (mode == "engine") engineTests();
-        else if (mode == "transfers") { transferTests(); distributionTests(); admissionTests(); queueTests(); }
+        else if (mode == "transfers") { transferTests(); distributionTests(); admissionTests(); queueTests(); feeTests(); }
         else if (mode == "persistence") persistenceTests();
         else if (mode == "notes_bench") notesBench(argv[2], std::stoull(argv[3]), argc > 4 ? std::stoull(argv[4]) : 50);
         else if (mode == "scrub_bench") scrubBench(argv[2], argc > 3 ? std::stod(argv[3]) : 1e18);

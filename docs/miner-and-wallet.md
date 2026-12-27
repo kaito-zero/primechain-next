@@ -121,8 +121,9 @@ the rest. A line whose transfers were all forgotten is sent again only with `--q
 follower has caught up with the validator and shows none of them included; a file that changed since a batch
 was sent from it is refused unless `--new-batch`. Every address and amount is checked, and repeated lines
 refused, before anything is sent. `CSV.report` (written also when a run stops part-way) lists each line as `paid h HEIGHT HASH`,
-`pending HASH`, `refused (REASON)` or `not-sent`. The fee comes from one holding and is at least 1u;
-when many transfers wait, a higher fee per output goes first (validator-program.md, "Which goes first").
+`pending HASH`, `refused (REASON)` or `not-sent`. The wallet works the fee out:
+the least one in force for each prime sent to each receiver (parameter 5, 10u at the start), from one holding.
+`--fee X` pays X for each instead; when many transfers wait, a higher fee goes first (validator-program.md, "Which goes first").
 
 **Memo (T1-0).** `--memo TEXT` puts the text's bytes in the transfer's memo (D16), signed with the rest.
 The wallet warns on stderr that a memo is public and permanent: anyone can read it in the chain. It
