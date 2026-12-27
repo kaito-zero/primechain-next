@@ -384,7 +384,7 @@ public:
     // A persistent engine keeps its position in the store's Meta table (outside the state root), written
     // with the next block, so a restart continues the pass.
     struct ScrubPosition {
-        std::uint8_t phase{0};  // 0-4 ledger tables, 5 accounts, 6-9 tree nodes, 10 block frames
+        std::uint8_t phase{0};  // 0-5 ledger tables, 6 accounts, 7-10 tree nodes, 11 block frames
         Bytes key;              // records: the next key (empty: the table's start)
         std::uint8_t level{0};  // tree nodes: the children's level and the parent index
         std::uint64_t index{0}; // tree nodes: the parent index; block frames: the next frame
@@ -527,16 +527,36 @@ private:
     void settleOverdueRedemptions();  // once per main block, after its transactions
     void unfreezeIfClear(const Hash256& bank);       // part 2: unfreeze a frozen bank with nothing overdue
     Amount reserveHeld(const Hash256& bank) const;  // main-chain primes in its reserve account, together
-    bool mainHolds(const Address& a, const Amount& amount) const;  // at least that much: stops once it is found
     Amount mainHeld(const Address& a) const;        // main-chain primes an address holds, together (its holdings)
-    // Moves up to `amount` of main-chain primes from `from` to `to`, asset by asset (in asset order, from
+    // Payments in pieces (2026-12-27): how many pieces `amount` takes from these addresses, in this order, the
+    // largest first (counted to `most` + 1); and whether a bank transaction's payment may be made now: true, or false
+    // with waits_ set (not in this block), or false for good (more than a block takes, and it may not be split).
+    std::size_t piecesFor(const std::vector<Address>& from, const Amount& amount, std::size_t most) const;
+    bool admitPayment(const std::vector<Address>& from, const Amount& amount, bool may_split, std::string& error);
+    std::vector<Address> operationsOf(const Hash256& bank) const;  // in role order, without arrested ones
+    void returnSurplus();  // what a repaid Fed loan's address still holds goes to its bank
+    static std::size_t piecesOf(const Transfer& t);
+    static std::size_t piecesOf(const RingCommit& c);
+    static std::size_t piecesOf(const RingPayee& p);
+    static std::size_t piecesOf(const NoteTx& n);
+    static std::size_t piecesOf(const BankTx& b);
+    static std::size_t piecesOf(const PuzzleTx& z);
+    static std::size_t piecesOf(const CashTx& c);
+    std::size_t piecesPerBlock(bool transfers) const;  // [98]: of the transfers, or of each other list
+    // Moves up to `amount` of main-chain primes from `from` to `to`, piece by piece (the largest first, from
     // its holdings); returns what moved.
     // `rings`: after the main-chain primes also the ring primes, at face value (as in account-lien sweeps).
-    Amount moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item, bool rings = false);
+    // `pieces`: what the block has left, reduced by what this takes; cut: it stopped there with more to move.
+    struct Moved {
+        Amount amount;
+        bool cut{false};
+    };
+    Moved moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item, std::size_t& pieces,
+                   bool rings = false);
     // Bank drill fix 5: whether the bank's operations addresses (not arrested) hold amount + fee together,
     // and the move of `amount` from them, in role order, to `to` (settlements, Fed repayments).
     bool operationsCover(const Hash256& bank, const Amount& amount, const Amount& fee) const;
-    Amount payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item);  // what they paid
+    Moved payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item, std::size_t& pieces);
     Amount reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const;  // rho of deposits plus unpaid redemptions
     void defaultFedLoans();           // part 2, in bankStep: Fed loans past their deadline
     void closeFedLoan(const Hash256& id);  // paid in full: what the Fed still holds for it goes back to the bank
@@ -687,10 +707,15 @@ private:
     bool checkPuzzleProposal(const GovernanceProposal& p, std::string& error) const;
     bool applyPuzzle(const PuzzleTx& tx, std::uint64_t index, std::string& error);
     void fundPuzzles();                                       // start of the puzzle section: openings take their prize
+    bool emptyVault(const Hash256& id, const Puzzle& z, const Address& to);
     void puzzleStep();                                        // end of the puzzle section: settle, expire, close
     void encodePuzzles(Writer& w) const;
     bool decodePuzzles(Reader& r, std::string& error);
     Hash256 puzzlesRoot() const;
+    // Of the open block (not state): pieces left for payments of bank transactions and of the chain's own steps; the
+    // last bank transaction must wait; and the block before stopped a step at its limit (BankTable::behind).
+    std::size_t tx_pieces_{0}, step_pieces_{0};
+    bool waits_{false}, again_{false};
     std::set<Hash256> reserve_moved_;                         // M3: banks that moved primes into their reserve in the open block (not state)
     // M2: financeRoot(notes_), recomputed only after the notes change (stateRoot and the header use it).
     // Not state. Before main net: make the table a journaled heavy member (b3.7 problem 1) and its root incremental.

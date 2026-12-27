@@ -220,7 +220,7 @@ bool Engine::checkCashForm(const CashTx& t, std::string& error) const {
         if (t.leaves.empty() || t.leaves.size() > kMaxCashLeavesPerBlock) { error = "a buy adds 1 to 8 notes"; return false; }
         for (const auto& leaf : t.leaves)
             if (!cash::validDigest(leaf)) { error = "a note commitment is not in the field"; return false; }
-        if (t.money.empty() || t.money.size() > kMaxNoteMoney) { error = "a buy pays in 1 to 64 primes"; return false; }
+        if (t.money.empty() || t.money.size() > kMaxNoteMoney) { error = "a buy pays in 1 to 256 primes"; return false; }
         for (std::size_t i = 0; i < t.money.size(); ++i) {
             if (!ledger_.isMainPrime(t.money[i].asset)) { error = "unknown asset in the payment"; return false; }
             if (t.money[i].amount == Amount{}) { error = "a zero amount in the payment"; return false; }

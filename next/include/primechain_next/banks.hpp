@@ -57,7 +57,8 @@ struct Bank {
     std::uint64_t next_rate_at{0};                     // ... applying at this block (a multiple of kBankPeriod); 0: none
     std::map<Address, Amount> fresh;                   // deposits added since the last interest credit (earn from the next)
     bool reserve_short{false};                         // the reserve is below rho and the operations addresses could not fill it
-    Amount fed_shares;                                 // paid in to the Fed fund at founding (half the subscription)
+    Amount fed_shares;                                 // paid in to the Fed fund (half the subscription)
+    Amount fed_due;                                    // of them still to collect: not active before it is zero
     std::map<std::uint64_t, FxPosition> fx;            // the FX desk: per currency, what it bought and sold
     std::uint64_t fx_disputes{0};                      // disputes of its filled FX trades (public; recorded only)
     std::uint64_t fx_claims{0};                        // disputes with no locked trade: unverified claims (anyone can post one)
@@ -125,6 +126,7 @@ struct BankTable {
     std::map<Hash256, Bank> banks;
     std::map<Hash256, Redemption> redemptions;  // pending, by redemption ID
     std::map<Hash256, FedLoan> loans;           // open Fed loans, by loan ID
+    bool behind{false};                         // a step stopped at its pieces per block: it goes on in the next one
     std::vector<std::uint64_t> interbank;       // yearly rates (basis points) of the latest priced bank-to-bank notes
     std::map<Hash256, FxLock> fx_locks;         // open locked FX trades, by trade ID
     std::map<std::uint64_t, std::vector<FxSample>> fx_prices;  // per currency, the latest settled trades, oldest first

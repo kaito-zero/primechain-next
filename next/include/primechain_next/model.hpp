@@ -384,7 +384,7 @@ Bytes encode(const NoteTx& tx);
 bool decode(const Bytes& data, NoteTx& out, const Limits& limits, std::string& error);
 Hash256 noteId(const NoteTx& issue);         // sha3 over the issue's signing payload (unique by the issuer's nonce)
 constexpr std::size_t kMaxNoteSchedule = 600;  // payments in one note (50 years of monthly coupons)
-constexpr std::size_t kMaxNoteMoney = 64;      // assets in one payment or price
+constexpr std::size_t kMaxNoteMoney = 256;     // assets in one payment or price (64 before 2026-12-27)
 
 // M3 banks, part 1 (monetary-layer.md, "Onboarding a bank", "Deposits are notes"; agreed 2026-12-06). One
 // main-block transaction with four kinds:

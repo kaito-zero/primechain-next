@@ -1955,7 +1955,7 @@ int bankCommand(BankKind kind) {
         if (!parseAmount(opt("amount"), x, error) || x == Amount(0)) { std::cerr << what << ": --amount X is needed\n"; return 64; }
         const auto ra = conn.account(reserveAddress(b.bank), 10, error);
         if (!ra) { std::cerr << what << ": " << error << "\n"; return 2; }
-        // One release lists at most 64 primes, and a reserve holds small pieces (10% of each coin deposited):
+        // One release lists at most 256 primes, and a reserve holds small pieces (10% of each coin deposited):
         // a larger amount goes out in several releases (bank drill 2026-12-16, finding 1).
         const auto parts = releaseParts(*ra, x, error);
         if (parts.empty()) { std::cerr << what << ": reserve account: " << error << "\n"; return 1; }

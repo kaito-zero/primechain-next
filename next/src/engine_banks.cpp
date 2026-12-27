@@ -184,7 +184,7 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
             return false;
         }
         // Bank drill 2026-12-15, fix 2: as many assets as a note's money (16 held only about 8 P of mined primes).
-        if (b.money.size() > kMaxNoteMoney) { error = "an FX trade carries at most 64 assets"; return false; }
+        if (b.money.size() > kMaxNoteMoney) { error = "an FX trade carries at most 256 assets"; return false; }
         if (b.redemption != Hash256{} || b.trade != Hash256{} || !b.evidence.empty()) {
             error = "an FX trade names only the trade";
             return false;
@@ -299,6 +299,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         const auto it = banks_.redemptions.find(b.redemption);
         if (it == banks_.redemptions.end() || it->second.bank != b.bank) { error = "unknown or paid redemption"; return false; }
         if (!operationsCover(b.bank, it->second.amount, b.fee)) { error = "the operations addresses hold less than the redemption"; return false; }
+        if (!admitPayment(operationsOf(b.bank), *it->second.amount.add(b.fee), /*may_split=*/true, error)) return false;
         break;
     }
     case BankKind::Reserve:
@@ -366,7 +367,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         Amount open;
         std::size_t open_count = 0;
         for (const auto& [lid, l] : banks_.loans)
-            if (l.bank == b.bank) {
+            if (l.bank == b.bank && fedLoanOwed(l, h) != Amount{}) {
                 const auto more = open.add(fedLoanOwed(l, std::max(h, l.due)));  // with its full-term interest
                 open = more ? *more : Amount::max();
                 ++open_count;
@@ -379,14 +380,16 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         const auto owed_new = b.amount.add(termInterest(b.amount, rate, term));
         const auto after = owed_new ? open.add(*owed_new) : std::nullopt;
         if (!limit || !after || *limit < *after) { error = "above the bank's Fed loan limit (parameter 69)"; return false; }
-        if (!mainHolds(fedFundAddress(), b.amount)) { error = "the Fed fund does not hold that much"; return false; }
+        if (mainHeld(fedFundAddress()) < b.amount) { error = "the Fed fund does not hold that much"; return false; }
+        if (!admitPayment({fedFundAddress()}, b.amount, /*may_split=*/false, error)) return false;
         break;
     }
     case BankKind::Repay: {
         if (!isOperations(b.bank, b.signer)) { error = "only an operations address of the bank repays the Fed"; return false; }
         const auto it = banks_.loans.find(b.loan);
-        if (it == banks_.loans.end() || it->second.bank != b.bank) { error = "unknown or repaid loan"; return false; }
+        if (it == banks_.loans.end() || it->second.bank != b.bank || fedLoanOwed(it->second, h) == Amount{}) { error = "unknown or repaid loan"; return false; }
         if (!operationsCover(b.bank, fedLoanOwed(it->second, h), b.fee)) { error = "the operations addresses hold less than the loan owes"; return false; }
+        if (!admitPayment(operationsOf(b.bank), *fedLoanOwed(it->second, h).add(b.fee), /*may_split=*/true, error)) return false;
         break;
     }
     case BankKind::FxTrade: {
@@ -402,6 +405,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
             if (!fxWithinLimit(b.bank, b.currency, true, b.other_amount, error)) return false;
             if (b.money.empty()) {  // by amount: the chain pays from the operations addresses
                 if (!operationsCover(b.bank, b.amount, b.fee)) { error = "the operations addresses hold less than the primes to pay"; return false; }
+                if (!admitPayment(operationsOf(b.bank), *b.amount.add(b.fee), /*may_split=*/false, error)) return false;
             } else {
                 payments.push_back({b.signer, b.payee, b.money});
             }
@@ -512,14 +516,16 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         for (const auto& f : b.founders) bank.owners.emplace_back(f.address, f.share);
         bank.roles = b.roles;
         // Fed shares (parameter 63, agreed 2026-12-01: 6% subscribed, half paid in): the paid-in half moves
-        // from the operations addresses (in role order) to the Fed fund now.
+        // from the operations addresses (in role order) to the Fed fund now, as far as the block's pieces go; the
+        // rest is collected in the blocks after it (bankStep).
         Amount capital;
         for (const auto& [o, x] : bank.owners) capital = *capital.add(x);
         Amount left = reserveShare(capital, parameter(Param::FedSubscription) / 2);
         for (const auto& r : b.roles)
             if (r.role == BankRole::Operations && left != Amount{})
-                left = *left.sub(moveMain(r.address, fedFundAddress(), left, item));  // they hold the capital: checked
+                left = *left.sub(moveMain(r.address, fedFundAddress(), left, item, tx_pieces_).amount);  // they hold the capital: checked
         bank.fed_shares = *reserveShare(capital, parameter(Param::FedSubscription) / 2).sub(left);
+        bank.fed_due = left;
         banks_.banks.emplace(bank_id, std::move(bank));
         break;
     }
@@ -528,14 +534,19 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         const std::uint64_t rate = discountRate(banks_, parameter(Param::DiscountSpread), parameter(Param::DiscountFloor));
         const std::uint64_t least = std::min(static_cast<std::uint64_t>(parameter(Param::FedMinInterest)), term);
         banks_.loans.emplace(fedLoanId(b), FedLoan{b.bank, b.signer, b.amount, Amount{}, rate, h, h + least, h + term, b.notes});
-        moveMain(fedFundAddress(), b.signer, b.amount, item);  // checked: the fund holds it
+        if (moveMain(fedFundAddress(), b.signer, b.amount, item, tx_pieces_).amount != b.amount)
+            throw std::logic_error("the Fed fund paid less than checked");
         break;
     }
     case BankKind::Repay:
         {
             const Amount owed = fedLoanOwed(banks_.loans.at(b.loan), h);
-            if (payFromOperations(b.bank, fedFundAddress(), owed, item) != owed)
-                throw std::logic_error("the operations addresses held less than checked");
+            const Moved m = payFromOperations(b.bank, fedFundAddress(), owed, item, tx_pieces_);
+            if (m.amount != owed) {  // in more pieces than a block takes: the rest stays owed
+                if (!m.cut) throw std::logic_error("the operations addresses held less than checked");
+                fedLoanPay(banks_.loans.at(b.loan), m.amount, h);
+                break;
+            }
         }
         closeFedLoan(b.loan);
         break;
@@ -552,8 +563,13 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         break;
     }
     case BankKind::Settle: {
-        const Redemption& r = banks_.redemptions.at(b.redemption);
-        payFromOperations(b.bank, r.payee, r.amount, item);  // checked: they hold it
+        Redemption& r = banks_.redemptions.at(b.redemption);
+        const Moved m = payFromOperations(b.bank, r.payee, r.amount, item, tx_pieces_);
+        if (m.amount != r.amount) {  // in more pieces than a block takes: the rest stays owed
+            if (!m.cut) throw std::logic_error("the operations addresses held less than checked");
+            r.amount = *r.amount.sub(m.amount);
+            break;
+        }
         banks_.redemptions.erase(b.redemption);
         unfreezeIfClear(b.bank);
         break;
@@ -576,7 +592,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         if (b.side == kFxCustomerSells) {  // the bank bought the currency and paid: it is long
             FxPosition& p = bank.fx[b.currency];
             p.bought = *p.bought.add(b.other_amount);  // checked in fxWithinLimit
-            if (b.money.empty() && payFromOperations(b.bank, b.payee, b.amount, item) != b.amount)
+            if (b.money.empty() && payFromOperations(b.bank, b.payee, b.amount, item, tx_pieces_).amount != b.amount)
                 throw std::logic_error("the operations addresses held less than checked");
             fxSample(b.bank, b.payee, b.currency, b.money.empty() ? b.amount : *moneySum(b.money), b.other_amount);
         } else {
@@ -692,23 +708,43 @@ void Engine::creditDeposits(const Transfer& t) {
     }
 }
 
-Amount Engine::mainHeld(const Address& a) const {
-    Amount total;
-    for (const auto& x : ledger_.heldBy(a))  // state store: the address's holdings, not every asset
-        if (x.isMain()) total = *total.add(ledger_.owned(x, a));
-    return total;
+Amount Engine::mainHeld(const Address& a) const { return ledger_.mainTotal(a); }
+
+std::vector<Address> Engine::operationsOf(const Hash256& bank) const {
+    std::vector<Address> out;
+    for (const auto& r : banks_.banks.at(bank).roles)
+        if (r.role == BankRole::Operations && !arrested(r.address)) out.push_back(r.address);
+    return out;
 }
 
-bool Engine::mainHolds(const Address& a, const Amount& amount) const {
+std::size_t Engine::piecesFor(const std::vector<Address>& from, const Amount& amount, std::size_t most) const {
+    std::size_t n = 0;
     Amount left = amount;
-    if (left == Amount{}) return true;
-    ledger_.scanHeld(a, std::nullopt, [&](const AssetId& x) {
-        if (!x.isMain()) return false;  // ring 0, the main chain, comes first in asset order
-        const Amount have = ledger_.owned(x, a);
-        left = have < left ? *left.sub(have) : Amount{};
-        return left != Amount{};
-    });
-    return left == Amount{};
+    for (const auto& a : from) {
+        if (left == Amount{} || n > most) break;
+        ledger_.scanLargest(a, [&](const AssetId&, const Amount& have) {
+            ++n;
+            left = have < left ? *left.sub(have) : Amount{};
+            return left != Amount{} && n <= most;
+        });
+    }
+    return n;
+}
+
+bool Engine::admitPayment(const std::vector<Address>& from, const Amount& amount, bool may_split, std::string& error) {
+    const auto limit = static_cast<std::size_t>(parameter(Param::PaymentPieces));
+    const std::size_t n = piecesFor(from, amount, limit);
+    if (n <= tx_pieces_) return true;
+    if (n > limit) {
+        if (!may_split) {
+            error = "the payment takes more than " + std::to_string(limit) + " pieces (parameter 97): split it into smaller ones";
+            return false;
+        }
+        if (tx_pieces_ == limit) return true;  // alone in its block: it pays what fits
+    }
+    waits_ = true;
+    error = "its payment waits for the next block (parameter 97)";
+    return false;
 }
 
 Amount Engine::reserveHeld(const Hash256& bank) const { return mainHeld(reserveAddress(bank)); }
@@ -718,18 +754,21 @@ Amount Engine::reserveHeld(const Hash256& bank) const { return mainHeld(reserveA
 // Arrested addresses neither count nor pay. The signer, an operations address, pays the fee first.
 bool Engine::operationsCover(const Hash256& bank, const Amount& amount, const Amount& fee) const {
     Amount held;
-    for (const auto& r : banks_.banks.at(bank).roles)
-        if (r.role == BankRole::Operations && !arrested(r.address)) held = *held.add(mainHeld(r.address));
+    for (const auto& a : operationsOf(bank)) held = *held.add(mainHeld(a));
     const auto need = amount.add(fee);
     return need && !(held < *need);
 }
 
-Amount Engine::payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item) {
-    Amount left = amount;
-    for (const auto& r : banks_.banks.at(bank).roles)
-        if (r.role == BankRole::Operations && !arrested(r.address) && left != Amount{})
-            left = *left.sub(moveMain(r.address, to, left, item));
-    return *amount.sub(left);
+Engine::Moved Engine::payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item,
+                                        std::size_t& pieces) {
+    Moved out;
+    for (const auto& a : operationsOf(bank)) {
+        if (out.amount == amount || out.cut) break;
+        const Moved m = moveMain(a, to, *amount.sub(out.amount), item, pieces);
+        out.amount = *out.amount.add(m.amount);
+        out.cut = m.cut;
+    }
+    return out;
 }
 
 Amount Engine::reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const {
@@ -737,23 +776,30 @@ Amount Engine::reserveRequired(const Hash256& bank, const Amount& owed_redemptio
     return reserveShare(base ? *base : Amount::max(), parameter(Param::ReserveRatio));
 }
 
-Amount Engine::moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item, bool rings) {
+Engine::Moved Engine::moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item,
+                               std::size_t& pieces, bool rings) {
     std::vector<std::pair<AssetId, Amount>> debits;
     std::vector<AssetLedger::Credit> credits;
     Amount left = amount;
-    // In asset order, so main-chain primes (ring 0) first; no further than the amount needs.
-    if (left != Amount{})
-        ledger_.scanHeld(from, std::nullopt, [&](const AssetId& x) {
-            if (!x.isMain() && !rings) return false;
-            const Amount have = ledger_.owned(x, from);
-            if (have == Amount{}) return true;
-            const Amount take = have < left ? have : left;
-            debits.emplace_back(x, take);
-            credits.push_back({x, to, take});
-            left = *left.sub(take);
-            return left != Amount{};
-        });
-    if (credits.empty()) return Amount{};
+    bool cut = false;
+    auto take = [&](const AssetId& x, const Amount& have) {
+        if (have == Amount{}) return true;
+        if (credits.size() == pieces) {  // there is more, but not in this block
+            cut = true;
+            return false;
+        }
+        const Amount part = have < left ? have : left;
+        debits.emplace_back(x, part);
+        credits.push_back({x, to, part});
+        left = *left.sub(part);
+        return left != Amount{};
+    };
+    if (left != Amount{}) ledger_.scanLargest(from, take);
+    if (rings && left != Amount{} && !cut)  // then ring primes, in asset order
+        ledger_.scanHeld(from, AssetId{1, 0, 0}, [&](const AssetId& x) { return take(x, ledger_.owned(x, from)); });
+    pieces -= credits.size();
+    if (credits.empty()) return {Amount{}, cut};
+    std::sort(debits.begin(), debits.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
     if (policy_.report_changes)
         for (const auto& c : credits) {
             noteChange(BalanceChange::Kind::Sent, from, c.asset, true, c.amount, item);
@@ -761,7 +807,7 @@ Amount Engine::moveMain(const Address& from, const Address& to, const Amount& am
         }
     const SpendRefusal refused = ledger_.spend(from, debits, credits, debits.front().first, Amount{}, height_ + 1);
     if (refused != SpendRefusal::None) throw std::logic_error(std::string("ledger refused a protocol move: ") + refusalText(refused));
-    return *amount.sub(left);
+    return {*amount.sub(left), cut};
 }
 
 // A frozen bank unfreezes once none of its redemptions is past its deadline (the founder, 2026-12-07; a
@@ -773,7 +819,7 @@ void Engine::unfreezeIfClear(const Hash256& id) {
     for (const auto& [rid, r] : banks_.redemptions)
         if (r.bank == id && r.due < h) return;
     for (const auto& [lid, l] : banks_.loans)
-        if (l.bank == id && l.due < h) return;
+        if (l.bank == id && l.due < h && fedLoanOwed(l, h) != Amount{}) return;
     bank.frozen = false;
     bank.frozen_at = 0;
     finance_root_cache_.reset();
@@ -795,7 +841,7 @@ void Engine::settleOverdueRedemptions() {
     // reserve, and every kBankPeriod blocks (gifts sent to the reserve by transfer, the operations
     // addresses refilled), so an unpaid one costs nothing in the blocks between (review 2026-12-06).
     for (const auto& [id, r] : banks_.redemptions)
-        if (r.due < h && (r.due + 1 == h || reserve_moved_.count(r.bank) || (h - r.due - 1) % kBankPeriod == 0))
+        if (r.due < h && (r.due + 1 == h || again_ || reserve_moved_.count(r.bank) || (h - r.due - 1) % kBankPeriod == 0))
             overdue.emplace_back(r.due, id);
     reserve_moved_.clear();
     if (overdue.empty()) return;
@@ -816,7 +862,12 @@ void Engine::settleOverdueRedemptions() {
         Amount left = r.amount;
         for (const Address& from : sources) {
             if (left == Amount{}) break;
-            left = *left.sub(moveMain(from, r.payee, left, id));
+            const Moved m = moveMain(from, r.payee, left, id, step_pieces_);
+            left = *left.sub(m.amount);
+            if (m.cut) {  // the pieces of this block are used up: on in the next one
+                banks_.behind = true;
+                break;
+            }
         }
         if (left == Amount{}) banks_.redemptions.erase(id);
         else r.amount = left;
@@ -828,18 +879,33 @@ void Engine::settleOverdueRedemptions() {
 // that pledged them, what was paid on them above the debt goes to the bank, and the bank may unfreeze.
 void Engine::closeFedLoan(const Hash256& id) {
     const Cause cause(*this, MoneyCause::FedLoanClosed);
-    const FedLoan l = banks_.loans.at(id);
+    FedLoan& l = banks_.loans.at(id);
     const Address holder = fedLoanAddress(id);
     for (const auto& nid : l.notes)
         if (const auto it = notes_.find(nid); it != notes_.end() && it->second.holder == holder) it->second.holder = l.borrower;
-    for (const auto& r : banks_.banks.at(l.bank).roles)
-        if (r.role == BankRole::Operations) {
-            moveMain(holder, r.address, Amount::max(), id, true);
-            break;
-        }
-    banks_.loans.erase(id);
+    l.notes.clear();
+    l.principal = l.interest = Amount{};  // nothing owed: returnSurplus empties its address and removes it
     finance_root_cache_.reset();
     unfreezeIfClear(l.bank);
+}
+
+// At the end of the bank step, with the pieces the block has left.
+void Engine::returnSurplus() {
+    const Cause cause(*this, MoneyCause::FedLoanClosed);
+    const std::uint64_t h = height_ + 1;
+    for (auto it = banks_.loans.begin(); it != banks_.loans.end();) {
+        const FedLoan& l = it->second;
+        if (fedLoanOwed(l, h) != Amount{}) { ++it; continue; }
+        bool done = true;
+        for (const auto& r : banks_.banks.at(l.bank).roles)
+            if (r.role == BankRole::Operations) {
+                done = !moveMain(fedLoanAddress(it->first), r.address, Amount::max(), it->first, step_pieces_, true).cut;
+                break;
+            }
+        if (!done) { ++it; continue; }
+        it = banks_.loans.erase(it);
+        finance_root_cache_.reset();
+    }
 }
 
 // Fed loans past their deadline (the founder, 2026-12-17), each block, oldest deadline first:
@@ -847,14 +913,15 @@ void Engine::closeFedLoan(const Hash256& id) {
 //    fund, up to what is owed: only money received counts;
 // 2. in the first block after the deadline, and every kBankPeriod blocks, the rest is taken from the bank's
 //    operations addresses, never from its reserve account (it protects the customers);
-// 3. paid in full: closeFedLoan. Otherwise the bank is frozen and its pledged notes pass to fedLoanAddress. A
+// 3. paid in full: closeFedLoan. If the money is there, in more pieces than a block takes (parameter 97), the
+//    next blocks go on. Otherwise the bank is frozen and its pledged notes pass to fedLoanAddress. A
 //    note whose ring is at auction passes once the auction is over (its money goes to the claiming bank).
 void Engine::defaultFedLoans() {
     const Cause cause(*this, MoneyCause::FedLoanDefault);
     const std::uint64_t h = height_ + 1;
     std::vector<std::pair<std::uint64_t, Hash256>> late;
     for (const auto& [id, l] : banks_.loans)
-        if (l.due < h) late.emplace_back(l.due, id);
+        if (l.due < h && fedLoanOwed(l, h) != Amount{}) late.emplace_back(l.due, id);
     if (late.empty()) return;
     std::sort(late.begin(), late.end());
     const Address fund = fedFundAddress();
@@ -862,8 +929,12 @@ void Engine::defaultFedLoans() {
         FedLoan& l = banks_.loans.at(id);
         const Address holder = fedLoanAddress(id);
         const Amount owed = fedLoanOwed(l, h);
-        Amount paid = moveMain(holder, fund, owed, id, true);
-        if ((h - due - 1) % kBankPeriod == 0 && paid < owed) paid = *paid.add(payFromOperations(l.bank, fund, *owed.sub(paid), id));
+        Moved m = moveMain(holder, fund, owed, id, step_pieces_, true);
+        Amount paid = m.amount;
+        if ((again_ || (h - due - 1) % kBankPeriod == 0) && paid < owed && !m.cut) {
+            m = payFromOperations(l.bank, fund, *owed.sub(paid), id, step_pieces_);
+            paid = *paid.add(m.amount);
+        }
         if (paid == owed) {
             closeFedLoan(id);
             continue;
@@ -871,6 +942,14 @@ void Engine::defaultFedLoans() {
         if (paid != Amount{}) {
             fedLoanPay(l, paid, h);
             finance_root_cache_.reset();
+        }
+        if (m.cut) {  // more to take than this block's pieces: on in the next one
+            banks_.behind = true;
+            finance_root_cache_.reset();
+            // No freeze if the money is really there; many small pieces alone do not put it off.
+            Amount there = mainHeld(holder);
+            for (const auto& a : operationsOf(l.bank)) there = *there.add(mainHeld(a));
+            if (!(there < *owed.sub(paid))) continue;
         }
         Bank& bank = banks_.banks.at(l.bank);
         if (!bank.frozen) {
@@ -905,10 +984,19 @@ void Engine::bankStep() {
     const bool boundary = h % kBankPeriod == 0;
     std::optional<std::set<Address>> frozen_roles;  // built once, if a bank is checked
     std::map<Hash256, Amount> owed;                 // unpaid redemptions per bank, at a boundary
-    if (boundary) {
+    if (boundary || again_) {
         for (const auto& [rid, r] : banks_.redemptions) owed[r.bank] = *owed[r.bank].add(r.amount);
     }
     for (auto& [id, bank] : banks_.banks) {
+        if (bank.fed_due != Amount{}) {  // the rest of the Fed shares of a bank founded with many pieces
+            const Cause cause(*this, MoneyCause::BankFound);
+            const Amount got = payFromOperations(id, fedFundAddress(), bank.fed_due, id, step_pieces_).amount;
+            if (got != Amount{}) {
+                bank.fed_shares = *bank.fed_shares.add(got);
+                bank.fed_due = *bank.fed_due.sub(got);
+                finance_root_cache_.reset();
+            }
+        }
         // The first block it may take deposits in: after the founding, and parameter 84 on.
         const std::uint64_t start = bank.registered + std::max<std::uint64_t>(waiting, 1);
         // Checked at most kActivationTries times (review 2026-12-07: banks that never pass must not cost every
@@ -924,7 +1012,7 @@ void Engine::bankStep() {
             for (const auto& role : bank.roles)
                 if (role.role == BankRole::Operations) capital = *capital.add(mainHeld(role.address));
             capital = *capital.add(bank.fed_shares);  // paid in to the Fed at founding
-            bool clean = !(capital < min_capital);
+            bool clean = !(capital < min_capital) && bank.fed_due == Amount{};
             for (const auto& [owner, share] : bank.owners)
                 if (frozen_roles->count(owner)) clean = false;
             if (clean) {
@@ -932,8 +1020,8 @@ void Engine::bankStep() {
                 finance_root_cache_.reset();
             }
         }
-        if (!boundary) continue;
-        if (bank.rate != 0 && !bank.deposits.empty()) {
+        if (!boundary && !again_) continue;
+        if (boundary && bank.rate != 0 && !bank.deposits.empty()) {
             for (auto& [customer, balance] : bank.deposits) {
                 const auto f = bank.fresh.find(customer);
                 const Amount held = f == bank.fresh.end() ? balance : *balance.sub(f->second);
@@ -943,11 +1031,11 @@ void Engine::bankStep() {
             }
             finance_root_cache_.reset();
         }
-        if (!bank.fresh.empty()) {
+        if (boundary && !bank.fresh.empty()) {
             bank.fresh.clear();
             finance_root_cache_.reset();
         }
-        if (bank.next_rate_at != 0 && h >= bank.next_rate_at) {
+        if (boundary && bank.next_rate_at != 0 && h >= bank.next_rate_at) {
             bank.rate = bank.next_rate;
             bank.next_rate = 0;
             bank.next_rate_at = 0;
@@ -965,7 +1053,13 @@ void Engine::bankStep() {
             for (const auto& role : bank.roles) {
                 if (role.role != BankRole::Operations || !(held < required)) continue;
                 const Cause cause(*this, MoneyCause::ReserveTopUp);
-                held = *held.add(moveMain(role.address, reserve, *required.sub(held), id));
+                const Moved m = moveMain(role.address, reserve, *required.sub(held), id, step_pieces_);
+                held = *held.add(m.amount);
+                if (m.cut) {  // on in the next block
+                    banks_.behind = true;
+                    finance_root_cache_.reset();
+                    break;
+                }
             }
         }
         const bool short_now = held < required;
@@ -974,6 +1068,7 @@ void Engine::bankStep() {
             finance_root_cache_.reset();
         }
     }
+    returnSurplus();
 }
 
 }  // namespace primechain::next

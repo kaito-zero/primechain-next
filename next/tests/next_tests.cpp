@@ -1289,16 +1289,16 @@ void parameterTests() {
         }
         {  // Bank drill fix 2: a minimum in P must be reachable with 0.45 P holdings within its asset limit.
             ParameterValues v = defaultParameters();
-            v[pid(Param::FxMinSample)] = 28800000;
-            v[pid(Param::MinFedLoan)] = 28800000;
+            v[pid(Param::FxMinSample)] = 115200000;
+            v[pid(Param::MinFedLoan)] = 115200000;
             v[pid(Param::RingDeposit)] = 450000 - v[pid(Param::MinFee)];
-            require(checkParameters(v).empty(), "minimums at 64 x 0.45 P (one asset for the ring deposit and fee) accepted");
-            v[pid(Param::FxMinSample)] = 28800001;
-            require(checkParameters(v).find("parameter 88") != std::string::npos, "[88] above 28.8 P refused");
-            v[pid(Param::FxMinSample)] = 28800000;
-            v[pid(Param::MinFedLoan)] = 28800001;
-            require(checkParameters(v).find("parameter 49") != std::string::npos, "smallest Fed loan above 28.8 P refused");
-            v[pid(Param::MinFedLoan)] = 28800000;
+            require(checkParameters(v).empty(), "minimums at 256 x 0.45 P (one asset for the ring deposit and fee) accepted");
+            v[pid(Param::FxMinSample)] = 115200001;
+            require(checkParameters(v).find("parameter 88") != std::string::npos, "[88] above 115.2 P refused");
+            v[pid(Param::FxMinSample)] = 115200000;
+            v[pid(Param::MinFedLoan)] = 115200001;
+            require(checkParameters(v).find("parameter 49") != std::string::npos, "smallest Fed loan above 115.2 P refused");
+            v[pid(Param::MinFedLoan)] = 115200000;
             v[pid(Param::MinFee)] += 1;
             require(checkParameters(v).find("ring deposit") != std::string::npos, "ring deposit plus fee above 0.45 P refused");
         }
@@ -3493,7 +3493,7 @@ void banksRealTests() {
         settle.bank = id;
         settle.redemption = rid;
         settle.fee_asset = feeAsset(O.address, {});
-        require(gather(O.address, ps(40), kMaxNoteMoney, nullptr).size() == kMaxNoteMoney, "40 P is more than 64 holdings of 0.5 P");
+        require(gather(O.address, ps(40), 64, nullptr).size() == 64, "40 P is more than 64 holdings of 0.5 P");
         signBank(e, settle, O, everyone);
         require(e.submitBank(settle, error), "settle: " + error);
         mineOne(e, miners);
@@ -3517,7 +3517,7 @@ void banksRealTests() {
     require(fxPrice(e.banks(), kFxBtc) == ps(100), "a price sample: 10 P for 0.1 BTC is 100 P per coin");
     {   // Step 3 (agreed 2026-12-17): the bank pays by amount, no money list; the chain takes the primes from
         // the operations addresses, so more than 64 mined coins can be paid at once.
-        require(gather(O.address, ps(40), kMaxNoteMoney, nullptr).size() == kMaxNoteMoney, "40 P is more than 64 holdings");
+        require(gather(O.address, ps(40), 64, nullptr).size() == 64, "40 P is more than 64 holdings");
         BankTx byamt = makeBank(e, O, BankKind::FxTrade, e.nonce(O.address) + 1, feeAsset(O.address, {}));
         byamt.bank = id;
         byamt.currency = kFxBtc;
@@ -3556,12 +3556,12 @@ void banksRealTests() {
     require(sum(buy.money) == ps(10) && buy.money.size() > 16, "10 P from " + std::to_string(buy.money.size()) + " assets");
     signBank(e, buy, C1, everyone);
     {
-        BankTx wide = buy;  // 65 assets: above the limit of one money list
+        BankTx wide = buy;  // 257 assets: above the limit of one money list
         wide.money.clear();
         for (const auto& x : holdings(C1.address, false))
             if (wide.money.size() < kMaxNoteMoney + 1 && x.asset != buy.fee_asset) wide.money.push_back({x.asset, Amount(1)});
         signBank(e, wide, C1, everyone);
-        require(!e.submitBank(wide, error) && error == "an FX trade carries at most 64 assets", "65 assets refused: " + error);
+        require(!e.submitBank(wide, error) && error == "an FX trade carries at most 256 assets", "257 assets refused: " + error);
     }
     require(e.submitBank(buy, error), "buy: " + error);
     mineOne(e, miners);
@@ -4090,6 +4090,148 @@ void certificateTests() {
 // inside a dry run, so the engine is left as it was.
 namespace primechain::next {
 struct CashTestAccess {
+    // Payments in pieces (2026-12-27): the steps of the chain itself, each called alone with 100 pieces.
+    static void pieces(const Engine& engine, const Hash256& id, const Address& rich, const Address& nobody) {
+        std::string why;
+        constexpr std::size_t kLimit = 100;
+        auto scenario = [&](const std::string& name, const std::function<void(Engine&)>& f) {
+            const Hash256 before = engine.stateRoot();
+            require(engine.dryRun([&](Engine& sim) { f(sim); return true; }), name);
+            require(engine.stateRoot() == before && engine.verifyState(why), name + ": the dry run left no trace: " + why);
+        };
+        auto count = [](const Engine& sim, const Address& a) { return sim.ledger_.heldBy(a).size(); };
+        auto largest = [](const Engine& sim, const Address& a, std::size_t n) {  // of its n largest pieces
+            Amount t;
+            sim.ledger_.scanLargest(a, [&](const AssetId&, const Amount& v) { t = n ? *t.add(v) : t; return n > 0 && --n > 0; });
+            return t;
+        };
+        auto give = [&](Engine& sim, const Address& to, std::size_t n) {  // n whole pieces from `rich`
+            std::size_t p = n;
+            const auto m = sim.moveMain(rich, to, largest(sim, rich, n), Hash256{}, p);
+            require(!m.cut && p == 0 && count(sim, to) >= n, "gave " + std::to_string(n) + " pieces");
+            return m.amount;
+        };
+        const Address fund = fedFundAddress(), ops = engine.operationsOf(id).at(0);
+        scenario("largest first", [&](Engine& sim) {
+            std::vector<std::pair<AssetId, Amount>> all, seen;
+            Amount total;
+            for (const auto& x : sim.ledger_.heldBy(rich))
+                if (x.isMain()) {
+                    all.emplace_back(x, sim.ledger_.owned(x, rich));
+                    total = *total.add(all.back().second);
+                }
+            std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) {
+                return x.second == y.second ? x.first < y.first : y.second < x.second;
+            });
+            sim.ledger_.scanLargest(rich, [&](const AssetId& x, const Amount& v) { seen.emplace_back(x, v); return true; });
+            require(all.size() > 3 * kLimit && seen == all && sim.ledger_.mainTotal(rich) == total, "the size index lists every holding, largest first");
+            const Amount want = *largest(sim, rich, 7).add(Amount(1));
+            require(sim.piecesFor({rich}, want, kLimit) == 8 && sim.piecesFor({rich}, total, kLimit) == kLimit + 1, "pieces are counted to one past the limit");
+        });
+        scenario("a payment that may not be split", [&](Engine& sim) {
+            const Amount fits = largest(sim, rich, kLimit), over = *fits.add(Amount(1));
+            sim.tx_pieces_ = kLimit;
+            sim.waits_ = false;
+            require(sim.admitPayment({rich}, fits, false, why) && !sim.waits_, "exactly the limit: made");
+            require(!sim.admitPayment({rich}, over, false, why) && !sim.waits_ && why.find("split it") != std::string::npos, "one piece more: refused: " + why);
+            require(sim.admitPayment({rich}, over, true, why) && !sim.waits_, "one that may be split pays what fits");
+            sim.tx_pieces_ = kLimit - 1;
+            require(!sim.admitPayment({rich}, fits, false, why) && sim.waits_, "fits a block, but not this one any more: waits");
+            sim.waits_ = false;
+            require(!sim.admitPayment({rich}, over, true, why) && sim.waits_, "one that may be split starts with a whole block");
+            sim.waits_ = false;
+        });
+        scenario("Fed shares over several blocks", [&](Engine& sim) {
+            Bank& bank = sim.banks_.banks.at(id);
+            give(sim, ops, 250);
+            const Amount due = largest(sim, ops, 250), had = bank.fed_shares, fund0 = sim.mainHeld(fund);
+            bank.active = false;
+            bank.fed_due = due;
+            for (int block = 1; block <= 3; ++block) {
+                bank.registered = sim.height_ + 2 - sim.parameter(Param::BankWaiting);  // its checks are now
+                sim.step_pieces_ = kLimit;
+                sim.bankStep();
+                require((bank.fed_due == Amount{}) == (block == 3) && bank.active == (block == 3) && *bank.fed_due.add(bank.fed_shares) == *had.add(due),
+                        "Fed shares, block " + std::to_string(block) + ": a bank opens once they are paid");
+            }
+            require(sim.mainHeld(fund) == *fund0.add(due), "the fund has them all");
+        });
+        auto lend = [&](Engine& sim, const Amount& principal) {  // a loan one block past its deadline
+            Hash256 loan{};
+            loan[0] = 77;
+            const std::uint64_t h = sim.height_ + 1;
+            sim.banks_.loans.emplace(loan, FedLoan{id, ops, principal, Amount{}, 0, h - 1, h - 1, h - 1, {}});
+            sim.finance_root_cache_.reset();
+            return loan;
+        };
+        auto step = [&](Engine& sim) {
+            sim.again_ = sim.banks_.behind;
+            sim.banks_.behind = false;
+            sim.step_pieces_ = kLimit;
+            sim.bankStep();
+        };
+        scenario("a late loan with the money there", [&](Engine& sim) {
+            give(sim, ops, 250);
+            const Hash256 loan = lend(sim, largest(sim, ops, 250));
+            const Amount owed = sim.banks_.loans.at(loan).principal, fund0 = sim.mainHeld(fund);
+            const bool frozen = sim.banks_.banks.at(id).frozen;
+            for (int block = 1; block <= 3; ++block) {
+                step(sim);
+                require(!frozen && !sim.banks_.banks.at(id).frozen && (sim.banks_.loans.count(loan) == 0) == (block == 3) && sim.banks_.behind == (block < 3),
+                        "late loan, block " + std::to_string(block) + ": paid on without a freeze");
+            }
+            require(sim.mainHeld(fund) == *fund0.add(owed), "the fund has its money back");
+        });
+        scenario("a late loan and only small pieces", [&](Engine& sim) {
+            give(sim, ops, 250);
+            const Hash256 loan = lend(sim, *sim.mainHeld(ops).add(Amount(1)));
+            step(sim);
+            require(sim.banks_.loans.count(loan) && sim.banks_.behind && sim.banks_.banks.at(id).frozen, "many pieces do not put off the freeze");
+        });
+        scenario("what a paid loan's address still holds", [&](Engine& sim) {
+            const Hash256 root = sim.stateRoot();
+            const Hash256 loan = lend(sim, Amount(1));
+            const Amount given = give(sim, fedLoanAddress(loan), 150), had = sim.mainHeld(ops);
+            step(sim);
+            require(sim.banks_.loans.count(loan) && fedLoanOwed(sim.banks_.loans.at(loan), sim.height_ + 1) == Amount{} && !sim.banks_.banks.at(id).frozen,
+                    "paid; the rest of its address is on its way");
+            require(sim.stateRoot() != root, "it is part of the state");
+            step(sim);
+            require(!sim.banks_.loans.count(loan) && sim.mainHeld(ops) == *had.add(*given.sub(Amount(1))) && sim.mainHeld(fedLoanAddress(loan)) == Amount{},
+                    "the surplus is the bank's, then the loan is gone");
+        });
+        scenario("a prize over several blocks", [&](Engine& sim) {
+            Hash256 puzzle{};
+            puzzle[0] = 78;
+            Puzzle z;
+            z.spec.prize = give(sim, puzzleVaultAddress(puzzle), 150);
+            sim.step_pieces_ = kLimit;
+            require(!sim.emptyVault(puzzle, z, nobody) && count(sim, nobody) == kLimit, "100 pieces of the prize first");
+            sim.step_pieces_ = kLimit;
+            require(sim.emptyVault(puzzle, z, nobody) && sim.mainHeld(nobody) == z.spec.prize, "then the rest");
+            z.spec.prize = Amount(1);
+            give(sim, puzzleVaultAddress(puzzle), 150);
+            sim.step_pieces_ = kLimit;
+            require(sim.emptyVault(puzzle, z, nobody), "what others sent to the vault does not hold the puzzle up");
+        });
+        scenario("the fee pools, some at a time", [&](Engine& sim) {
+            const auto open = sim.ledger_.openPools();
+            require(open.size() >= 3 && sim.ledger_.openPools(2).size() == 2, "three pools are open");
+            sim.ledger_.distributePool({fund}, sim.height_ + 1, 2);
+            require(sim.ledger_.openPools().size() == open.size() - 2, "two paid out, the others wait");
+        });
+        scenario("the size index is checked", [&](Engine& sim) {
+            std::optional<Bytes> key;
+            sim.ledger_.state().scanPrefix(state::Table::HoldingSizes, {}, [&](const Bytes& k, const Bytes& v) {
+                if (v.empty()) key = k;
+                return !key;
+            });
+            require(key.has_value(), "an entry");
+            sim.ledger_.state().erase(state::Table::HoldingSizes, *key);
+            require(!sim.ledger_.verifyState(why) && why.find("holding sizes") != std::string::npos, "a missing entry is found: " + why);
+        });
+    }
+
     static void rules(const Engine& engine, CashTx sample_redeem, const Miner& ops, const Miner& stranger, const Integer& a, const Integer& b) {
         const CashKindId vid{1, 1000}, sid{2, 10};
         auto scenario = [&](const std::string& name, const std::function<void(Engine&)>& f) {
@@ -4753,6 +4895,180 @@ void cashTests(const std::string& vectors) {
                            MoneyCause::CashSeal, MoneyCause::CashStamp, MoneyCause::CashClaimPaid});
 }
 
+// Pieces per block (2026-12-27; monetary-layer.md, "Payments in pieces"), at 100 for the chain's payments and
+// 1,000 for transfers: what does not fit waits, a settlement is paid over several blocks, a block with too
+// many is invalid, and replay and reopening agree.
+void pieceTests() {
+    namespace fs = std::filesystem;
+    std::string tmpl = (fs::temp_directory_path() / "pcnext-pieces-XXXXXX").string();
+    require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
+    const std::string dir = tmpl + "/chain";
+    Policy policy;
+    policy.epoch_length = 100000;
+    policy.snapshot_interval = 5;
+    policy.parameters[pid(Param::PaymentPieces)] = 100;
+    policy.parameters[pid(Param::TransactionPieces)] = 1000;
+    policy.parameters[pid(Param::BankMinCapital)] = 3000;
+    policy.parameters[pid(Param::BankWaiting)] = 2;
+    policy.parameters[pid(Param::RedeemDeadline)] = 3;
+    const std::vector<Miner> miners{newMiner(), newMiner()};
+    const Miner &F = miners[0], &C = miners[1];
+    const Miner D = newMiner(), O = newMiner(), X = newMiner(), Y = newMiner();
+    const std::vector<const Miner*> everyone{&F, &C, &D, &O, &X, &Y};
+    std::string error;
+    auto opened = Engine::open(dir, policy, Genesis{}, error);
+    require(opened.has_value(), "store: " + error);
+    Engine& e = *opened;
+    mineTo(e, 5000, miners);
+    // The assets of which `who` holds at least `min`, but not `fee`.
+    auto assets = [&](const Miner& who, std::uint64_t min, std::size_t n, const Integer& fee) {
+        std::vector<Integer> out;
+        for (std::uint64_t p = 5; out.size() < n && p <= e.chainFrontier().get_ui(); p = nextPrime(p))
+            if (Integer(p) != fee && !(e.balance(who.address, p) < Amount(min))) out.push_back(p);
+        require(out.size() == n, "enough assets");
+        return out;
+    };
+    // `amount` of each of n assets to each address, in one transfer.
+    auto spread = [&](const Miner& from, const std::vector<Address>& to, std::size_t n, std::uint64_t amount, std::uint64_t nonce) {
+        const Integer fee = assetWith(e, from, 100000);
+        std::vector<TransferInput> in;
+        std::vector<TransferOutput> out;
+        for (const auto& x : assets(from, amount * to.size(), n, fee)) {
+            in.push_back({x, Amount(amount * to.size())});
+            for (const auto& a : to) out.push_back({x, Amount(amount), a});
+        }
+        in.push_back({fee, Amount(1)});
+        std::sort(in.begin(), in.end(), [](const auto& x, const auto& y) { return x.asset < y.asset; });
+        std::sort(out.begin(), out.end(), [](const auto& x, const auto& y) { return x.asset == y.asset ? x.receiver < y.receiver : x.asset < y.asset; });
+        return makeTransfer(e, from, in, out, fee, 1, nonce);
+    };
+    auto pieces = [&](const Address& a) {
+        std::size_t n = 0;
+        for (std::uint64_t p = 2; p <= e.chainFrontier().get_ui(); p = nextPrime(p)) n += e.balance(a, p) != Amount{};
+        return n;
+    };
+
+    // 1. Transfers: each of these lists 200 inputs (and the fee's) and 400 outputs, 600 pieces of 1,000.
+    std::vector<Address> two{X.address, Y.address};
+    std::sort(two.begin(), two.end());
+    for (std::uint64_t n = 1; n <= 3; ++n) require(e.submitTransfer(spread(F, two, 200, 10, n), error), "transfer: " + error);
+    {
+        // A block with two of them is invalid.
+        const auto p = nextPrime(e.chainFrontier().get_ui());
+        submit(e, makeRange(e, miners[0], e.chainFrontier().get_ui() + 1, p - 1));
+        while (e.decideNextRange()) {}
+        const PrimeSubmission prime = makePrime(e, miners[1], e.acceptedFrontier().get_ui() + 1);
+        auto contents = e.buildPrimeContents(prime, error);
+        require(contents && contents->transfers.size() == 1, "one of three fits: " + error);
+        auto more = *contents;
+        more.transfers.push_back(spread(F, two, 200, 10, 2));
+        require(!e.checkPrimeValue(prime, more, error) && error.find("parameter 98") != std::string::npos, "two are too many: " + error);
+        require(e.applyDecidedPrime(prime, *contents, error).has_value(), "the block: " + error);
+    }
+    require(e.pendingTransferCount() == 2 && e.nonce(F.address) == 1, "the other two wait");
+    mineDecided(e, miners);
+    mineDecided(e, miners);
+    require(e.pendingTransferCount() == 0 && e.nonce(F.address) == 3 && e.mainBalance(X.address) == Amount(6000), "one a block");
+    {
+        Transfer wide = spread(F, two, 334, 10, 4);  // 334 + 668 pieces
+        require(!e.submitTransfer(wide, error) && error.find("split") != std::string::npos, "more than a block takes: refused: " + error);
+    }
+
+    // 2. A bank with its capital in 400 pieces, and a deposit in 300.
+    require(e.submitTransfer(spread(F, {O.address}, 400, 2000, 4), error), "capital: " + error);
+    mineDecided(e, miners);
+    BankTx found = makeBank(e, F, BankKind::Found, 5, assetWith(e, F, 100));
+    found.name = "Bank of small pieces";
+    found.founders = {{F.address, Amount(500000)}};
+    found.roles = {{BankRole::Deposit, D.address}, {BankRole::Operations, O.address}};
+    signBank(e, found, F, everyone);
+    require(e.submitBank(found, error), "found: " + error);
+    mineDecided(e, miners);
+    const Hash256 id = bankId(found);
+    require(e.banks().banks.count(id) && e.banks().banks.at(id).fed_shares == Amount(15000) && e.banks().banks.at(id).fed_due == Amount{}, "founded; shares paid");
+    while (!e.banks().banks.at(id).active) mineDecided(e, miners);
+    require(e.submitTransfer(spread(C, {D.address}, 300, 2000, 1), error), "deposit: " + error);
+    mineDecided(e, miners);
+    require(e.banks().banks.at(id).deposits.at(C.address) == Amount(600000), "the deposit is booked");
+
+    // 3. Settlement: 300,000u to an empty address takes more than 100 pieces. The first Settle pays 100 of them,
+    // the second waits for the next block; neither is refused.
+    std::uint64_t cn = e.nonce(C.address), on = e.nonce(O.address);
+    const Miner P1 = newMiner(), P2 = newMiner();
+    auto redeem = [&](const Address& to, std::uint64_t amount) {
+        BankTx r = makeBank(e, C, BankKind::Redeem, ++cn, assetWith(e, C, 100));
+        r.bank = id;
+        r.amount = Amount(amount);
+        r.payee = to;
+        signBank(e, r, C, everyone);
+        require(e.submitBank(r, error), "redeem: " + error);
+        mineDecided(e, miners);
+        return redemptionId(r);
+    };
+    const Hash256 r1 = redeem(P1.address, 300000);
+    require(e.banks().redemptions.count(r1), "the redemption is recorded");
+    for (int i = 0; i < 2; ++i) {
+        BankTx s = makeBank(e, O, BankKind::Settle, ++on, assetWith(e, O, 100));
+        s.bank = id;
+        s.redemption = r1;
+        signBank(e, s, O, everyone);
+        require(e.submitBank(s, error), "settle: " + error);
+    }
+    mineDecided(e, miners);
+    require(pieces(P1.address) == 100 && e.banks().redemptions.count(r1) && e.pendingBankCount() == 1 && e.lastRefusals().empty() &&
+                *e.banks().redemptions.at(r1).amount.add(e.mainBalance(P1.address)) == Amount(300000),
+            "100 pieces paid, the rest stays owed, the second Settle waits");
+    mineDecided(e, miners);
+    require(!e.banks().redemptions.count(r1) && e.mainBalance(P1.address) == Amount(300000) && e.pendingBankCount() == 0 && e.nonce(O.address) == on,
+            "and the next block pays the rest");
+
+    // 4. Not settled in time: the chain pays, 100 pieces a block, the bank frozen until it is done.
+    const Hash256 r2 = redeem(P2.address, 300000);
+    while (e.height() < e.banks().redemptions.at(r2).due) mineDecided(e, miners);
+    std::size_t blocks = 0;
+    while (e.banks().redemptions.count(r2)) {
+        const std::size_t before = pieces(P2.address);
+        mineDecided(e, miners);
+        require(++blocks < 10 && pieces(P2.address) <= before + 100 && (!e.banks().redemptions.count(r2) || (e.banks().behind && e.banks().banks.at(id).frozen)),
+                "at most 100 pieces a block, one block after the other");
+    }
+    require(blocks > 1 && e.mainBalance(P2.address) == Amount(300000), "paid over " + std::to_string(blocks) + " blocks");
+    mineDecided(e, miners);
+    require(!e.banks().banks.at(id).frozen, "and open again");
+
+    // 5. The steps one by one (fees in three assets first, so three pools are open).
+    for (int i = 0; i < 3; ++i) {
+        const auto x = assets(C, 1000, 3, Integer(0))[static_cast<std::size_t>(i)];
+        require(e.submitTransfer(makeTransfer(e, C, {{x, Amount(2)}}, {{x, Amount(1), Y.address}}, x, 1, ++cn), error), "a fee: " + error);
+    }
+    mineDecided(e, miners);
+    CashTestAccess::pieces(e, id, F.address, newMiner().address);
+
+    // 6. The whole state checks, and replay and reopening agree.
+    require(e.verifyState(error, true), "verify: " + error);
+    const Hash256 root = e.stateRoot();
+    std::vector<Block> all;
+    for (std::uint64_t h = 1; h <= e.height(); ++h) {
+        Bytes raw;
+        std::optional<Bytes> ring;
+        Block blk;
+        require(e.storedHeight(h, raw, ring, error) && decode(raw, blk, policy.limits, error), "stored block: " + error);
+        all.push_back(blk);
+    }
+    auto replayed = Engine::replay(policy, all, error);
+    require(replayed && replayed->stateRoot() == root, "replay agrees: " + error);
+    opened.reset();
+    auto again = Engine::open(dir, policy, Genesis{}, error);
+    require(again && again->stateRoot() == root, "reopening agrees: " + error);
+    for (int i = 0; i < 1000000; ++i) {
+        bool done = false;
+        require(again->scrubStep(0, done, error), "scrub: " + error);
+        if (done) break;
+    }
+    fs::remove_all(tmpl);
+    std::cout << "pieces: transfers wait, payments go on over blocks, largest first, freeze rules, replay ok\n";
+}
+
 int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "engine";
@@ -4773,6 +5089,7 @@ int main(int argc, char** argv) {
         else if (mode == "account_liens") accountLienTests();
         else if (mode == "banks") banksTests();
         else if (mode == "banks_real") banksRealTests();
+        else if (mode == "pieces") pieceTests();
         else if (mode == "certificates") certificateTests();
         else if (mode == "puzzles") puzzleTests();
         else if (mode == "cash") cashTests(argc > 2 ? argv[2] : "experiments/stark_cash/vectors");

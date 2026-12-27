@@ -72,6 +72,7 @@ lending, not blocks; they are part of the "before lending" revisit of `memory-au
 | `accounts` | address | leaf index, public key, nonce |
 | `pools_open` | asset id | (empty): pools with a nonzero amount, so an epoch payout does not scan every pool ever |
 | `holdings` | address + asset id | (empty): what an address holds, so wallet balances and the bank rules do not scan every asset |
+| `holding_sizes` | address + 0; address + 1 + inverted amount + asset id | the total; (empty). Main-chain primes only (2026-12-27): what an address holds in all, and its holdings with the largest first (monetary-layer.md, "Payments in pieces") |
 
 `balances` is ordered by asset, then address, so "every holder of prime p" (needed by fee
 payouts, awards and wallet queries) is one range scan. Keys are at most ~120 bytes (LMDB limit:
@@ -305,8 +306,8 @@ or not the validator restarts. Damage that touches consensus is found at once in
   due, followed by a pause so the scrub uses at most `scrub_budget_percent` (default 5, 0 = off) of one
   core. Slices read the committed state through `StateView::committed()` (the open block's pending
   changes are not seen), within the backend's read transaction, which only changes at a commit.
-- **Order of a pass:** the records of primes, balances, holdings, pools, open pools and accounts; the inner
-  nodes of the four trees; the block frames. Per tree the record count (LMDB's statistics, constant
+- **Order of a pass:** the records of primes, balances, holdings, pools, open pools, holding sizes and
+  accounts; the inner nodes of the four trees; the block frames. Per tree the record count (LMDB's statistics, constant
   time) must equal the leaf count; with every record matching its own leaf, which names the record,
   this pairs records and leaves one to one without the per-leaf bitmap `verify` uses. Holdings and open
   pools are checked both ways.

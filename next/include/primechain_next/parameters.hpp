@@ -105,6 +105,10 @@ enum class Param : std::uint32_t {
     CashRedeemMin = 80,            // redemptions per kind in one window allowed whatever the share gives
     // The Fed tax (monetary-layer.md, "The Fed tax and infrastructure pay"; built 2026-12-27)
     FedTaxBp = 81,                 // [92] share of all new money paid to the Fed fund; 10% is a hard bound (rule 5)
+    // Pieces (one asset moved from one address to another) per block, 2026-12-27: monetary-layer.md, "Payments
+    // in pieces". Each is a record written and hashed by every validator, about 0.1 to 0.4 ms.
+    PaymentPieces = 82,            // [97] moved by the chain for bank transactions, and as many again by its own steps
+    TransactionPieces = 83,        // [98] listed by a block's transfers; half as many by each other kind of transaction
 };
 
 // A3.2 N2: room kept in a validator message ([72]) for a proposal's or decision's own fields around

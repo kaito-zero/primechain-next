@@ -59,6 +59,8 @@ so far. The rest is designed or planned.
 | 94 | 💰 **pay per epoch** for each paid role (validators first; observers and other infrastructure later), paid from the Fed fund's income, never below its floor | to be set; all pay together at most half the fund's income (proposed) | monetary-layer, "The Fed tax and infrastructure pay" |
 | 95 | work needed to be paid (validators: share of the epoch's blocks signed) | to be set | monetary-layer, "The Fed tax and infrastructure pay" |
 | 96 | operating reserve: epochs of pay and dividends the Fed fund keeps on top of the lending core | to be set | monetary-layer, "The Fed tax and infrastructure pay" |
+| 97 | pieces the chain's payments move per block: for bank transactions, and as many again for its own steps (a piece: one asset from one address to another) | 1,000; bounds 100 – 10⁶ | monetary-layer, "Payments in pieces" |
+| 98 | pieces the transfers of a block list; each other kind of transaction at most half as many | 2,000; bounds 1,000 – 10⁶, at least parameter 6 | monetary-layer, "Payments in pieces" |
 | | **Transfers** | | |
 | 5 | minimum fee (micro-units), paid by transfers and ring commits | 1 | D16, engine, votable |
 | 6 | outputs per transfer, at most | 1,000 | D16, engine |

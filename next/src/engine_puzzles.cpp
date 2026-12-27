@@ -154,17 +154,27 @@ void Engine::fundPuzzles() {
     for (auto it = puzzles_.begin(); it != puzzles_.end();) {
         Puzzle& z = it->second;
         if (z.status != Puzzle::Status::Opening) { ++it; continue; }
-        if (!mainHolds(fedFundAddress(), z.spec.prize)) {
+        const auto limit = static_cast<std::size_t>(parameter(Param::PaymentPieces));
+        const std::size_t pieces = piecesFor({fedFundAddress()}, z.spec.prize, limit);
+        if (mainHeld(fedFundAddress()) < z.spec.prize || pieces > limit) {  // not there, or in too many pieces
             it = puzzles_.erase(it);  // never opened: nothing moved
             continue;
         }
+        if (pieces > step_pieces_) { ++it; continue; }  // the next block has room again
         const Cause cause(*this, MoneyCause::PuzzleFund);
-        const Amount moved = moveMain(fedFundAddress(), puzzleVaultAddress(it->first), z.spec.prize, it->first);
+        const Amount moved = moveMain(fedFundAddress(), puzzleVaultAddress(it->first), z.spec.prize, it->first, step_pieces_).amount;
         if (moved != z.spec.prize) throw std::logic_error("the Fed fund refused a checked puzzle prize");
         z.status = Puzzle::Status::Open;
         z.opened = h;
         ++it;
     }
+}
+
+// Pays out a puzzle's vault, the largest pieces first; true once it is empty or the prize has been moved (what
+// others sent there in more pieces than a block takes may stay behind: it cannot hold the puzzle up).
+bool Engine::emptyVault(const Hash256& id, const Puzzle& z, const Address& to) {
+    const Moved m = moveMain(puzzleVaultAddress(id), to, mainHeld(puzzleVaultAddress(id)), id, step_pieces_);
+    return !m.cut || !(m.amount < z.spec.prize);
 }
 
 // After the block's puzzle transactions: a puzzle whose reveal window has ended pays its winner; commits
@@ -186,7 +196,7 @@ void Engine::puzzleStep() {
         if (z.status == Puzzle::Status::Closing) {
             {
                 const Cause cause(*this, MoneyCause::PuzzleClose);
-                moveMain(puzzleVaultAddress(id), fedFundAddress(), mainHeld(puzzleVaultAddress(id)), id);
+                if (!emptyVault(id, z, fedFundAddress())) continue;  // the rest in the next block
             }
             for (const auto& c : z.commits) refund(c, id);
             z.commits.clear();
@@ -196,14 +206,14 @@ void Engine::puzzleStep() {
         }
         if (z.status != Puzzle::Status::Open) continue;
         if (z.first_valid != 0 && h >= z.first_valid + z.spec.reveal_window) {
-            const PuzzleCommitRecord* best = nullptr;
+            const PuzzleCommitRecord* best = nullptr;  // the same in every block until the prize is paid: reveals have ended
             for (const auto& c : z.commits)
                 if (c.revealed && (!best || c.height < best->height || (c.height == best->height && c.index < best->index))) best = &c;
             if (!best) throw std::logic_error("a puzzle with a valid reveal has no revealed commit");
             z.winner = best->solver;
             {
                 const Cause cause(*this, MoneyCause::PuzzlePrize);
-                moveMain(puzzleVaultAddress(id), z.winner, mainHeld(puzzleVaultAddress(id)), id);
+                if (!emptyVault(id, z, z.winner)) continue;  // the rest in the next block
             }
             for (const auto& c : z.commits) (c.revealed ? refund(c, id) : forfeit(c));
             z.commits.clear();

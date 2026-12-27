@@ -192,6 +192,7 @@ add_test(NAME next_cash COMMAND primechain-next-tests cash ${CMAKE_CURRENT_SOURC
 add_test(NAME next_account_liens COMMAND primechain-next-tests account_liens)
 add_test(NAME next_banks COMMAND primechain-next-tests banks)
 add_test(NAME next_banks_real COMMAND primechain-next-tests banks_real)
+add_test(NAME next_pieces COMMAND primechain-next-tests pieces)
 add_test(NAME next_persistence COMMAND primechain-next-tests persistence)
 add_test(NAME next_persistence_crash COMMAND primechain-next-tests persistence_crash 60)
 set_tests_properties(next_persistence_crash PROPERTIES TIMEOUT 1200)

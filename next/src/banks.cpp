@@ -174,6 +174,7 @@ void encode(Writer& w, const BankTable& t) {
         w.u8(b.active ? 1 : 0);
         w.u8(b.reserve_short ? 1 : 0);
         w.amount(b.fed_shares);
+        w.amount(b.fed_due);
         w.varint(b.rate);
         w.varint(b.next_rate);
         w.varint(b.next_rate_at);
@@ -216,6 +217,7 @@ void encode(Writer& w, const BankTable& t) {
         w.varint(l.notes.size());
         for (const auto& n : l.notes) w.hash(n);
     }
+    w.u8(t.behind ? 1 : 0);
     w.varint(t.interbank.size());
     for (auto x : t.interbank) w.varint(x);
     w.varint(t.fx_locks.size());
@@ -291,7 +293,7 @@ bool decode(Reader& r, BankTable& t, std::size_t max_text) {
             Amount x;
             if (!r.text(a, max_text) || !r.amount(x) || !b.deposits.emplace(std::move(a), x).second) return false;
         }
-        if (!flag(r, b.active) || !flag(r, b.reserve_short) || !r.amount(b.fed_shares) || !r.varint(b.rate) || !r.varint(b.next_rate) || !r.varint(b.next_rate_at) ||
+        if (!flag(r, b.active) || !flag(r, b.reserve_short) || !r.amount(b.fed_shares) || !r.amount(b.fed_due) || !r.varint(b.rate) || !r.varint(b.next_rate) || !r.varint(b.next_rate_at) ||
             b.rate > kMaxBankRate || b.next_rate > kMaxBankRate || !r.varint(count) || count > r.remaining())
             return false;
         for (std::uint64_t j = 0; j < count; ++j) {
@@ -332,7 +334,7 @@ bool decode(Reader& r, BankTable& t, std::size_t max_text) {
             if (!r.hash(h)) return false;
         if (!t.loans.emplace(id, std::move(l)).second) return false;
     }
-    if (!r.varint(n) || n > kInterbankSamples) return false;
+    if (!flag(r, t.behind) || !r.varint(n) || n > kInterbankSamples) return false;
     t.interbank.assign(n, 0);
     for (auto& x : t.interbank)
         if (!r.varint(x)) return false;

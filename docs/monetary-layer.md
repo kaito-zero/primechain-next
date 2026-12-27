@@ -1337,7 +1337,7 @@ Code: `BankTx` in `next/include/primechain_next/model.hpp`, the table in `banks.
 ### Founding a bank with many primes (found in the testnet 3 drill, 2026-12-15; for the next reset)
 
 **The problem.** `BANK_FOUND` moves each founder's contribution in the founding transaction, and one
-payment carries at most 64 assets (`kMaxNoteMoney`). Every prime is its own asset and a holding of one
+payment carries at most 256 assets (`kMaxNoteMoney`; 64 before 2026-12-27). Every prime is its own asset and a holding of one
 prime is at most about 1 P (a miner's share of one prime's reward is about 0.5 P). So one founder can
 contribute about 32 to 64 P, and the minimum capital of 1,000 P (parameter 83) needs 16 to 32 founders
 who all co-sign. On testnet 3 the drill founders held 1,100 P each in about 2,200 primes and could not
@@ -2855,8 +2855,45 @@ fees, ring share of 2 and 3 ─────────────────�
 - **What the fund holds is in small pieces:** at most 0.05 P of each prime. The code never adds up the
   whole fund to check or make a payment; it reads primes, oldest first, only until it has enough. But a
   payment of 1 P from the fund is about 20 pieces, so a bank that borrows from the Fed, or the winner of
-  a puzzle, receives many small holdings. **Open:** a note payment or an FX trade takes at most 64 assets,
-  so such pieces pay at most about 3.2 P at a time.
+  a puzzle, receives many small holdings. A note payment or an FX trade takes at most 256
+  assets, so such pieces pay at most about 12.8 P at a time (see the next section).
+
+### Payments in pieces: a limit per block (decided and built 2026-12-27)
+
+Every prime is its own asset, so a payment is a list of pieces (0.05 P each in the Fed fund). Measured on
+a validator's machine (one core, a stored chain of 9,000 blocks): about 0.3 to 0.4 ms per piece, for each
+of building, checking and applying a block. 300 P from the fund, 6,000 pieces, took 1.7 s to build and
+2.3 s to apply. A round waits 1 s at first and 60 s at most, so the pieces per block need a bound.
+
+**Agreed (founder, 2026-12-27):** a voted limit on the pieces the protocol's own payments move in one
+block, 1,000 to start, and the four rules below:
+
+1. **Two separate allowances of 1,000 (parameter 97):** one for payments asked for by a bank transaction, one for what the
+   chain does by itself (late loans, overdue redemptions, reserves, puzzles). Neither can crowd out the other.
+2. **Largest pieces first** (equal ones: the oldest prime first), instead of the oldest first. Fewer pieces
+   per payment, and tiny amounts sent to an address cannot use up its allowance. A local index
+   of holdings by amount serves this, derived from the balances like the holdings table; it also keeps
+   each address's total, so checking what an address holds costs one read.
+3. **What happens at the limit:**
+
+| Payment | More pieces than the limit |
+|---|---|
+| Fed loan; the bank's side of an FX trade | refused, with the reason; make several smaller ones |
+| Repaying the Fed; settling a redemption | pays what fits; the rest stays owed |
+| Fed shares at founding | collected over the waiting period; the bank opens once they are paid |
+| Late Fed loan; overdue redemption; reserve top-up | takes what fits, continues in the next block. A late loan freezes the bank unless the money for all of it is there |
+| What a repaid loan's address still holds | goes back to the bank over blocks if needed; the loan stays listed, owing nothing, until then |
+| Fee pools at an epoch's end | at most 1,000 assets (parameter 97); the others at the next epoch's end |
+| Puzzle prize | a prize that needs more is refused at the vote's effect; winner and refunds are paid over blocks if needed |
+| Account liens; cash claims | unchanged: they have their own limits (256 and 512) |
+
+   A transaction that fits the limit, but not what is left of this block, waits for the next one. So does
+   a repayment or a settlement larger than the limit: it starts with a whole block's allowance.
+4. **Paying with small pieces:** note payments, FX trades and cash buys list at most 256 pieces (about
+   12.8 P of Fed money; 64 before); larger sums are paid in several transactions.
+5. **Transactions (parameter 98):** the transfers of a block list at most 2,000 pieces together, and each
+   other kind of transaction at most half as many. A transfer counts its inputs and outputs, less one for
+   the fee; the others count the assets they list, and two. What does not fit waits.
 
 ### Pay, like a salary (agreed 2026-12-12)
 

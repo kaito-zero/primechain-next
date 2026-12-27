@@ -146,7 +146,11 @@ public:
     // The same one by one, from `from` on, until f returns false: for an address with very many (the Fed
     // fund holds a little of every prime), so the cost follows what is needed, not what is held.
     void scanHeld(const Address& a, const std::optional<AssetId>& from, const std::function<bool(const AssetId&)>& f) const;
-    std::vector<AssetId> openPools() const;         // assets with a nonzero fee pool (in asset order)
+    // Main-chain primes only (2026-12-27): all an address holds, together, and its holdings one by one, the
+    // largest first (equal ones: the smaller prime first), until f returns false.
+    Amount mainTotal(const Address& a) const;
+    void scanLargest(const Address& a, const std::function<bool(const AssetId&, const Amount&)>& f) const;
+    std::vector<AssetId> openPools(std::size_t most = ~std::size_t{0}) const;         // assets with a nonzero fee pool (in asset order)
     bool isMainPrime(const Integer& p) const;
     std::optional<Integer> nextMainPrime(const Integer& after) const;  // the smallest chain prime > after
     std::vector<Integer> mainPrimesFrom(const Integer& start, std::size_t n) const;
@@ -166,9 +170,10 @@ public:
     void creditPool(const AssetId& x, const Amount& amount);
     // D17: the pool of every asset to `payouts` in equal shares, the remainder one unit each to
     // the first ones. Returns the assets touched. No payouts: the pool keeps accumulating.
-    std::vector<AssetId> distributePool(const std::vector<Address>& payouts, std::uint64_t height);
+    std::vector<AssetId> distributePool(const std::vector<Address>& payouts, std::uint64_t height,
+                                        std::size_t most = ~std::size_t{0});  // at most that many pools
     // T1a: what distributePool(payouts, ...) would credit now, changing nothing (for a follower's index).
-    std::vector<Credit> poolPayouts(const std::vector<Address>& payouts) const;
+    std::vector<Credit> poolPayouts(const std::vector<Address>& payouts, std::size_t most = ~std::size_t{0}) const;
 
     // --- rows on disk (B3.5)
     // Attach the on-disk row index. Rows already in the index count only up to rowsHeight() (later

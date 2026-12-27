@@ -142,6 +142,31 @@ Bytes holdingKey(const Address& a, const AssetId& x) {
     return k;
 }
 
+// HoldingSizes keys: the total, then the holdings by falling amount.
+Bytes totalKey(const Address& a) {
+    Bytes k = addressPrefix(a);
+    k.push_back(0);
+    return k;
+}
+Bytes sizePrefix(const Address& a) {
+    Bytes k = addressPrefix(a);
+    k.push_back(1);
+    return k;
+}
+Bytes sizeKey(const Address& a, const Amount& v, const AssetId& x) {
+    Bytes k = sizePrefix(a);
+    const u128 inverted = ~v.raw();
+    for (int s = 120; s >= 0; s -= 8) k.push_back(static_cast<std::uint8_t>(inverted >> s));
+    const Bytes ak = assetKey(x);
+    k.insert(k.end(), ak.begin(), ak.end());
+    return k;
+}
+Amount sizeFromKey(const Bytes& k, std::size_t& at) {
+    u128 v = 0;
+    for (int i = 0; i < 16; ++i) v = v << 8 | k.at(at++);
+    return Amount::fromRaw(~v);
+}
+
 constexpr std::size_t kMaxInt = 4096;  // integers in stored records (ring q values are main-chain primes)
 
 }  // namespace
@@ -523,12 +548,31 @@ void AssetLedger::scanHeld(const Address& a, const std::optional<AssetId>& from,
     });
 }
 
-std::vector<AssetId> AssetLedger::openPools() const {
+Amount AssetLedger::mainTotal(const Address& a) const {
+    const auto v = state_.get(state::Table::HoldingSizes, totalKey(a));
+    if (!v) return Amount{};
+    Reader r(*v, kMaxInt);
+    Amount total;
+    if (!r.amount(total) || !r.done()) throw std::runtime_error("state store: bad holdings total");
+    return total;
+}
+
+void AssetLedger::scanLargest(const Address& a, const std::function<bool(const AssetId&, const Amount&)>& f) const {
+    const Bytes prefix = sizePrefix(a);
+    state_.scanPrefix(state::Table::HoldingSizes, prefix, [&](const Bytes& k, const Bytes&) {
+        std::size_t at = prefix.size();
+        const Amount v = sizeFromKey(k, at);
+        return f(assetFromKey(k, at), v);
+    });
+}
+
+std::vector<AssetId> AssetLedger::openPools(std::size_t most) const {
     std::vector<AssetId> out;
+    if (most == 0) return out;
     state_.scanPrefix(state::Table::PoolsOpen, {}, [&](const Bytes& k, const Bytes&) {
         std::size_t at = 0;
         out.push_back(assetFromKey(k, at));
-        return true;
+        return out.size() < most;
     });
     return out;
 }
@@ -638,6 +682,24 @@ void AssetLedger::setHistory(const AssetId& x, const Address& a, const History& 
     state_.put(state::Table::Balances, key, w.data());
     if (entries.empty()) state_.erase(state::Table::Holdings, holdingKey(a, x));
     else state_.put(state::Table::Holdings, holdingKey(a, x), {});
+    if (x.isMain()) {  // the holdings by size, and their total
+        const i128 was = old && !old->entries.empty() ? old->entries.back().second : 0, now = entries.empty() ? 0 : entries.back().second;
+        if (was < 0 || now < 0) throw std::logic_error("ledger: negative balance");
+        if (was != now) {
+            const Amount before = Amount::fromRaw(static_cast<u128>(was)), after = Amount::fromRaw(static_cast<u128>(now));
+            if (was != 0) state_.erase(state::Table::HoldingSizes, sizeKey(a, before, x));
+            if (now != 0) state_.put(state::Table::HoldingSizes, sizeKey(a, after, x), {});
+            const auto total = mainTotal(a).add(after);
+            if (!total) throw std::overflow_error("ledger: total overflow");
+            const Amount left = *total->sub(before);
+            if (left == Amount{}) state_.erase(state::Table::HoldingSizes, totalKey(a));
+            else {
+                Writer t;
+                t.amount(left);
+                state_.put(state::Table::HoldingSizes, totalKey(a), t.data());
+            }
+        }
+    }
     state::treeSet(state_, state::TreeId::Balances, index, balanceLeaf(x, a, entries));
 }
 
@@ -677,7 +739,8 @@ std::vector<Address> AssetLedger::holdersOf(const AssetId& x) const {
 }
 
 bool AssetLedger::verifyState(std::string& error) const {
-    std::size_t held = 0, open = 0;
+    std::size_t held = 0, open = 0, sized = 0;
+    std::map<Address, Amount> totals;
     bool ok = true;
     auto fail = [&](const std::string& why) {
         error = why;
@@ -705,12 +768,23 @@ bool AssetLedger::verifyState(std::string& error) const {
         const bool holding = state_.get(state::Table::Holdings, holdingKey(a, x)).has_value();
         if (holding != !b->entries.empty()) return fail("holdings: does not match the balance of " + a);
         held += holding;
+        if (x.isMain() && !b->entries.empty() && b->entries.back().second > 0) {
+            const Amount net = Amount::fromRaw(static_cast<u128>(b->entries.back().second));
+            if (!state_.get(state::Table::HoldingSizes, sizeKey(a, net, x))) return fail("holding sizes: does not match the balance of " + a);
+            ++sized;
+            totals[a] = checkedAdd(totals[a], net);
+        }
         return true;
     });
     if (!ok || !balances.finish(error)) return false;
     std::size_t holdings = 0;
     state_.scanPrefix(state::Table::Holdings, {}, [&](const Bytes&, const Bytes&) { return ++holdings, true; });
     if (holdings != held) return fail("holdings: entries without a balance"), false;
+    for (const auto& [a, v] : totals)
+        if (mainTotal(a) != v) return fail("holding sizes: the total of " + a + " is wrong"), false;
+    std::size_t sizes = 0;
+    state_.scanPrefix(state::Table::HoldingSizes, {}, [&](const Bytes&, const Bytes&) { return ++sizes, true; });
+    if (sizes != sized + totals.size()) return fail("holding sizes: entries without a balance"), false;
     state::TreeCheck pools(state_, state::TreeId::Pools);
     state_.scanPrefix(state::Table::Pools, {}, [&](const Bytes& k, const Bytes& v) {
         std::size_t at = 0;
@@ -740,7 +814,7 @@ bool AssetLedger::scrubTable(const state::StateView& v, state::Table t, Bytes& f
     if (t == Table::Primes) tree = TreeId::Primes;
     else if (t == Table::Balances) tree = TreeId::Balances;
     else if (t == Table::Pools) tree = TreeId::Pools;
-    else if (t != Table::Holdings && t != Table::PoolsOpen) throw std::logic_error("scrub: not a ledger table");
+    else if (t != Table::Holdings && t != Table::HoldingSizes && t != Table::PoolsOpen) throw std::logic_error("scrub: not a ledger table");
     // Records are never erased and each has one leaf, so the counts must agree (with every record
     // matching its own leaf, which names the record, this pairs records and leaves one to one).
     if (from.empty() && tree && v.count(t) != state::treeSize(v, *tree)) {
@@ -777,6 +851,20 @@ bool AssetLedger::scrubTable(const state::StateView& v, state::Table t, Bytes& f
             if (!state::checkLeaf(v, TreeId::Balances, b->index, balanceLeaf(x, a, b->entries), error)) return ok = false;
             if (v.get(Table::Holdings, holdingKey(a, x)).has_value() != !b->entries.empty())
                 return fail("holdings: does not match the balance of " + a);
+            if (x.isMain() && !b->entries.empty() && b->entries.back().second > 0 &&
+                !v.get(Table::HoldingSizes, sizeKey(a, Amount::fromRaw(static_cast<u128>(b->entries.back().second)), x)))
+                return fail("holding sizes: does not match the balance of " + a);
+            return true;
+        }
+        if (t == Table::HoldingSizes) {  // every size names a balance of that amount (the totals: verifyState)
+            const std::size_t len = k.at(0);
+            const Address a(k.begin() + 1, k.begin() + 1 + static_cast<std::ptrdiff_t>(len));
+            std::size_t at = 1 + len;
+            if (k.at(at++) == 0) return true;
+            const Amount amount = sizeFromKey(k, at);
+            const auto b = readBalance(v.get(Table::Balances, balanceKey(assetFromKey(k, at), a)));
+            if (at != k.size() || !b || b->entries.empty() || b->entries.back().second != static_cast<i128>(amount.raw()))
+                return fail("holding sizes: an entry without its balance (" + a + ")");
             return true;
         }
         if (t == Table::Holdings) {  // the other way: every holding names a balance with entries
@@ -952,10 +1040,10 @@ void AssetLedger::creditPool(const AssetId& x, const Amount& amount) {
     setPool(x, checkedAdd(pool(x), amount));
 }
 
-std::vector<AssetId> AssetLedger::distributePool(const std::vector<Address>& payouts, std::uint64_t height) {
+std::vector<AssetId> AssetLedger::distributePool(const std::vector<Address>& payouts, std::uint64_t height, std::size_t most) {
     std::vector<AssetId> touched;
     if (payouts.empty()) return touched;
-    for (const auto& x : openPools()) {
+    for (const auto& x : openPools(most)) {
         const Amount amount = pool(x);
         for (std::size_t j = 0; j < payouts.size(); ++j)
             if (const u128 paid = part(amount.raw(), payouts.size(), j); paid != 0) credit(x, payouts[j], Amount::fromRaw(paid), height);
@@ -965,10 +1053,10 @@ std::vector<AssetId> AssetLedger::distributePool(const std::vector<Address>& pay
     return touched;
 }
 
-std::vector<AssetLedger::Credit> AssetLedger::poolPayouts(const std::vector<Address>& payouts) const {
+std::vector<AssetLedger::Credit> AssetLedger::poolPayouts(const std::vector<Address>& payouts, std::size_t most) const {
     std::vector<Credit> out;
     if (payouts.empty()) return out;
-    for (const auto& x : openPools()) {  // as distributePool
+    for (const auto& x : openPools(most)) {  // as distributePool
         const Amount amount = pool(x);
         for (std::size_t j = 0; j < payouts.size(); ++j)
             if (const u128 paid = part(amount.raw(), payouts.size(), j); paid != 0)
