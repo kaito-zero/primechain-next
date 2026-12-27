@@ -558,6 +558,83 @@ void admissionTests() {
     std::cout << "  admission: no coins refused, 16 ahead at most, 16 per sender, dropped after 1,000 blocks, strangers' votes refused\n";
 }
 
+// The waiting list by fee per piece (2026-12-27; engine_queue.cpp).
+void queueTests() {
+    const std::vector<Miner> miners{newMiner(), newMiner(), newMiner(), newMiner()};
+    const Miner &A = miners[0], &B = miners[1], &C = miners[2], &D = miners[3];
+    const Miner to = newMiner();
+    std::string error;
+    auto pay = [&](const Engine& e, const Miner& from, std::uint64_t nonce, std::uint64_t fee, std::size_t outputs) {
+        const Integer x = assetWith(e, from, 200000);
+        std::vector<TransferOutput> out(outputs, {x, Amount(1), to.address});
+        return makeTransfer(e, from, {{x, Amount(outputs + fee)}}, out, x, fee, nonce);
+    };
+    auto senders = [](const Block& b) {
+        std::vector<Address> out;
+        for (const auto& t : b.transfers) out.push_back(t.sender);
+        return out;
+    };
+    {
+        Policy policy;
+        policy.epoch_length = 100000;
+        policy.parameters[static_cast<std::uint32_t>(Param::TransactionPieces)] = 1000;
+        Engine e(policy);
+        mineTo(e, 200, miners);
+        // 1. Three large ones wait at the smallest fee; a small payment that comes after them goes first.
+        for (std::uint64_t n = 1; n <= 3; ++n) require(e.submitTransfer(pay(e, A, n, 1, 900), error), "large: " + error);
+        require(e.submitTransfer(pay(e, B, 1, 1, 1), error), "small: " + error);
+        mineDecided(e, miners);
+        require(senders(e.blocks().back()) == std::vector<Address>{B.address, A.address} && e.nonce(A.address) == 1, "the small one first, then one large");
+        // 2. A large one that pays more passes the two still waiting.
+        require(e.submitTransfer(pay(e, C, 1, 50, 900), error), "a better fee: " + error);
+        mineDecided(e, miners);
+        require(senders(e.blocks().back()) == std::vector<Address>{C.address}, "the better fee first");
+        mineDecided(e, miners);
+        mineDecided(e, miners);
+        require(e.nonce(A.address) == 3 && e.pendingTransferCount() == 0, "the others in their turn");
+        // 3. One sender's own keep their order, whatever they pay and however they arrive.
+        require(e.submitTransfer(pay(e, A, 5, 100, 1), error) && e.submitTransfer(pay(e, A, 4, 1, 1), error), "out of order: " + error);
+        mineDecided(e, miners);
+        require(e.nonce(A.address) == 5, "nonce 4, then 5, in one block");
+        // 4. Two with one nonce: the better paying one is included, and the other is gone.
+        require(e.submitTransfer(pay(e, B, 2, 1, 1), error) && e.submitTransfer(pay(e, B, 2, 9, 1), error), "a higher fee for the same nonce: " + error);
+        mineDecided(e, miners);
+        require(e.blocks().back().transfers.size() == 1 && e.blocks().back().transfers[0].fee == Amount(9) && e.pendingTransferCount() == 0, "the higher fee");
+        // 5. What cannot be included yet uses up nothing of the block.
+        for (std::uint64_t n = 7; n <= 9; ++n) require(e.submitTransfer(pay(e, A, n, 5000, 900), error), "after a gap: " + error);  // 6 is missing
+        require(e.submitTransfer(pay(e, D, 1, 1, 900), error), "another's: " + error);
+        mineDecided(e, miners);
+        require(senders(e.blocks().back()) == std::vector<Address>{D.address} && e.pendingTransferCount() == 3, "the gap holds up nobody else");
+    }
+    {   // 6. A full list (4) makes room for what pays more, and only for that.
+        Policy policy;
+        policy.epoch_length = 100000;
+        policy.parameters[static_cast<std::uint32_t>(Param::TransfersPerBlock)] = 4;
+        Engine e(policy);
+        mineTo(e, 200, miners);
+        for (std::uint64_t n = 1; n <= 4; ++n) require(e.submitTransfer(pay(e, A, n, 2, 1), error), "fills it: " + error);
+        require(!e.submitTransfer(pay(e, B, 1, 2, 1), error) && error.find("busy") == 0, "the same fee waits outside: " + error);
+        require(!e.submitTransfer(pay(e, B, 2, 90, 1), error) && error.find("busy") == 0, "a nonce that is missing one is worth nothing: " + error);
+        const auto dropped = e.mempoolDrops().transfers;
+        require(e.submitTransfer(pay(e, B, 1, 3, 1), error), "a better one gets in: " + error);
+        require(e.pendingTransferCount() == 4 && e.mempoolDrops().transfers == dropped + 1, "for one of the others");
+        require(e.submitTransfer(pay(e, C, 1, 3, 1), error), "and again: " + error);
+        mineDecided(e, miners);
+        require(e.nonce(A.address) == 2 && e.nonce(B.address) == 1 && e.nonce(C.address) == 1 && e.pendingTransferCount() == 0,
+                "A's last two made room, so its first two still count");
+        // 7. High fees after a gap do not keep a list full.
+        for (std::uint64_t n = 4; n <= 7; ++n) require(e.submitTransfer(pay(e, A, n, 5000, 1), error), "after a gap: " + error);
+        // One that is refused changes nothing for those after it, even if it would have closed the gap.
+        Transfer unsigned_one = pay(e, A, 3, 5000, 1);
+        unsigned_one.signature.clear();
+        require(!e.submitTransfer(unsigned_one, error), "refused");
+        require(e.submitTransfer(pay(e, B, 2, 1, 1), error), "an ordinary one takes the place of one of them: " + error);
+        mineDecided(e, miners);
+        require(e.nonce(B.address) == 2, "and is included");
+    }
+    std::cout << "  queue: fee per piece first, nonce order kept, a higher fee replaces, gaps use up nothing, full lists make room\n";
+}
+
 void transferTests() {
     Policy policy;
     policy.max_outputs = 8;
@@ -621,7 +698,7 @@ void transferTests() {
     // At inclusion (all pass submission checks): a nonce gap waits (left out); a second transfer spending the
     // coins the first one spends is included as refused (bank drill fix 1): it pays its fee and uses its nonce.
     // (An overspend of coins the sender never held is refused on arrival: memory audit 2026-12-17.)
-    const Transfer gap = makeTransfer(e, A, {{asset, Amount(2)}}, {{asset, Amount(1), receivers[1].address}}, asset, 1, 3);
+    const Transfer gap = makeTransfer(e, A, {{asset, Amount(2)}}, {{asset, Amount(1), receivers[1].address}}, asset, 1, 4);  // t has 2
     const Miner& B = miners[1];
     const Integer b_asset = assetWith(e, B, 2);
     Integer b_fee = b_asset;
@@ -640,10 +717,10 @@ void transferTests() {
     mineOne(e, miners);
     {
         const Block& blk = e.blocks().back();
-        require(blk.transfers.size() == 3 && encode(blk.transfers[0]) == encode(spend) && encode(blk.transfers[1]) == encode(overspend) &&
-                    encode(blk.transfers[2]) == encode(t),
-                "the spend, the second spend (refused) and the funded transfer are included; the gap is not");
-        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 1}}, "the second spend is marked refused");
+        require(blk.transfers.size() == 3 && encode(blk.transfers[0]) == encode(spend) && encode(blk.transfers[1]) == encode(t) &&
+                    encode(blk.transfers[2]) == encode(overspend),
+                "the spend, the funded transfer and the second spend (refused; less per piece) are included; the gap is not");
+        require(blk.refused == std::vector<RefusalMark>{{RefusedSection::Transfers, 2}}, "the second spend is marked refused");
         require(e.lastRefusals().size() == 1 && e.lastRefusals()[0].first == sha3(encode(overspend)) &&
                     e.lastRefusals()[0].second.find("insufficient balance") != std::string::npos,
                 "the reason is known to the engine that applied it");
@@ -657,11 +734,11 @@ void transferTests() {
         require(!Engine::replay(policy, unmarked, error) && error.find("invalid transfer in block") != std::string::npos,
                 "an unmarked refusal is invalid: " + error);
         auto wrong = e.blocks();
-        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 1}};  // the good spend marked
+        wrong.back().refused = {{RefusedSection::Transfers, 0}, {RefusedSection::Transfers, 2}};  // the good spend marked
         require(!Engine::replay(policy, wrong, error) && error.find("marked refused applies") != std::string::npos,
                 "a marked good transfer is invalid: " + error);
         auto beyond = e.blocks();
-        beyond.back().refused = {{RefusedSection::Transfers, 1}, {RefusedSection::Banks, 0}};
+        beyond.back().refused = {{RefusedSection::Transfers, 2}, {RefusedSection::Banks, 0}};
         require(!Engine::replay(policy, beyond, error) && error.find("names no transaction") != std::string::npos,
                 "a mark beyond the lists is invalid: " + error);
         Block copy;
@@ -5074,7 +5151,7 @@ int main(int argc, char** argv) {
         const std::string mode = argc > 1 ? argv[1] : "engine";
         if (mode == "codec") codecTests();
         else if (mode == "engine") engineTests();
-        else if (mode == "transfers") { transferTests(); distributionTests(); admissionTests(); }
+        else if (mode == "transfers") { transferTests(); distributionTests(); admissionTests(); queueTests(); }
         else if (mode == "persistence") persistenceTests();
         else if (mode == "notes_bench") notesBench(argv[2], std::stoull(argv[3]), argc > 4 ? std::stoull(argv[4]) : 50);
         else if (mode == "scrub_bench") scrubBench(argv[2], argc > 3 ? std::stod(argv[3]) : 1e18);

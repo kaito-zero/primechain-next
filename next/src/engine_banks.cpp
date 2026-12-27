@@ -231,15 +231,13 @@ bool Engine::checkBankForm(const BankTx& b, std::string& error) const {
 }
 
 bool Engine::submitBank(const BankTx& b, std::string& error) {
-    if (pending_banks_.size() >= parameter(Param::TransfersPerBlock)) {  // as transfers: at most [8] waiting
-        error = "busy: the mempool holds the most bank transactions parameter 8 allows";
-        return false;
-    }
+    if (!roomFor(pending_banks_, kWaitBanks, drops_.banks, b, false, error)) return false;  // full, and it pays no more: before the signature
     if (!checkBankForm(b, error)) return false;
     if (b.nonce <= nonce(b.signer)) { error = "nonce already used"; return false; }
     if (arrested(b.signer)) { error = arrestText(b.signer); return false; }
     if (!canPay(b.signer, b.fee_asset, b.fee)) { error = "the fee holding cannot pay the fee"; return false; }
-    if (!admitWaiting(kWaitBanks, b.signer, b.nonce, encode(b), error)) return false;
+    if (!admitWaiting(kWaitBanks, b.signer, b.nonce, encode(b), error,
+                      [&] { return roomFor(pending_banks_, kWaitBanks, drops_.banks, b, true, error); })) return false;
     pending_banks_.push_back(b);
     return true;
 }

@@ -2242,16 +2242,16 @@ void mempoolTest() {
     const auto hashes = e.mempoolHashes();
     require(hashes.count(sha3(encode(t1))) && hashes.count(sha3(encode(t1b))) && hashes.count(sha3(encode(t3))) && e.mempoolCount() == 3,
             "the mempool names its three transfers by the hash SUBMISSION_RESULT uses");
-    // 2. The block: t1 is included; t1b's nonce is now used, so it is dropped and counted (F9); t3 waits.
+    // 2. The block: t1b is included, since it pays more; t1's nonce is now used, so it is dropped and counted (F9); t3 waits.
     const auto drops_before = e.mempoolDrops();
     const std::uint64_t h = e.height();
     while (node.engine().height() == h) {
         out.clear();
         require(node.submit(work(node.engine(), 1000), now += 10, out, error) == Node::Submitted::Accepted, "mine: " + error);
     }
-    require(e.blocks().back().transfers.size() == 1 && sha3(encode(e.blocks().back().transfers[0])) == sha3(encode(t1)),
-            "the block includes t1");
-    require(e.mempoolDrops().transfers == drops_before.transfers + 1, "t1b (nonce already used) is dropped and counted");
+    require(e.blocks().back().transfers.size() == 1 && sha3(encode(e.blocks().back().transfers[0])) == sha3(encode(t1b)),
+            "the block includes t1b, the higher fee for nonce 1");
+    require(e.mempoolDrops().transfers == drops_before.transfers + 1, "t1 (nonce already used) is dropped and counted");
     require(e.pendingTransferCount() == 1 && e.mempoolHashes().count(sha3(encode(t3))), "t3 (nonce 3) still waits");
     // 3. Ranges: two queued ranges, the longer decided; the shorter no longer applies (dropped, counted).
     //    4. Primes: two miners' submissions of the same prime; one closes the block, the other is dropped.

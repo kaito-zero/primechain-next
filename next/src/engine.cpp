@@ -444,10 +444,7 @@ bool Engine::checkTransferForm(const Transfer& t, std::string& error) const {
 bool Engine::submitTransfer(const Transfer& t, std::string& error) {
     // A3.2 N3: at most [8] transfers waiting (rule 6: "transfers per block and waiting"); checked first,
     // before the signature.
-    if (pending_transfers_.size() >= parameter(Param::TransfersPerBlock)) {
-        error = "busy: the mempool holds the most transfers parameter 8 allows";
-        return false;
-    }
+    if (!roomFor(pending_transfers_, kWaitTransfers, drops_.transfers, t, false, error)) return false;  // full, and it pays no more: before the signature
     if (!checkTransferForm(t, error)) return false;
     if (t.nonce <= nonce(t.sender)) { error = "nonce already used"; return false; }
     if (arrested(t.sender)) { error = arrestText(t.sender); return false; }
@@ -456,7 +453,8 @@ bool Engine::submitTransfer(const Transfer& t, std::string& error) {
             error = "the sender does not hold the inputs (asset " + AssetId{in.ring, in.asset, in.index}.str() + ")";
             return false;
         }
-    if (!admitWaiting(kWaitTransfers, t.sender, t.nonce, encode(t), error)) return false;
+    if (!admitWaiting(kWaitTransfers, t.sender, t.nonce, encode(t), error,
+                      [&] { return roomFor(pending_transfers_, kWaitTransfers, drops_.transfers, t, true, error); })) return false;
     pending_transfers_.push_back(t);
     return true;
 }
@@ -473,8 +471,8 @@ bool Engine::canPay(const Address& who, const Integer& asset, const Amount& amou
 }
 
 bool Engine::admitWaiting(WaitingList list, const std::string& who, std::optional<std::uint64_t> n, const Bytes& encoded,
-                          std::string& error) {
-    if (waiting_bytes_[list] + encoded.size() > kMaxWaitingBytes) {
+                          std::string& error, const std::function<bool()>& room) {
+    if (!room && waiting_bytes_[list] + encoded.size() > kMaxWaitingBytes) {
         error = "busy: the mempool holds the most bytes allowed for this kind (32 MB)";
         return false;
     }
@@ -488,7 +486,10 @@ bool Engine::admitWaiting(WaitingList list, const std::string& who, std::optiona
         return false;
     }
     const Hash256 h = sha3(encoded);
-    if (!waiting_since_.emplace(h, height_).second) { error = "already waiting"; return false; }
+    if (waiting_since_.count(h)) { error = "already waiting"; return false; }
+    if (room && !room()) return false;
+    waiting_since_.emplace(h, height_);
+    waiting_floor_ = {};
     ++waiting_by_[who];
     waiting_bytes_[list] += encoded.size();
     return true;
@@ -545,6 +546,7 @@ void Engine::rebuildWaiting() {
     waiting_since_ = std::move(since);
     waiting_by_ = std::move(by);
     waiting_bytes_ = bytes;
+    waiting_floor_ = {};
 }
 
 bool Engine::applyTransfer(const Transfer& t, std::string& error) {
@@ -875,7 +877,7 @@ std::optional<Block> Engine::closeBlock(const PrimeSubmission& prime, std::strin
     accepted.provider = prime.provider;
     accepted.submission_hash = submissionHash(prime);  // covers the signature bytes
     PrimeContents candidates;
-    candidates.transfers = std::move(pending_transfers_);
+    candidates.transfers = byFee(pending_transfers_);
     pending_transfers_.clear();
     candidates.governance = std::move(pending_governance_);
     pending_governance_.clear();
@@ -883,9 +885,9 @@ std::optional<Block> Engine::closeBlock(const PrimeSubmission& prime, std::strin
     pending_ring_commits_.clear();
     candidates.ring_payees = std::move(pending_ring_payees_);
     pending_ring_payees_.clear();
-    candidates.notes = std::move(pending_notes_);
+    candidates.notes = byFee(pending_notes_);
     pending_notes_.clear();
-    candidates.banks = std::move(pending_banks_);
+    candidates.banks = byFee(pending_banks_);
     pending_banks_.clear();
     candidates.puzzles = std::move(pending_puzzles_);
     pending_puzzles_.clear();
@@ -918,22 +920,18 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
         banks_.behind = false;
         finance_root_cache_.reset();
     }
-    std::size_t listed = 0;  // by the current list
-    auto pieces = [&](const auto& t, std::size_t most) {  // 1: they fit and are counted; 0: not any more; -1: never
-        const std::size_t n = piecesOf(t);
-        if (n > most) return -1;
-        if (listed + n > most) return 0;
-        listed += n;
-        return 1;
-    };
+    std::size_t listed = 0;  // by the current list, of what is included (what is left out uses up nothing)
+    auto pieces = [&](const auto& t, std::size_t most) { return listed + piecesOf(t) <= most; };
     const char* const kTooManyPieces = "block lists more pieces than parameter 98 allows";
     const u128 value_limit = parameter(Param::ValidatorMessageBytes) - kValueMessageOverhead;
     // The prime submission (with its key and signature, at most 4,096 + 8,192 bytes), the header hash, varints.
     u128 value_bytes = encode(accepted).size() + 16384;
     auto fits = [&](const Bytes& encoded, std::size_t included) {
-        if (included >= max_items || value_bytes + encoded.size() + 8 > value_limit) return false;
-        value_bytes += encoded.size() + 8;
-        return true;
+        return included < max_items && value_bytes + encoded.size() + 8 <= value_limit;
+    };
+    auto take = [&](const auto& t, std::size_t bytes) {  // included: its pieces and bytes are used
+        listed += piecesOf(t);
+        value_bytes += bytes + 8;
     };
     if (strict) {
         if (contents.transfers.size() > max_items || contents.governance.size() > max_items ||
@@ -996,10 +994,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     for (std::size_t i = 0; i < contents.transfers.size(); ++i) {
         const auto& t = contents.transfers[i];
         std::string reason;
-        if (const int p = pieces(t, piecesPerBlock(true)); p < 1) {
+        if (!strict && t.nonce != nonce(t.sender) + 1) continue;  // not its turn
+        if (!pieces(t, piecesPerBlock(true))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
-            if (p < 0) continue;
-            break;
+            continue;  // a smaller one may fit
         }
         const Bytes encoded = encode(t);
         if (!strict && !fits(encoded, included_transfers_.size())) break;
@@ -1011,7 +1009,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
                                                       t.fee, item, why);
                              }, "transfer");
         if (r < 0) return std::nullopt;
-        if (r > 0) included_transfers_.push_back(t);
+        if (r > 0) {
+            take(t, encoded.size());
+            included_transfers_.push_back(t);
+        }
     }
     // 1b. Ring commits, then payee changes (B3.4). A commit's index is its position in the block.
     included_ring_commits_.clear();
@@ -1019,9 +1020,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     for (std::size_t i = 0; i < contents.ring_commits.size(); ++i) {
         const auto& c = contents.ring_commits[i];
         std::string reason;
-        if (const int p = pieces(c, piecesPerBlock(false)); p < 1) {
+        if (!strict && c.nonce != nonce(c.discoverer) + 1) continue;  // not its turn
+        if (!pieces(c, piecesPerBlock(false))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
-            break;
+            continue;  // a smaller one may fit
         }
         const Bytes encoded = encode(c);
         if (!strict && !fits(encoded, included_ring_commits_.size())) break;
@@ -1033,18 +1035,22 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
                                                       Amount::fromRaw(parameter(Param::MinFee)), item, why);
                              }, "ring commit");
         if (r < 0) return std::nullopt;
-        if (r > 0) included_ring_commits_.push_back(c);
+        if (r > 0) {
+            take(c, encoded.size());
+            included_ring_commits_.push_back(c);
+        }
     }
     included_ring_payees_.clear();
     listed = 0;
     for (const auto& p : contents.ring_payees) {
         std::string reason;
-        if (pieces(p, piecesPerBlock(false)) < 1) {
+        if (!pieces(p, piecesPerBlock(false))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
             break;
         }
         if (!strict && !fits(encode(p), included_ring_payees_.size())) break;
         if (checkRingPayeeForm(p, reason) && applyRingPayee(p, reason)) {
+            take(p, encode(p).size());
             included_ring_payees_.push_back(p);
         } else if (strict) {
             error = "invalid ring payee change in block: " + reason;
@@ -1057,10 +1063,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     for (std::size_t i = 0; i < contents.notes.size(); ++i) {
         const auto& n = contents.notes[i];
         std::string reason;
-        if (const int p = pieces(n, piecesPerBlock(false)); p < 1) {
+        if (!strict && n.nonce != nonce(n.signer) + 1) continue;  // not its turn
+        if (!pieces(n, piecesPerBlock(false))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
-            if (p < 0) continue;
-            break;
+            continue;  // a smaller one may fit
         }
         const Bytes encoded = encode(n);
         if (!strict && !fits(encoded, included_notes_.size())) break;
@@ -1073,7 +1079,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
                                  return chargeRefusal(n.signer, n.nonce, n.public_key, AssetId::main(n.fee_asset), n.fee, item, why);
                              }, "note transaction");
         if (r < 0) return std::nullopt;
-        if (r > 0) included_notes_.push_back(n);
+        if (r > 0) {
+            take(n, encoded.size());
+            included_notes_.push_back(n);
+        }
     }
     // 1b''. M3: bank transactions, after the notes; then redemptions past their deadline freeze their bank
     // and are paid from its reserve account.
@@ -1083,10 +1092,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     for (std::size_t i = 0; i < contents.banks.size(); ++i) {
         const auto& b = contents.banks[i];
         std::string reason;
-        if (const int p = pieces(b, piecesPerBlock(false)); p < 1) {
+        if (!strict && b.nonce != nonce(b.signer) + 1) continue;  // not its turn
+        if (!pieces(b, piecesPerBlock(false))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
-            if (p < 0) continue;
-            break;
+            continue;  // a smaller one may fit
         }
         const Bytes encoded = encode(b);
         if (!strict && !fits(encoded, included_banks_.size())) break;
@@ -1102,7 +1111,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
                                  return chargeRefusal(b.signer, b.nonce, b.public_key, AssetId::main(b.fee_asset), b.fee, item, why);
                              }, "bank transaction");
         if (r < 0) return std::nullopt;
-        if (r > 0) included_banks_.push_back(b);
+        if (r > 0) {
+            take(b, encoded.size());
+            included_banks_.push_back(b);
+        }
     }
     settleOverdueRedemptions();
     bankStep();
@@ -1114,12 +1126,14 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     listed = 0;
     for (const auto& z : contents.puzzles) {
         std::string reason;
-        if (pieces(z, piecesPerBlock(false)) < 1) {
+        if (!strict && z.kind == PuzzleKind::Commit && z.nonce != nonce(z.solver) + 1) continue;  // not its turn
+        if (!pieces(z, piecesPerBlock(false))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
             break;
         }
         if (!strict && !fits(encode(z), included_puzzles_.size())) break;
         if (checkPuzzleForm(z, reason) && applyPuzzle(z, included_puzzles_.size(), reason)) {
+            take(z, encode(z).size());
             included_puzzles_.push_back(z);
         } else if (strict) {
             error = "invalid puzzle transaction in block: " + reason;
@@ -1136,10 +1150,9 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     listed = 0;
     for (const auto& c : contents.cash) {
         std::string reason;
-        if (const int p = pieces(c, piecesPerBlock(false)); p < 1) {
+        if (!pieces(c, piecesPerBlock(false))) {
             if (strict) { error = kTooManyPieces; return std::nullopt; }
-            if (p < 0) continue;
-            break;
+            continue;
         }
         if (!strict) {
             if (included_cash_.size() >= kMaxCashTxPerBlock) break;
@@ -1148,9 +1161,10 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
             const std::size_t size = encode(c).size() + proof->size() + 16;
             if (value_bytes + size > value_limit) break;
             if (!checkCashForm(c, reason) || !applyCash(c, reason)) continue;
-            value_bytes += size;
+            take(c, size - 8);
             included_cash_.push_back(c);
         } else if (checkCashForm(c, reason) && applyCash(c, reason)) {
+            listed += piecesOf(c);
             included_cash_.push_back(c);
         } else {
             error = "invalid cash transaction in block: " + reason;
@@ -1164,6 +1178,7 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
         std::string reason;
         if (!strict && !fits(encode(g), included_governance_.size())) break;
         if (checkGovernanceForm(g, reason) && applyGovernance(g, reason)) {
+            value_bytes += encode(g).size() + 8;
             included_governance_.push_back(g);
         } else if (strict) {
             error = "invalid governance transaction in block: " + reason;
@@ -2096,12 +2111,12 @@ std::optional<PrimeSubmission> Engine::bestPendingPrime() const {
 
 std::optional<Engine::PrimeContents> Engine::buildPrimeContents(const PrimeSubmission& prime, std::string& error) const {
     PrimeContents candidates;
-    candidates.transfers = pending_transfers_;
+    candidates.transfers = byFee(pending_transfers_);
     candidates.governance = pending_governance_;
     candidates.ring_commits = pending_ring_commits_;
     candidates.ring_payees = pending_ring_payees_;
-    candidates.notes = pending_notes_;
-    candidates.banks = pending_banks_;
+    candidates.notes = byFee(pending_notes_);
+    candidates.banks = byFee(pending_banks_);
     candidates.puzzles = pending_puzzles_;
     candidates.cash = pending_cash_;
     PrimeContents out;

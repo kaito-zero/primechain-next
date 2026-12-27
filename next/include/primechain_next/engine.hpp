@@ -535,6 +535,15 @@ private:
     bool admitPayment(const std::vector<Address>& from, const Amount& amount, bool may_split, std::string& error);
     std::vector<Address> operationsOf(const Hash256& bank) const;  // in role order, without arrested ones
     void returnSurplus();  // what a repaid Fed loan's address still holds goes to its bank
+    // The waiting lists that pay fees (engine_queue.cpp): the best fee per piece first; a full list makes room for it.
+public:
+    struct FeeRate {
+        u128 fee{0};
+        u128 pieces{1};
+    };
+private:
+    template <class T> static FeeRate feeRate(const T& t);
+    template <class T> static std::vector<T> byFee(const std::vector<T>& list);
     static std::size_t piecesOf(const Transfer& t);
     static std::size_t piecesOf(const RingCommit& c);
     static std::size_t piecesOf(const RingPayee& p);
@@ -623,8 +632,11 @@ private:
     std::map<Hash256, std::uint64_t> waiting_since_;      // item hash -> the height when it arrived
     std::map<std::string, std::size_t> waiting_by_;       // sender (or "key:" + a governance signer) -> items waiting
     std::array<std::size_t, kWaitLists> waiting_bytes_{}; // encoded bytes per list
+    std::array<std::optional<FeeRate>, kWaitLists> waiting_floor_{};  // of a full list: the least any in it is worth
+    template <class T>
+    bool roomFor(std::vector<T>& list, WaitingList which, std::uint64_t& dropped, const T& t, bool evict, std::string& error);
     bool admitWaiting(WaitingList list, const std::string& who, std::optional<std::uint64_t> nonce, const Bytes& encoded,
-                      std::string& error);
+                      std::string& error, const std::function<bool()>& room = {});  // room: roomFor, instead of the byte limit
     void rebuildWaiting();
     bool canPay(const Address& who, const Integer& asset, const Amount& amount) const;
     std::vector<GovernanceTx> included_governance_;

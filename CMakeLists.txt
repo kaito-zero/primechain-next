@@ -77,6 +77,7 @@ add_library(primechain_next
     next/src/engine.cpp
     next/src/engine_rings.cpp
     next/src/engine_puzzles.cpp
+    next/src/engine_queue.cpp
     next/src/engine_cash.cpp
     next/src/engine_notes.cpp
     next/src/engine_banks.cpp

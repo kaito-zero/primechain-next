@@ -272,7 +272,18 @@ without the signature again), transfers over [8] (the oldest are kept), stale go
 ring commits and payees with used nonces, reveals that no longer match a commit, works whose segments
 are all recorded. Included submissions are not counted. N3 also bounds the waiting part of [8]: at most
 [8] transfers wait (and as many governance transactions, ring commits and ring payees), refused as busy
-before the signature is checked. After every decision the validator also releases its clients' pending
+before the signature is checked.
+
+**Which goes first (2026-12-27, `engine_queue.cpp`).** Transfers, notes and bank transactions go into a
+block by their fee per piece (monetary-layer.md, "Payments in pieces"), the best paying first and equal
+ones in the order they arrived; each sender's own keep their nonce order. So a small payment at the smallest
+fee goes before a list of a thousand outputs at the same fee. A second transaction with the same nonce and a
+higher fee is tried before the first. When a list is full (parameter 8, or 32 MB), a newcomer that pays more
+per piece takes the place of the worst; a transaction counts for no more than those its sender has waiting
+before it, and for nothing while a nonce before it is missing. This is each validator's own policy, not a
+rule of the chain. The other kinds go in the order they arrived.
+
+After every decision the validator also releases its clients' pending
 submissions that are no longer in the mempool (`Engine::mempoolHashes`).
 
 ### Config keys (N3)

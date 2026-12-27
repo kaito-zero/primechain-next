@@ -114,15 +114,13 @@ bool Engine::checkNoteForm(const NoteTx& n, std::string& error) const {
 }
 
 bool Engine::submitNote(const NoteTx& n, std::string& error) {
-    if (pending_notes_.size() >= parameter(Param::TransfersPerBlock)) {  // as transfers: at most [8] waiting
-        error = "busy: the mempool holds the most notes parameter 8 allows";
-        return false;
-    }
+    if (!roomFor(pending_notes_, kWaitNotes, drops_.notes, n, false, error)) return false;  // full, and it pays no more: before the signature
     if (!checkNoteForm(n, error)) return false;
     if (n.nonce <= nonce(n.signer)) { error = "nonce already used"; return false; }
     if (!noteStateOpen(n, pending_notes_) && !checkNoteState(n, height_ + 1, error)) return false;
     if (!canPay(n.signer, n.fee_asset, n.fee)) { error = "the fee holding cannot pay the fee"; return false; }
-    if (!admitWaiting(kWaitNotes, n.signer, n.nonce, encode(n), error)) return false;
+    if (!admitWaiting(kWaitNotes, n.signer, n.nonce, encode(n), error,
+                      [&] { return roomFor(pending_notes_, kWaitNotes, drops_.notes, n, true, error); })) return false;
     pending_notes_.push_back(n);
     return true;
 }
