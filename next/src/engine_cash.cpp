@@ -127,14 +127,26 @@ bool Engine::checkCashProposal(const GovernanceProposal& p, std::string& error) 
         if (s.series == 0) { error = "governance: cash series count from 1"; return false; }
         if (cash_series_.count(s.series)) { error = "governance: that cash series is already open"; return false; }
         // Outside reviewer 1 (2026-12-26): a vote for a later number used to be scheduled and then vanish at
-        // activation. One series at a time, the next number only.
+        // activation. The next number only, counting the series voted and waiting for their notice (testnet 6
+        // voted series 1 and 2 together, 2026-12-25), and opening no earlier than the last of them, so each
+        // opens after the one before it (equal heights open in the order voted).
+        std::size_t waiting = 0;
+        std::uint64_t last_effective = 0;
         for (const auto& [effective, q] : scheduled_)
             if (q.kind == GovernanceKind::CashSeriesOpen) {
-                error = "governance: cash series " + std::to_string(q.cash_series.series) + " is voted and waits for its notice; vote the next one after it opens";
-                return false;
+                ++waiting;
+                last_effective = std::max(last_effective, effective);
             }
-        if (s.series != cash_series_.size() + 1) {
-            error = "governance: the next cash series is " + std::to_string(cash_series_.size() + 1);
+        const std::size_t next = cash_series_.size() + waiting + 1;
+        if (s.series != next) {
+            error = "governance: the next cash series is " + std::to_string(next);
+            return false;
+        }
+        const std::uint64_t h = height_ + 1;
+        const std::uint64_t opens = std::max(p.effective_height, h + static_cast<std::uint64_t>(params_.value(Param::GovernanceNotice, h)));
+        if (waiting && opens < last_effective) {
+            error = "governance: cash series " + std::to_string(next) + " would open before series " + std::to_string(next - 1) +
+                    " (at " + std::to_string(last_effective) + ")";
             return false;
         }
         if (s.role != CashRole::Value && s.role != CashRole::Stamp) { error = "governance: unknown cash role"; return false; }

@@ -4061,6 +4061,25 @@ struct CashTestAccess {
             }), name);
             require(engine.cashRoot() == before, name + ": the dry run left no trace");
         };
+        {  // A waiting series opens first: the next one may not be set to open before it.
+            std::string why;
+            require(engine.dryRun([&](Engine& sim) {
+                GovernanceProposal three;
+                three.kind = GovernanceKind::CashSeriesOpen;
+                three.cash_series = {3, CashRole::Value, {100}};
+                sim.scheduled_.emplace_back(sim.height_ + 1000, three);
+                GovernanceProposal four = three;
+                four.cash_series.series = 4;
+                require(!sim.checkCashProposal(four, why) && why.find("would open before series 3") != std::string::npos,
+                        "series 4 set before the waiting series 3 is refused: " + why);
+                four.effective_height = sim.height_ + 1000;
+                require(sim.checkCashProposal(four, why), "series 4 at the same height is accepted: " + why);
+                four.cash_series.series = 5;
+                require(!sim.checkCashProposal(four, why) && why.find("the next cash series is 4") != std::string::npos,
+                        "the numbers count the waiting series: " + why);
+                return true;
+            }), "series order with a waiting series");
+        }
         std::uint32_t next = 1000;
         auto spend = [&](const Engine& sim, bool redeem) {
             CashTx t = sample_redeem;
@@ -4462,14 +4481,11 @@ void cashTests(const std::string& vectors) {
             "series 2 before series 1 is refused: " + error);
     require(vote(series(1, CashRole::Value, {100, 1000, 10000})), "open value series 1: " + error);
     mineDecided(*e, miners);
-    require(e->cashSeries().empty() && !vote(series(2, CashRole::Stamp, {10})) && error.find("waits for its notice") != std::string::npos,
-            "series 2 waits until series 1 is open: " + error);
-    for (int i = 0; i < 6 && e->cashSeries().empty(); ++i) mineDecided(*e, miners);
-    require(e->cashSeries().size() == 1, "series 1 opened");
-    require(!vote(series(3, CashRole::Stamp, {10})) && error.find("the next cash series is 2") != std::string::npos,
-            "series 3 before series 2 is refused: " + error);
-    require(vote(series(2, CashRole::Stamp, {10})), "open stamp series 2: " + error);
-    for (int i = 0; i < 6 && e->cashSeries().size() < 2; ++i) mineDecided(*e, miners);
+    // While series 1 waits for its notice the next number is 2 (testnet 6 voted 1 and 2 together, 2026-12-25).
+    require(e->cashSeries().empty() && !vote(series(3, CashRole::Stamp, {10})) && error.find("the next cash series is 2") != std::string::npos,
+            "series 3 while series 1 waits is refused: " + error);
+    require(vote(series(2, CashRole::Stamp, {10})), "series 2 while series 1 waits: " + error);
+    for (int i = 0; i < 8 && e->cashSeries().size() < 2; ++i) mineDecided(*e, miners);
     require(e->cashSeries().size() == 2 && e->cashKinds().size() == 4, "two series, four kinds");
     mineDecided(*e, miners);  // a vote takes effect after its block is sealed: the next header commits it
     require(e->blocks().back().header.privacy_root == e->cashRoot() && e->cashRoot() != Hash256{}, "privacy_root commits to the cash state");
