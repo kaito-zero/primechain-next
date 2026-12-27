@@ -81,9 +81,7 @@ Engine::Engine(Policy policy, Genesis genesis) : policy_(std::move(policy)), val
                                                     : sha3(a.consensus_key) < sha3(b.consensus_key);
     });
     genesis_digest_ = validatorEpochDigest();
-    std::vector<Address> payouts;
-    for (const auto& v : validators_) payouts.push_back(v.payout_address);
-    ledger_.setValidators(0, payouts);
+    ledger_.setCommon(0, {fedFundAddress()});  // ring tax and the ring shares of 2 and 3: one purse (2026-12-27)
     // D7: genesis seeds the primes 2 (#1) and 3 (#2), with no rewards (nominal issue 0: no holders).
     // A side chain seeds the two largest primes below its start instead (side-chains.md).
     std::vector<unsigned long> seeds{2ul, 3ul};
@@ -114,6 +112,7 @@ RingTerms Engine::ringTermsAt(std::uint64_t height) const {
     t.founder_bp = parameterAt(Param::RingFounderShareBp, height);
     t.kept_bp = parameterAt(Param::RingKeptDownBp, height);
     t.backlog_bp = parameterAt(Param::RingBacklogShareBp, height);  // [19] A4 backlog (B3.5)
+    t.tax_bp = parameterAt(Param::FedTaxBp, height);                // [92] kept by the ring for good, as its value is
     return t;
 }
 
@@ -784,9 +783,6 @@ void Engine::activateScheduled(std::uint64_t height) {
             return a.payout_address != b.payout_address ? a.payout_address < b.payout_address
                                                         : sha3(a.consensus_key) < sha3(b.consensus_key);
         });
-        std::vector<Address> payouts;  // ring shares of 2 and 3 go to the set active at the row's block (R11)
-        for (const auto& v : validators_) payouts.push_back(v.payout_address);
-        ledger_.setValidators(height, payouts);
     }
 }
 
@@ -821,11 +817,10 @@ bool Engine::registerKey(const Address& address, const Bytes& key, std::string& 
     return true;
 }
 
-// D17: pay the fee pool out in equal shares to the validators' payout addresses (sorted order);
-// the remainder goes one unit each to the first validators in that order.
+// D17, revised 2026-12-27 (one purse): at the end of an epoch the fee pool goes to the Fed fund.
+// Validators will be paid from the fund, a salary for work done (monetary-layer.md; not built yet).
 void Engine::distributePools() {
-    std::vector<Address> payouts;  // none configured: the pool keeps accumulating
-    for (const auto& v : validators_) payouts.push_back(v.payout_address);
+    const std::vector<Address> payouts{fedFundAddress()};
     if (policy_.report_changes)  // T1a
         for (const auto& c : ledger_.poolPayouts(payouts))
             noteChange(BalanceChange::Kind::Distribution, c.receiver, c.asset, false, c.amount);
@@ -1104,15 +1099,22 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     ringStep(height_ + 1);
     expireCommits();
     openRings();
-    // 2. D8 rewards: half to the prime finder, half per composite; remainders to the finder.
+    // 2. The Fed tax ([92], rounded down), then the D8 rewards from the rest: half to the prime finder, half
+    // per composite; remainders to the finder. The prime's total issue does not change.
     const Integer& p = accepted.prime;
     const std::uint64_t total = static_cast<std::uint64_t>(parameter(Param::MainReward));
+    const std::uint64_t tax = static_cast<std::uint64_t>(u128(total) * parameter(Param::FedTaxBp) / 10000);
+    const std::uint64_t mined = total - tax;
     const u128 composites_bp = 10000 - parameter(Param::FinderShareBp);
-    const std::uint64_t composites_total = static_cast<std::uint64_t>(u128(total) * composites_bp / 10000);
-    const std::uint64_t finder = total - composites_total;
+    const std::uint64_t composites_total = static_cast<std::uint64_t>(u128(mined) * composites_bp / 10000);
+    const std::uint64_t finder = mined - composites_total;
     const std::uint64_t count = Integer(p - chain_frontier_ - 1).get_ui();
     const std::uint64_t share = composites_total / count;
     const AssetId asset = AssetId::main(p);
+    if (tax != 0) {
+        noteChange(BalanceChange::Kind::FedTax, fedFundAddress(), asset, false, Amount(tax));
+        ledger_.credit(asset, fedFundAddress(), Amount(tax), height_ + 1);
+    }
     for (const auto& range : open_ranges_) {
         const auto amount = Amount(share).mul(Integer(range.end - range.accepted_start + 1).get_ui());
         if (!amount) throw std::overflow_error("reward overflow");

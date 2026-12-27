@@ -68,7 +68,7 @@ struct Policy {
     std::uint64_t reward_micro_units{1000000};  // D8
     std::uint64_t min_fee_micro_units{1};       // D16 (v1: 1 micro-unit)
     std::uint64_t max_outputs{1000};            // D16 bulk-send cap
-    std::uint64_t epoch_length{100};            // D17: the fee pool is distributed every N blocks
+    std::uint64_t epoch_length{100};            // D17: the fee pool goes to the Fed fund every N blocks
     std::uint64_t governance_notice{100};       // A3-2: minimum blocks between quorum and effect
     std::uint64_t proposer_skip_after{3};       // A3-3: skip a proposer after M consecutive missed turns
     ParameterValues parameters;                 // overrides of other starting values, by parameter id
@@ -98,10 +98,11 @@ struct BalanceChange {
         Fee = 3,           // a transfer's or a ring commit's fee, on its sender
         RangeReward = 4,   // D8
         PrimeReward = 5,   // D8
-        Distribution = 6,  // D17: a payout from the fee pool
+        Distribution = 6,  // D17: the fee pool, paid to the Fed fund
         RingDeposit = 7,   // B3.4
         RingRefund = 8,    // B3.4
-        RingAward = 9      // R11: a new ring prime's issuance due to an address
+        RingAward = 9,     // R11: a new ring prime's issuance due to an address
+        FedTax = 10        // [92]: the Fed fund's share of a main reward (its share of a ring prime is a RingAward)
     };
     Kind kind{Kind::Sent};
     MoneyCause cause{MoneyCause::None};  // history labels: what moved it (set by Engine::Cause scopes)
@@ -526,6 +527,7 @@ private:
     void settleOverdueRedemptions();  // once per main block, after its transactions
     void unfreezeIfClear(const Hash256& bank);       // part 2: unfreeze a frozen bank with nothing overdue
     Amount reserveHeld(const Hash256& bank) const;  // main-chain primes in its reserve account, together
+    bool mainHolds(const Address& a, const Amount& amount) const;  // at least that much: stops once it is found
     Amount mainHeld(const Address& a) const;        // main-chain primes an address holds, together (its holdings)
     // Moves up to `amount` of main-chain primes from `from` to `to`, asset by asset (in asset order, from
     // its holdings); returns what moved.

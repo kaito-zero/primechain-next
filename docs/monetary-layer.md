@@ -2580,9 +2580,9 @@ puzzles (the founder first, a vote later), and the ceremony for rungs.
   `puzzles` mode of the engine tests (front-running, wrong answers, deposits,
   closing, an unfunded opening, restart) and an end-to-end run on a local
   testnet (votes, opening, wallet solve, prize paid).
-- **Funding until the Fed tax is built:** the tax (parameter 92) is decided
-  but not built, so nothing flows into the Fed fund on its own yet. On
-  testnet 5 the first prizes are put into the Fed fund by a transfer; the tax
+- **Funding before the Fed tax** (built 2026-12-27, live from testnet 7): nothing
+  flowed into the Fed fund on its own. On
+  testnets 5 and 6 the first prizes were put into the Fed fund by a transfer; the tax
   comes at the next testnet reset (agreed 2026-12-20).
 
 ### Note design ideas (2026-11-24; display and metadata, not protocol)
@@ -2836,6 +2836,27 @@ fees, ring share of 2 and 3 ─────────────────�
   While the fund holds at least the target, the tax is 0 and miners and ring payees get the full amounts (as the
   real Fed hands its surplus to the Treasury); it starts again when the fund falls below. Before any
   bank exists the purse simply fills.
+
+### The Fed tax as built (2026-12-27)
+
+- **Main chain:** the tax is `floor(reward x rate / 10,000)` of each block's reward, credited to the Fed
+  fund in the block's own prime; the prime finder and the composites split the rest as before. The
+  prime's total issue is unchanged.
+- **Rings:** the rate is one of the ring's terms, copied when the ring opens and kept for good
+  (founder, 2026-12-27). A later vote changes only the rings opened after it.
+- **The vote:** code id 81 in the parameter table, basis points, 0 to 1,000 (10%), start 500. The usual
+  governance notice applies; the separate monetary notice (81 in the documents) is not built.
+- **No target yet** (founder, 2026-12-27): parameter 93 waits for the pay design, so the tax always
+  applies.
+- **One purse:** the fee pool goes to the Fed fund at the end of each epoch, and the ring share of 2 and
+  3 goes there too. Validators receive nothing until their pay is built.
+- **In the history:** `fed-tax` for the share of a main reward; the fund's part of a ring prime is a
+  `ring-award`.
+- **What the fund holds is in small pieces:** at most 0.05 P of each prime. The code never adds up the
+  whole fund to check or make a payment; it reads primes, oldest first, only until it has enough. But a
+  payment of 1 P from the fund is about 20 pieces, so a bank that borrows from the Fed, or the winner of
+  a puzzle, receives many small holdings. **Open:** a note payment or an FX trade takes at most 64 assets,
+  so such pieces pay at most about 3.2 P at a time.
 
 ### Pay, like a salary (agreed 2026-12-12)
 

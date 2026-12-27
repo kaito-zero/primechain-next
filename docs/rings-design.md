@@ -307,6 +307,9 @@ i = 0.
   pays the entry (remainder to the first by payout address; agreed 2026-11-25,
   instead of the epoch distribution, D17), in units of the new ring primes. The miner's 50% and the founder's
   15% are unchanged. This is the only issuance validators receive.
+  **Changed (decided 2026-12-12, built 2026-12-27):** this share goes to the Fed fund, and so does the
+  Fed tax: 5% (parameter 92) of every ring prime's issuance, taken before the 50/35/15 split. A ring
+  keeps the tax rate in force when it opened.
 - Only split and ramified primes are paid (R9), so inert primes pay no
   one. A main-chain prime keeps earning for its **current holders**, not its
   original finder (confirmed 2026-11-24), each time it splits or ramifies in

@@ -379,7 +379,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         const auto owed_new = b.amount.add(termInterest(b.amount, rate, term));
         const auto after = owed_new ? open.add(*owed_new) : std::nullopt;
         if (!limit || !after || *limit < *after) { error = "above the bank's Fed loan limit (parameter 69)"; return false; }
-        if (mainHeld(fedFundAddress()) < b.amount) { error = "the Fed fund does not hold that much"; return false; }
+        if (!mainHolds(fedFundAddress(), b.amount)) { error = "the Fed fund does not hold that much"; return false; }
         break;
     }
     case BankKind::Repay: {
@@ -699,6 +699,18 @@ Amount Engine::mainHeld(const Address& a) const {
     return total;
 }
 
+bool Engine::mainHolds(const Address& a, const Amount& amount) const {
+    Amount left = amount;
+    if (left == Amount{}) return true;
+    ledger_.scanHeld(a, std::nullopt, [&](const AssetId& x) {
+        if (!x.isMain()) return false;  // ring 0, the main chain, comes first in asset order
+        const Amount have = ledger_.owned(x, a);
+        left = have < left ? *left.sub(have) : Amount{};
+        return left != Amount{};
+    });
+    return left == Amount{};
+}
+
 Amount Engine::reserveHeld(const Hash256& bank) const { return mainHeld(reserveAddress(bank)); }
 
 // Bank drill fix 5 (agreed 2026-12-16): settlements and Fed repayments name no money; the chain takes
@@ -726,25 +738,21 @@ Amount Engine::reserveRequired(const Hash256& bank, const Amount& owed_redemptio
 }
 
 Amount Engine::moveMain(const Address& from, const Address& to, const Amount& amount, const Hash256& item, bool rings) {
-    std::vector<AssetId> assets;
-    const std::vector<AssetId> held = ledger_.heldBy(from);
-    for (const auto& x : held)
-        if (x.isMain()) assets.push_back(x);
-    if (rings)
-        for (const auto& x : held)
-            if (!x.isMain()) assets.push_back(x);
     std::vector<std::pair<AssetId, Amount>> debits;
     std::vector<AssetLedger::Credit> credits;
     Amount left = amount;
-    for (const auto& x : assets) {
-        if (left == Amount{}) break;
-        const Amount have = ledger_.owned(x, from);
-        if (have == Amount{}) continue;
-        const Amount take = have < left ? have : left;
-        debits.emplace_back(x, take);
-        credits.push_back({x, to, take});
-        left = *left.sub(take);
-    }
+    // In asset order, so main-chain primes (ring 0) first; no further than the amount needs.
+    if (left != Amount{})
+        ledger_.scanHeld(from, std::nullopt, [&](const AssetId& x) {
+            if (!x.isMain() && !rings) return false;
+            const Amount have = ledger_.owned(x, from);
+            if (have == Amount{}) return true;
+            const Amount take = have < left ? have : left;
+            debits.emplace_back(x, take);
+            credits.push_back({x, to, take});
+            left = *left.sub(take);
+            return left != Amount{};
+        });
     if (credits.empty()) return Amount{};
     if (policy_.report_changes)
         for (const auto& c : credits) {

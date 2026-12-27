@@ -901,8 +901,13 @@ void compareIssuance(const Engine& e, const Vectors& vec, const IssuanceRun& run
                 issued += static_cast<std::uint64_t>(v);
                 Amount held;
                 for (const auto& [a, amount] : e.assets().holders(x)) {
-                    const std::string name = run.names.at(a);
                     require(amount == e.assets().due(x, a), "no transfers: owned = due");
+                    if (a == fedFundAddress()) {  // the simulation leaves the share of 2 and 3 unissued
+                        require(q <= 3, "without a tax the Fed fund gets only the share of 2 and 3");
+                        held = *held.add(amount);
+                        continue;
+                    }
+                    const std::string name = run.names.at(a);
                     lines.push_back(std::to_string(k) + " " + std::to_string(q) + " " + std::to_string(i) + " " + name + " " +
                                     amount.str() + "\n");
                     due[name] += static_cast<std::uint64_t>(amount.raw());
@@ -937,11 +942,62 @@ IssuanceRun namedMiners() {
     return run;
 }
 
+Policy untaxed() {  // the simulation behind the vectors knows no Fed tax
+    Policy p;
+    p.parameters[pid(Param::FedTaxBp)] = 0;
+    return p;
+}
+
+// The same schedule with the 5% Fed tax: of every ring prime the tax comes first, R11 splits the rest, and
+// all of it is due to somebody but for the rounding.
+void taxedIssuance(const Vectors& vec) {
+    IssuanceRun run = namedMiners();
+    Engine e;
+    runSchedule(e, vec, run, 3, static_cast<std::uint64_t>(vec.params.at("blocks")), nullptr, nullptr);
+    std::size_t primes = 0, part_idle = 0;
+    for (const auto& r : vec.rings) {
+        const RingEntry& ring = *e.rings().ring(r.k);
+        require(ring.terms.tax_bp == 500, "the ring opened with the 5% tax");
+        for (std::uint64_t q = 2; q <= ring.frontier.get_ui(); q = nextPrime(q)) {
+            const auto row = e.assets().row(r.k, Integer(q));
+            for (std::uint32_t i = 0; i < row->primes.size(); ++i, ++primes) {
+                const AssetId x{r.k, Integer(q), i};
+                const u128 issued = e.assets().issued(x).raw(), tax = issued * 500 / 10000, rest = issued - tax;
+                const u128 up = rest * 3500 / 10000, fo = rest * 1500 / 10000;
+                const auto s = e.assets().split(x);
+                require(s->common.raw() == (q <= 3 ? tax + up : tax) && s->founder.raw() == fo && s->miner.raw() == rest - up - fo,
+                        "the split of " + x.str());
+                u128 sum = 0;
+                for (const auto& [a, v] : e.assets().dues(x)) sum += v.raw();
+                // Units of q in a ring deposit or the fee pool at the end of the block before earn nothing (R13);
+                // 2 and 3 have no holders. Everything else is due to somebody, but for the rounding.
+                u128 idle = 0;
+                if (q > 3) {
+                    const AssetId below = AssetId::main(Integer(q));
+                    const u128 nominal = e.assets().issued(below).raw();
+                    u128 held = e.assets().ownedAt(below, fedFundAddress(), row->height - 1).raw();
+                    for (const auto& [name, m] : run.miners) held += e.assets().ownedAt(below, m.address, row->height - 1).raw();
+                    require(held <= nominal, "no more held than issued");
+                    idle = up * (nominal - held) / nominal;
+                    part_idle += held < nominal;
+                }
+                require(sum + idle <= issued && sum + idle + 8 >= issued, "all of " + x.str() + " is due: " + Amount::fromRaw(sum).str() +
+                            " + " + Amount::fromRaw(idle).str() + " of " + Amount::fromRaw(issued).str());
+                // The fund holds 5% of every main-chain prime (and the fees), so it also shares the upstream part.
+                require(!(e.assets().due(x, fedFundAddress()).raw() < tax), "the Fed fund gets the tax of " + x.str());
+            }
+        }
+    }
+    require(primes > 100, "ring primes checked");
+    std::cout << "  with the Fed tax: " << primes << " ring primes, 5% first, then 50/35/15; " << part_idle << " over a prime partly held by nobody\n";
+}
+
 void issuanceTests(const Vectors& vec) {
+    taxedIssuance(vec);
     require(vec.params.at("v") == 100000 && vec.params.at("backlog_bp") == 1000 && vec.params.at("upstream_bp") == 3500 &&
                 vec.params.at("founder_bp") == 1500, "simulated with the starting parameters");
     IssuanceRun run = namedMiners();
-    Engine e;
+    Engine e(untaxed());
     double ms = 0;
     std::size_t batches = 0;
     runSchedule(e, vec, run, 3, static_cast<std::uint64_t>(vec.params.at("blocks")), &ms, &batches);
@@ -1045,7 +1101,7 @@ void persistenceTests(const Vectors& vec) {
     std::string error;
     const std::string root = tempDir("rings");
     const std::string dir = root + "/chain";
-    Policy policy;
+    Policy policy = untaxed();
     policy.snapshot_interval = 7;  // snapshots land between ring batches and blocks
     IssuanceRun run = namedMiners();
     const std::uint64_t stop = static_cast<std::uint64_t>(vec.params.at("blocks"));
@@ -2134,7 +2190,7 @@ void accountLienRingTests(const Vectors& vec) {
         return n;
     };
     // 1. A owes E more than it holds, with an account lien, due in two blocks.
-    const Amount big = *held(A).add(Amount(1000000));
+    const Amount big = *held(A).add(Amount(900000));  // less than B gets of one prime (950,000 after the Fed tax)
     const std::uint64_t due = e.height() + 2;
     const NoteTx issue = note(A, NoteKind::Issue, {}, {{due, big}}, E.address, {});
     const Hash256 id = noteId(issue);

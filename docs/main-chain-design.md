@@ -197,7 +197,7 @@ to a policy cap), fee (asset ID, amount), an optional memo (T1-0), nonce (per se
 exactly 1), an optional sender key (D15 registry), and a signature.
 
 - Conservation per asset: inputs = outputs + fee. The fee is set by policy
-  (v1: 1 micro-unit) and paid into the validator fee pool.
+  (v1: 1 micro-unit) and paid into the fee pool (D17).
 - Asset IDs are main-chain primes now, and ring primes later in the same
   format.
 - Transfers are included with the closing prime (D6), in order;
@@ -222,9 +222,9 @@ equal shares, remainder by a fixed deterministic rule. This is checked in
 replay. v1's distribution transactions and ops scripts are no longer
 needed. Participation-weighted shares (as in v1) may be added later.
 
-**Changed (2026-12-12):** fees will go to the Fed fund instead, and validators are paid a salary
-from it for work done (`monetary-layer.md`, "The Fed tax and infrastructure pay"). The fee-pool
-payout above is what is built today.
+**Changed (decided 2026-12-12, built 2026-12-27):** at the end of an epoch the whole fee pool goes to
+the Fed fund instead. Validators receive no fees; they will be paid a salary from the fund for work
+done (`monetary-layer.md`, "The Fed tax and infrastructure pay"; the salary is not built yet).
 
 ### D18. Validator records (2026-11-24)
 

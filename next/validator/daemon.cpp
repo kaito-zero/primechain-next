@@ -1952,16 +1952,18 @@ wire::Account Daemon::accountOf(const Address& address, const std::optional<wire
     a.tip = e.tip();
     a.nonce = e.nonce(address);
     a.key_registered = e.hasKey(address);
-    for (const auto& x : e.assets().heldBy(address)) {  // state store: its holdings, not every asset
-        if (after && !(*after < x)) continue;  // heldBy is in asset order; resume after the cursor
+    // Its holdings in asset order, from the cursor on, and no further than one page.
+    e.assets().scanHeld(address, after, [&](const AssetId& x) {
+        if (after && !(*after < x)) return true;
         const Amount owned = e.assets().owned(x, address);
-        if (owned == Amount{}) continue;
+        if (owned == Amount{}) return true;
         if (a.holdings.size() >= wire::kMaxHoldings) {
             a.truncated = true;
-            break;
+            return false;
         }
         a.holdings.push_back({x.ring, x.q, x.i, owned});
-    }
+        return true;
+    });
     return a;
 }
 

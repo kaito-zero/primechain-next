@@ -42,12 +42,13 @@ bool StatusTracker::advance(const Index& index, std::uint64_t now, std::uint64_t
         const bool synced = t >= run_start && h <= live_from;  // applied by this run's catch-up: its time is the sync's
         const bool recent = t && !synced && t + kDay > now;
         for (const auto& e : events) {
-            // Main-chain issue only: range and prime rewards. Distributions move fees; ring awards are units of
-            // ring assets owed to holders, validators and payees (not miners' main-chain units).
+            // Main-chain issue only: range and prime rewards and the Fed tax on them (issued, but no miner's
+            // earning). Distributions move fees; ring awards are units of ring assets.
             const bool range = e.kind == query::EventKind::RangeReward, prime = e.kind == query::EventKind::PrimeReward;
-            if (!range && !prime) continue;
+            const bool tax = e.kind == query::EventKind::FedTax;
+            if (!range && !prime && !tax) continue;
             issued_ = *issued_.add(e.amount);
-            if (recent) earnings_.push_back(Earning{t, e.address, e.amount, prime, range});
+            if (recent && !tax) earnings_.push_back(Earning{t, e.address, e.amount, prime, range});
         }
         if (recent) block_times_.push_back(t);
         while (block_times_.size() > kMaxBlocks) block_times_.pop_front();

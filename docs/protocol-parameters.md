@@ -54,8 +54,8 @@ so far. The rest is designed or planned.
 | 2 | prime finder's share (composites get the rest) | 50% | D8, engine |
 | 3 | composites per range, at most | 1,024 | D4, engine |
 | 4 | main-chain integer size, at most | 64 bytes | D14, engine |
-| 92 | 💰 **Fed tax**: share of all new money paid to the Fed fund, each main reward (before the split of 2) and each ring issuance (before R11) (decided 2026-12-12) | 5% (decided 2026-12-12); **at most 10%, a hard bound no vote can pass** | monetary-layer, "The Fed tax and infrastructure pay" |
-| 93 | 💰 **Fed fund target**: while the fund holds at least this, the tax of 92 is 0 | the lending core (sized to the banks' liabilities; proposed: a share of total deposits, with a fixed minimum) plus the operating reserve (96) | monetary-layer, "The Fed tax and infrastructure pay" |
+| 92 | 💰 **Fed tax**: share of all new money paid to the Fed fund, each main reward (before the split of 2) and each ring issuance (before R11; a ring keeps the rate it opened with) (decided 2026-12-12, built 2026-12-27: code id 81, in basis points) | 5% (decided 2026-12-12); **at most 10%, a hard bound no vote can pass** | monetary-layer, "The Fed tax and infrastructure pay" |
+| 93 | 💰 **Fed fund target**: while the fund holds at least this, the tax of 92 is 0 (not built; waits for the pay design, 2026-12-27) | the lending core (sized to the banks' liabilities; proposed: a share of total deposits, with a fixed minimum) plus the operating reserve (96) | monetary-layer, "The Fed tax and infrastructure pay" |
 | 94 | 💰 **pay per epoch** for each paid role (validators first; observers and other infrastructure later), paid from the Fed fund's income, never below its floor | to be set; all pay together at most half the fund's income (proposed) | monetary-layer, "The Fed tax and infrastructure pay" |
 | 95 | work needed to be paid (validators: share of the epoch's blocks signed) | to be set | monetary-layer, "The Fed tax and infrastructure pay" |
 | 96 | operating reserve: epochs of pay and dividends the Fed fund keeps on top of the lending core | to be set | monetary-layer, "The Fed tax and infrastructure pay" |
@@ -78,7 +78,7 @@ so far. The rest is designed or planned.
 | 90 | **large exposure to one bank, at most**, as a share of the lending bank's capital (its loans to and notes of that bank, secured or not) | 25% (proposed 2026-12-05; Basel's large-exposure limit) | monetary-layer, "Interbank lending" |
 | 91 | **notice before a bank's deposit rate cut** (blocks): a cut applies at the first 100-block boundary this far away; a rise applies at once | 1,000 (agreed 2026-12-07; built, id 61) | monetary-layer, "Banks, part 2, first batch" |
 | | **Validators and consensus** | | |
-| 10 | epoch length (fee pool payout) | 100 blocks | D17, engine |
+| 10 | epoch length (the fee pool goes to the Fed fund) | 100 blocks | D17, engine |
 | 11 | notice for voted changes | 100 blocks | A3-2, engine |
 | 12 | proposer skipped after missed turns | 3 | A3-3, engine |
 | 13 | round timeout, base and cap | 1 s, 60 s | D11, engine |

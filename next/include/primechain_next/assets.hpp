@@ -16,7 +16,7 @@
 // State store (docs/state-store-design.md): the main-chain primes, the balances (with their R13
 // entries), the payout marks and the pools live in a StateView (memory, or LMDB for a validator), with
 // the balances and pools as append-only Merkle trees; ring records, rows of the open batch and the
-// validator history are small and stay in memory.
+// receivers of the common share are small and stay in memory.
 //
 // Pure state, no signatures, no consensus: the Engine (main chain) and the ring batches (B3.5)
 // drive it. Rows of an in-memory ledger live in memory; a ledger with a RowIndex attached (a
@@ -62,6 +62,7 @@ struct RingTerms {
     // [19] rule A4, backlog: a prime above a main-chain prime mined before the ring opened (its
     // main block below the opening block) issues floor(e * v * backlog_bp / 10,000) (B3.5, proposed).
     u128 backlog_bp{1000};
+    u128 tax_bp{0};             // [92] Fed tax, taken from the issuance before the R11 split; fixed at opening
     bool operator==(const RingTerms&) const = default;
 };
 
@@ -98,7 +99,7 @@ struct AwardSplit {
     Amount issued;                                  // e * v
     Amount miner, founder;
     std::vector<std::pair<AssetId, Amount>> below;  // amount reaching the holders of each prime below
-    Amount validators;                              // the part reaching genesis primes 2 and 3 (D7)
+    Amount common;                                  // the Fed tax, and the part reaching genesis primes 2 and 3 (D7)
 };
 
 enum class SpendRefusal { None, UnknownAsset, Amount, NotEnough, Overflow };
@@ -114,9 +115,10 @@ public:
     bool openRing(std::uint64_t number, const RingTerms& terms, std::uint64_t height, const Address& founder,
                   std::string& error);
     bool setPayee(std::uint64_t ring, std::uint64_t height, const Address& payee, std::string& error);
-    // Validators' payout addresses in force from `height` on (sorted; they receive the part of
-    // rows that reaches 2 and 3, R11). Call at genesis and on every change of the set.
-    void setValidators(std::uint64_t height, std::vector<Address> payouts);
+    // Who receives the common share of the rows from `height` on (sorted; equal parts): the Fed tax and the
+    // part that reaches 2 and 3 (R11). The Engine sets the Fed fund alone, at genesis (2026-12-27; before,
+    // the validators).
+    void setCommon(std::uint64_t height, std::vector<Address> receivers);
     // Record a decided row in main block h (rows of a block are recorded before its transfers).
     // Checks: the ring is open, q is a main-chain prime, no row yet, every prime below exists,
     // e >= 1, h is not before the current block.
@@ -133,7 +135,7 @@ public:
     Amount owned(const AssetId& x, const Address& a) const;
     Amount ownedAt(const AssetId& x, const Address& a, std::uint64_t t) const;
     Amount due(const AssetId& x, const Address& a) const;  // award from the row (0 for main primes)
-    // T1a: every address with a nonzero due(x, a): the row's miner, payee and validators, and the holders
+    // T1a: every address with a nonzero due(x, a): the row's miner, payee and common receivers, and the holders
     // of the primes below at the end of the block before the row (for a follower's index).
     std::map<Address, Amount> dues(const AssetId& x) const;
     Amount pool(const AssetId& x) const;                    // validator fee pool, held by nobody
@@ -141,6 +143,9 @@ public:
     std::map<Address, Amount> holders(const AssetId& x) const;
     std::vector<AssetId> assets() const;            // every asset with a row prime or a balance or a pool (a full scan)
     std::vector<AssetId> heldBy(const Address& a) const;  // assets a has balance entries for (in asset order)
+    // The same one by one, from `from` on, until f returns false: for an address with very many (the Fed
+    // fund holds a little of every prime), so the cost follows what is needed, not what is held.
+    void scanHeld(const Address& a, const std::optional<AssetId>& from, const std::function<bool(const AssetId&)>& f) const;
     std::vector<AssetId> openPools() const;         // assets with a nonzero fee pool (in asset order)
     bool isMainPrime(const Integer& p) const;
     std::optional<Integer> nextMainPrime(const Integer& after) const;  // the smallest chain prime > after
@@ -217,7 +222,7 @@ private:
     void touch(std::uint64_t height);
     i128 netAt(const AssetId& x, const Address& a, std::optional<std::uint64_t> t) const;
     Address payeeAt(const RingRecord& r, std::uint64_t height) const;
-    const std::vector<Address>* validatorsAt(std::uint64_t height) const;
+    const std::vector<Address>* commonAt(std::uint64_t height) const;
     void encodeImpl(Writer& w, bool summary) const;  // summary: rows by count and digest only
 
     std::optional<MainPrime> mainPrime(const Integer& p) const;
@@ -238,13 +243,13 @@ private:
     Hash256 rows_sum_{};                                     // sum of the row hashes mod 2^256
     std::uint64_t rows_height_{0};
     std::uint64_t index_height_{0};                          // rows in index_ count up to this block (flushed)
-    std::vector<std::pair<std::uint64_t, std::vector<Address>>> validators_;
+    std::vector<std::pair<std::uint64_t, std::vector<Address>>> common_;
 
     struct Journal {  // B3.8: what a dry run changed, to undo it
         std::uint64_t height{0}, moved_in{0}, row_count{0}, rows_height{0}, index_height{0};
         Hash256 rows_sum{};
         bool rows_external{false};
-        std::vector<std::pair<std::uint64_t, std::vector<Address>>> validators;  // small: copied
+        std::vector<std::pair<std::uint64_t, std::vector<Address>>> common;  // small: copied
         MapUndo<std::map<std::uint64_t, RingRecord>> rings;
         MapUndo<std::map<std::pair<std::uint64_t, Integer>, Row>> rows;
     };

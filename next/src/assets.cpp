@@ -209,7 +209,7 @@ bool AssetLedger::openRing(std::uint64_t number, const RingTerms& terms, std::ui
     if (number == 0 || rings_.count(number)) { error = "ring number in use"; return false; }
     if (!rings_.empty() && number != rings_.rbegin()->first + 1) { error = "ring numbers follow the order of opening"; return false; }
     if (rings_.empty() && number != 1) { error = "the first ring is number 1"; return false; }
-    if (terms.upstream_bp + terms.founder_bp > kBp || terms.kept_bp > kBp) { error = "ring shares exceed 100%"; return false; }
+    if (terms.upstream_bp + terms.founder_bp > kBp || terms.kept_bp > kBp || terms.tax_bp > kBp) { error = "ring shares exceed 100%"; return false; }
     if (founder.empty()) { error = "ring founder missing"; return false; }
     if (height < height_) { error = "ring: block below the last one applied"; return false; }
     if (journal_) journal_->rings.note(rings_, number);
@@ -231,16 +231,16 @@ bool AssetLedger::setPayee(std::uint64_t ring, std::uint64_t height, const Addre
     return true;
 }
 
-void AssetLedger::setValidators(std::uint64_t height, std::vector<Address> payouts) {
+void AssetLedger::setCommon(std::uint64_t height, std::vector<Address> payouts) {
     std::sort(payouts.begin(), payouts.end());
     touch(height);
-    if (!validators_.empty() && validators_.back().first == height) validators_.back().second = std::move(payouts);
-    else if (validators_.empty() || validators_.back().second != payouts) validators_.emplace_back(height, std::move(payouts));
+    if (!common_.empty() && common_.back().first == height) common_.back().second = std::move(payouts);
+    else if (common_.empty() || common_.back().second != payouts) common_.emplace_back(height, std::move(payouts));
 }
 
-const std::vector<Address>* AssetLedger::validatorsAt(std::uint64_t height) const {
+const std::vector<Address>* AssetLedger::commonAt(std::uint64_t height) const {
     const std::vector<Address>* out = nullptr;
-    for (const auto& [from, set] : validators_) {
+    for (const auto& [from, set] : common_) {
         if (from > height) break;
         out = &set;
     }
@@ -345,7 +345,9 @@ std::optional<AwardSplit> AssetLedger::split(const AssetId& x) const {
     const RingTerms& t = rings_.at(x.ring).terms;
     AwardSplit s;
     s.issued = issued(x);
-    const u128 total = s.issued.raw(), up = total * t.upstream_bp / kBp, fo = total * t.founder_bp / kBp;
+    const u128 tax = s.issued.raw() * t.tax_bp / kBp;  // [92]: first, rounded down; the rest is split by R11
+    const u128 total = s.issued.raw() - tax, up = total * t.upstream_bp / kBp, fo = total * t.founder_bp / kBp;
+    s.common = Amount::fromRaw(tax);
     s.founder = Amount::fromRaw(fo);
     s.miner = Amount::fromRaw(total - up - fo);
     // Depth-first over the primes below (a DAG; the same prime may be reached more than once).
@@ -359,7 +361,7 @@ std::optional<AwardSplit> AssetLedger::split(const AssetId& x) const {
             const AssetId& l = it.below[j];
             const u128 reach = part(it.amount, n, j);
             if (l.isMain()) {
-                if (issued(l) == Amount{}) s.validators = checkedAdd(s.validators, Amount::fromRaw(reach));  // 2 and 3
+                if (issued(l) == Amount{}) s.common = checkedAdd(s.common, Amount::fromRaw(reach));  // 2 and 3
                 else s.below.emplace_back(l, Amount::fromRaw(reach));
                 continue;
             }
@@ -397,10 +399,10 @@ Amount AssetLedger::due(const AssetId& x, const Address& a) const {
         if (amount.raw() > (~static_cast<u128>(0)) / held.raw()) throw std::overflow_error("award overflow");
         out = checkedAdd(out, Amount::fromRaw(amount.raw() * held.raw() / nominal.raw()));
     }
-    if (s->validators != Amount{})
-        if (const auto* vals = validatorsAt(r.height); vals && !vals->empty())
+    if (s->common != Amount{})
+        if (const auto* vals = commonAt(r.height); vals && !vals->empty())
             for (std::size_t j = 0; j < vals->size(); ++j)
-                if ((*vals)[j] == a) out = checkedAdd(out, Amount::fromRaw(part(s->validators.raw(), vals->size(), j)));
+                if ((*vals)[j] == a) out = checkedAdd(out, Amount::fromRaw(part(s->common.raw(), vals->size(), j)));
     return out;
 }
 
@@ -433,7 +435,7 @@ std::map<Address, Amount> AssetLedger::holders(const AssetId& x) const {
     std::set<Address> candidates;
     std::vector<AssetId> todo{x};
     std::set<AssetId> seen;
-    while (!todo.empty()) {  // whoever can own x: its history, its row's miner, payee and validators, holders below
+    while (!todo.empty()) {  // whoever can own x: its history, its row's miner, payee and common receivers, holders below
         const AssetId y = todo.back();
         todo.pop_back();
         if (!seen.insert(y).second) continue;
@@ -442,7 +444,7 @@ std::map<Address, Amount> AssetLedger::holders(const AssetId& x) const {
             const Row r = *row(y.ring, y.q);
             candidates.insert(r.miner);
             candidates.insert(payeeAt(rings_.at(y.ring), r.height));
-            if (const auto* vals = validatorsAt(r.height)) candidates.insert(vals->begin(), vals->end());
+            if (const auto* vals = commonAt(r.height)) candidates.insert(vals->begin(), vals->end());
             for (const auto& [l, amount] : s->below) todo.push_back(l);
         }
     }
@@ -467,7 +469,7 @@ std::map<Address, Amount> AssetLedger::dues(const AssetId& x) const {
             const Row r = *row(y.ring, y.q);
             candidates.insert(r.miner);
             candidates.insert(payeeAt(rings_.at(y.ring), r.height));
-            if (const auto* vals = validatorsAt(r.height)) candidates.insert(vals->begin(), vals->end());
+            if (const auto* vals = commonAt(r.height)) candidates.insert(vals->begin(), vals->end());
             for (const auto& [l, amount] : s->below) todo.push_back(l);
         }
     }
@@ -509,13 +511,16 @@ std::vector<AssetId> AssetLedger::assets() const {
 
 std::vector<AssetId> AssetLedger::heldBy(const Address& a) const {
     std::vector<AssetId> out;
-    const Bytes prefix = addressPrefix(a);
-    state_.scanPrefix(state::Table::Holdings, prefix, [&](const Bytes& k, const Bytes&) {
-        std::size_t at = prefix.size();
-        out.push_back(assetFromKey(k, at));
-        return true;
-    });
+    scanHeld(a, std::nullopt, [&](const AssetId& x) { return out.push_back(x), true; });
     return out;
+}
+
+void AssetLedger::scanHeld(const Address& a, const std::optional<AssetId>& from, const std::function<bool(const AssetId&)>& f) const {
+    const Bytes prefix = addressPrefix(a);
+    state_.scan(state::Table::Holdings, from ? holdingKey(a, *from) : prefix, prefix, [&](const Bytes& k, const Bytes&) {
+        std::size_t at = prefix.size();
+        return f(assetFromKey(k, at));
+    });
 }
 
 std::vector<AssetId> AssetLedger::openPools() const {
@@ -984,7 +989,7 @@ void AssetLedger::beginJournal() {
     j.index_height = index_height_;
     j.rows_sum = rows_sum_;
     j.rows_external = rows_external_;
-    j.validators = validators_;
+    j.common = common_;
     j.rings.begin();
     j.rows.begin();
     state_.push();  // the store's part: a layer, discarded by rollbackJournal()
@@ -1000,7 +1005,7 @@ void AssetLedger::rollbackJournal() {
     index_height_ = j.index_height;
     rows_sum_ = j.rows_sum;
     rows_external_ = j.rows_external;
-    validators_ = std::move(j.validators);
+    common_ = std::move(j.common);
     j.rings.rollback(rings_);
     j.rows.rollback(rows_);
     state_.pop();
@@ -1033,6 +1038,7 @@ void AssetLedger::encodeImpl(Writer& w, bool summary) const {
         w.amount(Amount::fromRaw(r.terms.founder_bp));
         w.amount(Amount::fromRaw(r.terms.kept_bp));
         w.amount(Amount::fromRaw(r.terms.backlog_bp));
+        w.amount(Amount::fromRaw(r.terms.tax_bp));
         w.varint(r.opened);
         w.varint(r.payees.size());
         for (const auto& [from, a] : r.payees) {
@@ -1053,8 +1059,8 @@ void AssetLedger::encodeImpl(Writer& w, bool summary) const {
         w.varint(rows_.size());
         for (const auto& [key, r] : rows_) writeRow(w, r);
     }
-    w.varint(validators_.size());
-    for (const auto& [from, set] : validators_) {
+    w.varint(common_.size());
+    for (const auto& [from, set] : common_) {
         w.varint(from);
         w.varint(set.size());
         for (const auto& a : set) w.text(a);
@@ -1077,13 +1083,13 @@ bool AssetLedger::decode(Reader& r, std::size_t max_text, std::string& error) {
     if (!r.varint(count) || count > kMaxCount) return fail("bad rings");
     for (std::uint64_t k = 0; k < count; ++k) {
         RingRecord rec;
-        Amount v, up, fo, kept, backlog;
+        Amount v, up, fo, kept, backlog, tax;
         std::uint64_t payees = 0;
         if (!r.varint(rec.number) || !r.amount(v) || !r.amount(up) || !r.amount(fo) || !r.amount(kept) ||
-            !r.amount(backlog) || !r.varint(rec.opened) || !r.varint(payees) || payees == 0 || payees > kMaxCount)
+            !r.amount(backlog) || !r.amount(tax) || !r.varint(rec.opened) || !r.varint(payees) || payees == 0 || payees > kMaxCount)
             return fail("bad ring");
-        rec.terms = {v.raw(), up.raw(), fo.raw(), kept.raw(), backlog.raw()};
-        if (up.raw() + fo.raw() > kBp || kept.raw() > kBp || backlog.raw() > kBp) return fail("bad ring terms");
+        rec.terms = {v.raw(), up.raw(), fo.raw(), kept.raw(), backlog.raw(), tax.raw()};
+        if (up.raw() + fo.raw() > kBp || kept.raw() > kBp || backlog.raw() > kBp || tax.raw() > kBp) return fail("bad ring terms");
         for (std::uint64_t j = 0; j < payees; ++j) {
             std::uint64_t from = 0;
             Address a;
@@ -1123,13 +1129,13 @@ bool AssetLedger::decode(Reader& r, std::size_t max_text, std::string& error) {
     }
     if (!out.rows_external_ && (sum != out.rows_sum_ || latest != out.rows_height_)) return fail("rows digest mismatch");
     out.index_height_ = out.rows_external_ ? out.rows_height_ : 0;
-    if (!r.varint(count) || count > kMaxCount) return fail("bad validator history");
+    if (!r.varint(count) || count > kMaxCount) return fail("bad common receivers");
     for (std::uint64_t k = 0; k < count; ++k) {
         std::uint64_t from = 0, n = 0;
-        if (!r.varint(from) || !r.varint(n) || n > kMaxCount) return fail("bad validator entry");
+        if (!r.varint(from) || !r.varint(n) || n > kMaxCount) return fail("bad common entry");
         std::vector<Address> set(n);
-        for (auto& a : set) if (!r.text(a, max_text)) return fail("bad validator address");
-        out.validators_.emplace_back(from, std::move(set));
+        for (auto& a : set) if (!r.text(a, max_text)) return fail("bad common address");
+        out.common_.emplace_back(from, std::move(set));
     }
     out.state_ = std::move(state_);
     *this = std::move(out);

@@ -402,8 +402,8 @@ void engineTests() {
     }
     closeWith(e, F);
     require(e.balance(X.address, 1013) == Amount(0), "loser X gets nothing");
-    require(e.balance(Y.address, 1013) == Amount(499998), "Y gets the whole composite share (3 x 166,666)");
-    require(e.balance(F.address, 1013) == Amount(500002), "the finder gets its half plus the remainder 2");
+    require(e.balance(Y.address, 1013) == Amount(474999), "Y gets the whole composite share (3 x 158,333; the Fed tax of 5% came first)");
+    require(e.balance(F.address, 1013) == Amount(475001), "the finder gets its half plus the remainder 1");
 
     // D4 tail and D8 rewards: gap 1130-1150, prime 1151.
     mineTo(e, 1129, miners);
@@ -417,11 +417,12 @@ void engineTests() {
                 tail->divisors.size() == 10, "Z's tail 1141-1150 accepted");
     require(e.pendingCount() == 0, "W (end 1145) became stale");
     closeWith(e, F);
-    require(e.balance(Y.address, 1151) == Amount(261899), "D8: Y 11 composites -> 261,899");
-    require(e.balance(Z.address, 1151) == Amount(238090), "D8: Z 10 composites -> 238,090");
-    require(e.balance(F.address, 1151) == Amount(500011), "D8: prime finder 500,011");
-    require(*e.balance(Y.address, 1151).add(e.balance(Z.address, 1151))->add(e.balance(F.address, 1151)) == Amount(1000000),
-            "D8: the whole reward is paid, nothing else issued");
+    require(e.balance(Y.address, 1151) == Amount(248809), "D8: Y 11 composites -> 248,809");
+    require(e.balance(Z.address, 1151) == Amount(226190), "D8: Z 10 composites -> 226,190");
+    require(e.balance(F.address, 1151) == Amount(475001), "D8: prime finder 475,001");
+    require(*e.balance(Y.address, 1151).add(e.balance(Z.address, 1151))->add(e.balance(F.address, 1151)) == Amount(950000) &&
+                e.balance(fedFundAddress(), 1151) == Amount(50000),
+            "D8: the whole reward is paid (5% of it the Fed tax), nothing else issued");
     require(e.balance(W.address, 1151) == Amount(0), "stale W gets nothing");
 
     // Tie: same end, earliest arrival wins (gap {1152}, prime 1153).
@@ -584,7 +585,7 @@ void transferTests() {
     require(b.header.transactions_root == merkleRoot({encode(bulk)}), "transactions_root over the transfer");
     for (const auto& r : receivers) require(e.balance(r.address, asset) == Amount(10), "each output credited");
     require(e.balance(A.address, asset) == *before.sub(Amount(51)), "sender debited inputs");
-    require(e.feePoolBalance(asset) == *fee_pool_before.add(Amount(1)), "fee reaches the validator fee pool");
+    require(e.feePoolBalance(asset) == *fee_pool_before.add(Amount(1)), "fee reaches the fee pool");
     require(e.nonce(A.address) == 1, "nonce advanced");
     // B3.3: balances live in the asset ledger, as (0, p, 0) with a history (b3-plan item 5).
     require(e.assets().owned(AssetId::main(asset), A.address) == e.balance(A.address, asset) &&
@@ -706,12 +707,18 @@ void distributionTests() {
         if (!blk.prime) continue;
         const Integer& p = blk.prime->prime;
         for (const auto& payout : order) require(e.balance(payout, p) == Amount{}, "no validator share of the reward");
+        // The Fed tax (parameter 92, 5%): 50,000 of the prime's 1,000,000 to the Fed fund, the rest to the miners.
+        Amount all = e.balance(fedFundAddress(), p);
+        require(all == Amount(50000), "the Fed fund gets 5% of every main reward");
+        for (const auto& m : miners) all = *all.add(e.balance(m.address, p));
+        require(all == Amount(1000000) && e.assets().issued(AssetId::main(p)) == Amount(1000000), "the tax is part of the issue, not on top");
     }
-    // Fees are distributed too: a fee of 7 in one asset during epoch 2 -> 3, 2, 2.
+    // Fees go to the Fed fund at the end of an epoch (one purse, 2026-12-27), not to the validators.
     const Miner& A = miners[0];
     const Integer asset = assetWith(e, A, 100);
     std::vector<Amount> before;
     for (const auto& a : order) before.push_back(e.balance(a, asset));
+    const Amount fund_before = e.balance(fedFundAddress(), asset);
     std::string error;
     require(e.submitTransfer(makeTransfer(e, A, {{asset, Amount(17)}}, {{asset, Amount(10), miners[1].address}}, asset, 7, 1), error),
             "fee transfer: " + error);
@@ -720,7 +727,8 @@ void distributionTests() {
     while (e.height() < 20) mineOne(e, miners);
     require(e.feePoolBalance(asset) == Amount{}, "fee pool emptied");
     for (std::size_t k = 0; k < order.size(); ++k)
-        require(e.balance(order[k], asset) == *before[k].add(Amount(k == 0 ? 3 : 2)), "fee shares 3, 2, 2");
+        require(e.balance(order[k], asset) == before[k], "validators receive no fees");
+    require(e.balance(fedFundAddress(), asset) == *fund_before.add(Amount(7)), "the fee of 7 reached the Fed fund");
     auto replayed = Engine::replay(policy, genesis, e.blocks(), error);
     require(replayed && replayed->stateRoot() == e.stateRoot(), "replay with distributions: " + error);
     require(!Engine::replay(policy, Genesis{}, e.blocks(), error), "replay under a different validator set fails");
@@ -1279,20 +1287,20 @@ void parameterTests() {
             v[pid(Param::RingBatchBytes)] = v[pid(Param::CertificateBytes)] + 512;
             require(checkParameters(v).empty(), "batch limit = certificate limit + 512 accepted");
         }
-        {  // Bank drill fix 2: a minimum in P must be reachable with 0.5 P holdings within its asset limit.
+        {  // Bank drill fix 2: a minimum in P must be reachable with 0.45 P holdings within its asset limit.
             ParameterValues v = defaultParameters();
-            v[pid(Param::FxMinSample)] = 32000000;
-            v[pid(Param::MinFedLoan)] = 32000000;
-            v[pid(Param::RingDeposit)] = 500000 - v[pid(Param::MinFee)];
-            require(checkParameters(v).empty(), "minimums at 64 x 0.5 P (one asset for the ring deposit and fee) accepted");
-            v[pid(Param::FxMinSample)] = 32000001;
-            require(checkParameters(v).find("parameter 88") != std::string::npos, "[88] above 32 P refused");
-            v[pid(Param::FxMinSample)] = 32000000;
-            v[pid(Param::MinFedLoan)] = 32000001;
-            require(checkParameters(v).find("parameter 49") != std::string::npos, "smallest Fed loan above 32 P refused");
-            v[pid(Param::MinFedLoan)] = 32000000;
+            v[pid(Param::FxMinSample)] = 28800000;
+            v[pid(Param::MinFedLoan)] = 28800000;
+            v[pid(Param::RingDeposit)] = 450000 - v[pid(Param::MinFee)];
+            require(checkParameters(v).empty(), "minimums at 64 x 0.45 P (one asset for the ring deposit and fee) accepted");
+            v[pid(Param::FxMinSample)] = 28800001;
+            require(checkParameters(v).find("parameter 88") != std::string::npos, "[88] above 28.8 P refused");
+            v[pid(Param::FxMinSample)] = 28800000;
+            v[pid(Param::MinFedLoan)] = 28800001;
+            require(checkParameters(v).find("parameter 49") != std::string::npos, "smallest Fed loan above 28.8 P refused");
+            v[pid(Param::MinFedLoan)] = 28800000;
             v[pid(Param::MinFee)] += 1;
-            require(checkParameters(v).find("ring deposit") != std::string::npos, "ring deposit plus fee above 0.5 P refused");
+            require(checkParameters(v).find("ring deposit") != std::string::npos, "ring deposit plus fee above 0.45 P refused");
         }
         Policy bad;
         bad.parameters[pid(Param::MaxRangeComposites)] = 1025;
@@ -1437,8 +1445,8 @@ void parameterTests() {
             const Block b = mineBlock(e, R, F);
             const Integer q = b.header.prime;
             const std::uint64_t count = Integer(q - b.ranges.front().accepted_start).get_ui();
-            const std::uint64_t comp = 500000 / count;
-            require(e.balance(F.address, q) == Amount(500000 + 500000 % count) &&
+            const std::uint64_t comp = 475000 / count;  // half of what the 5% tax leaves
+            require(e.balance(F.address, q) == Amount(475000 + 475000 % count) && e.balance(fedFundAddress(), q) == Amount(50000) &&
                         e.balance(R.address, q) == Amount(comp * count),
                     "old reward and split before H");
         }
@@ -1447,8 +1455,8 @@ void parameterTests() {
         require(b.header.height == H, "block H");
         const Integer q = b.header.prime;
         const std::uint64_t count = Integer(q - b.ranges.front().accepted_start).get_ui();
-        const std::uint64_t comp_total = 2000000ull * 3000 / 10000, comp = comp_total / count;
-        require(e.balance(F.address, q) == Amount(2000000 - comp_total + comp_total % count) &&
+        const std::uint64_t comp_total = 1900000ull * 3000 / 10000, comp = comp_total / count;
+        require(e.balance(fedFundAddress(), q) == Amount(100000) && e.balance(F.address, q) == Amount(1900000 - comp_total + comp_total % count) &&
                     e.balance(R.address, q) == Amount(comp * count),
                 "new reward and split from H");
         require(e.minFee() == 5, "new fee after H");
@@ -1466,6 +1474,36 @@ void parameterTests() {
         require(paid_at >= H, "new epoch length used only from H");
         auto replayed = Engine::replay(policy, genesis, e.blocks(), error);
         require(replayed && replayed->stateRoot() == e.stateRoot() && replayed->parameters() == e.parameters(), "replay: " + error);
+    }
+
+    // 4a. The Fed tax (parameter 92 in the documents): at most 10%, whatever the vote; a vote moves it for the
+    //     blocks from H on; a ring takes the rate of its opening block; at 0 the fund gets nothing.
+    {
+        Engine e(policy, genesis);
+        mineTo(e, 100, {R, F});
+        ParameterValues high = defaultParameters();
+        high[pid(Param::FedTaxBp)] = 1001;
+        require(high.at(pid(Param::FedTaxBp)) == 1001 && !checkParameters(high).empty(), "a genesis table above 10% is refused");
+        require(!vote(e, proposal(e, {{pid(Param::FedTaxBp), 500, 1001}}), {0}), "a vote above 10% is refused");
+        std::uint64_t rate = 500;
+        for (const std::uint64_t next : {1000ull, 333ull, 0ull}) {
+            require(vote(e, proposal(e, {{pid(Param::FedTaxBp), rate, next}}), {0, 1}), "tax vote");
+            mineBlock(e, R, F);
+            const std::uint64_t H = e.height() + policy.governance_notice;
+            while (e.height() < H) {
+                const Block b = mineBlock(e, R, F);
+                const Integer q = b.header.prime;
+                const std::uint64_t tax = 1000000ull * (e.height() < H ? rate : next) / 10000, mined = 1000000 - tax;
+                const std::uint64_t count = Integer(q - b.ranges.front().accepted_start).get_ui(), comp = (mined / 2) / count;
+                require(e.balance(fedFundAddress(), q) == Amount(tax) && e.balance(R.address, q) == Amount(comp * count) &&
+                            e.balance(F.address, q) == Amount(mined - comp * count),
+                        "the tax first, then half and half, exactly from H");
+            }
+            require(e.ringTermsAt(H - 1).tax_bp == rate && e.ringTermsAt(H).tax_bp == next, "a ring takes the rate of its opening block");
+            rate = next;
+        }
+        auto replayed = Engine::replay(policy, genesis, e.blocks(), error);
+        require(replayed && replayed->stateRoot() == e.stateRoot(), "replay across tax votes: " + error);
     }
 
     // 4b. T1-0: parameter 80 voted down (64 -> 8). Before H a 64-byte memo passes and is included; at H
@@ -2098,6 +2136,7 @@ void banksTests() {
     Policy policy;
     policy.epoch_length = 1000;  // no distribution during these checks
     policy.snapshot_interval = 4;
+    policy.parameters[pid(Param::FedTaxBp)] = 0;  // the Fed fund's money is counted to the unit here
     policy.parameters[pid(Param::BankMinCapital)] = 3000;  // 3,000u for the test
     policy.parameters[pid(Param::BankWaiting)] = 3;
     policy.parameters[pid(Param::RedeemDeadline)] = 2;
@@ -3330,6 +3369,7 @@ void banksRealTests() {
     policy.report_changes = true;  // history labels
     g_causes.clear();
     policy.epoch_length = 1000;
+    policy.parameters[pid(Param::FedTaxBp)] = 0;  // the Fed fund's money is counted to the unit here
     policy.parameters[pid(Param::BankWaiting)] = 2;
     policy.parameters[pid(Param::FxDeadline)] = 4;
     policy.parameters[pid(Param::FxDisputeWindow)] = 4;
@@ -3619,6 +3659,7 @@ void puzzleTests() {
     g_causes.clear();
     policy.governance_notice = 3;
     policy.epoch_length = 1000;
+    policy.parameters[pid(Param::FedTaxBp)] = 0;  // the Fed fund's money is counted to the unit here
     policy.snapshot_interval = 5;
     const Val val = newVal(policy.network_id);
     Genesis genesis;
@@ -4420,6 +4461,7 @@ void cashTests(const std::string& vectors) {
     policy.governance_notice = 3;
     policy.epoch_length = 100000;
     policy.snapshot_interval = 5;
+    policy.parameters[pid(Param::FedTaxBp)] = 0;  // the Fed fund's money is counted to the unit here
     policy.parameters[pid(Param::BankMinCapital)] = 3000;
     policy.parameters[pid(Param::BankWaiting)] = 1;
     policy.parameters[pid(Param::CashKindLimit)] = 3000;   // three notes of 1,000

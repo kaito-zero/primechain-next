@@ -113,9 +113,10 @@ is due from a new prime X can be computed and need not be written**:
   them, so histories grow with payouts that matter, not with transfers.
 - issued(L) is the nominal amount, so rounding remainders and units held by nobody
   are never issued (R13).
-- **Genesis primes 2 and 3:** their share goes to the validators active at h, equally,
-  remainder to the first by payout address. This replaces the epoch distribution for
-  these rows (R11, D17).
+- **Genesis primes 2 and 3:** their share goes to the Fed fund (2026-12-27; before, to the
+  validators active at h).
+- **The Fed tax** (parameter 92, fixed in the ring's terms when it opens) is taken from issued(X)
+  first, rounded down, and goes to the Fed fund; the shares above apply to the rest.
 - Main-chain primes keep explicit balances.
 
 Tested (`experiments/nested_rings/lookup.py`): an abstract three-level tower with
@@ -166,7 +167,7 @@ size of √q. Average about half. From 10⁵ on only R was computed (PARI, GRH-b
 3. R7: one signed message may carry up to 64* complete segments (**agreed**).
 4. Certificates: asset name (ring number, q, i); a unit for D > 0; at most 256 KB*
    (**agreed**).
-5. R11/D17: the validators' share from 2 and 3 goes to those active at h (**agreed**).
+5. R11/D17: the validators' share from 2 and 3 goes to those active at h (**agreed**; since 2026-12-27 to the Fed fund).
 
 ## Open
 

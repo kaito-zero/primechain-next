@@ -21,7 +21,7 @@ enum class Param : std::uint32_t {
     MaxIntegerBytes = 4,        // [4] main-chain integer size (D14)
     MinFee = 5,                 // [5] minimum transfer fee (D16)
     MaxOutputs = 6,             // [6] outputs per transfer (D16)
-    EpochLength = 7,            // [10] fee pool payout every N blocks (D17)
+    EpochLength = 7,            // [10] fee pool payout to the Fed fund every N blocks (D17)
     GovernanceNotice = 8,       // [11] blocks between quorum and effect (A3-2)
     ProposerSkipAfter = 9,      // [12] missed proposer turns before a skip (A3-3)
     TimeoutBaseMs = 10,         // [13] round timeout base (D11)
@@ -103,6 +103,8 @@ enum class Param : std::uint32_t {
     CashRedeemWindow = 78,         // blocks in one window of the redemption speed limit
     CashRedeemShareBp = 79,        // redemptions per kind in one window, at most, basis points of its notes outstanding
     CashRedeemMin = 80,            // redemptions per kind in one window allowed whatever the share gives
+    // The Fed tax (monetary-layer.md, "The Fed tax and infrastructure pay"; built 2026-12-27)
+    FedTaxBp = 81,                 // [92] share of all new money paid to the Fed fund; 10% is a hard bound (rule 5)
 };
 
 // A3.2 N2: room kept in a validator message ([72]) for a proposal's or decision's own fields around

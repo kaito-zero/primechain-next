@@ -43,11 +43,12 @@ void writeTerms(Writer& w, const RingTerms& t) {
     w.amount(Amount::fromRaw(t.founder_bp));
     w.amount(Amount::fromRaw(t.kept_bp));
     w.amount(Amount::fromRaw(t.backlog_bp));
+    w.amount(Amount::fromRaw(t.tax_bp));
 }
 bool readTerms(Reader& r, RingTerms& t) {
-    Amount a, b, c, d, e;
-    if (!r.amount(a) || !r.amount(b) || !r.amount(c) || !r.amount(d) || !r.amount(e)) return false;
-    t = {a.raw(), b.raw(), c.raw(), d.raw(), e.raw()};
+    Amount a, b, c, d, e, f;
+    if (!r.amount(a) || !r.amount(b) || !r.amount(c) || !r.amount(d) || !r.amount(e) || !r.amount(f)) return false;
+    t = {a.raw(), b.raw(), c.raw(), d.raw(), e.raw(), f.raw()};
     return true;
 }
 

@@ -80,7 +80,7 @@ struct Node {
 
     explicit Node(const Rings& rings) {
         std::string error;
-        ledger.setValidators(0, kVals);
+        ledger.setCommon(0, kVals);
         for (const auto& [k, r] : rings) require(ledger.openRing(k, termsOf(r), 0, founder(k), error), "open ring: " + error);
         require(ledger.addMainPrime(Integer(2), 1, Amount{}, error) && ledger.addMainPrime(Integer(3), 2, Amount{}, error), error);
     }
@@ -529,7 +529,7 @@ void unitTests() {
     // One quadratic ring, the validators, main primes 5..19 recorded in blocks 3..8.
     auto fresh = [&]() {
         AssetLedger l;
-        l.setValidators(0, {"v2", "v1", "v3"});  // sorted inside
+        l.setCommon(0, {"v2", "v1", "v3"});  // sorted inside
         require(l.openRing(1, RingTerms{}, 0, "F", error), error);
         require(l.addMainPrime(I(2), 1, Amount{}, error) && l.addMainPrime(I(3), 2, Amount{}, error), error);
         std::uint64_t b = 3;
@@ -622,10 +622,41 @@ void unitTests() {
         const AssetId y{1, I(2), 0};
         require(l.due(y, "v1") == Amount(23334) && l.due(y, "v2") == Amount(23333) && l.due(y, "v3") == Amount(23333),
                 "validators share 70,000 equally, remainder to the first by payout address");
-        l.setValidators(10, {"w"});
+        l.setCommon(10, {"w"});
         require(l.recordRow(quad(1, 3, 10, "D", 2), error), error);
         require(l.due(AssetId{1, I(3), 0}, "w") == Amount(35000) && l.due(AssetId{1, I(3), 0}, "v1") == Amount{}, "the set active at h");
         require(l.due(y, "v1") == Amount(23334), "earlier rows keep the set of their own block");
+    }
+    // The Fed tax: first, rounded down; R11 splits the rest; the part reaching 2 and 3 goes to the same purse.
+    {
+        AssetLedger l = fresh();
+        l.setCommon(8, {"fund"});
+        RingTerms t{100000, 3500, 1500, 5000, 10000, 500};
+        require(l.openRing(2, t, 8, "G", error), error);
+        require(l.recordRow(quad(2, 13, 9, "D", 1), error) && l.recordRow(quad(2, 3, 9, "D", 2), error), error);
+        const AssetId x{2, I(13), 0}, y{2, I(3), 1};
+        require(l.issued(x) == Amount(200000) && l.due(x, "fund") == Amount(10000) && l.due(x, "zed") == Amount(66500) &&
+                    l.due(x, "G") == Amount(28500) && l.due(x, "D") == Amount(95000),
+                "200,000: 10,000 tax, then 35 / 15 / 50 of 190,000");
+        require(l.due(y, "fund") == Amount(5000 + 33250) && l.due(y, "G") == Amount(14250) && l.due(y, "D") == Amount(47500),
+                "over 3: the tax and the upstream share, in one purse");
+        Amount sum;
+        for (const auto& [a, v] : l.dues(x)) sum = *sum.add(v);
+        require(sum == Amount(200000) && l.holders(x).count("fund") == 1, "nothing on top, and the fund is among the holders");
+        Writer w;
+        l.encode(w);
+        Reader r(w.data(), 64);
+        AssetLedger back;
+        require(back.decode(r, 256, error) && back.ring(2)->terms == t, "the ring's tax survives a restart: " + error);
+        t.tax_bp = 10001;
+        require(!l.openRing(3, t, 9, "G", error), "a tax above 100% is refused");
+    }
+    // scanHeld: in asset order, from an asset on, and it stops when told.
+    {
+        AssetLedger l = fresh();
+        std::vector<AssetId> seen;
+        l.scanHeld("zed", AssetId::main(I(11)), [&](const AssetId& x) { return seen.push_back(x), seen.size() < 2; });
+        require(seen == std::vector<AssetId>{AssetId::main(I(11)), AssetId::main(I(13))} && l.heldBy("zed").size() == 6, "from 11, two only");
     }
     // Payee changes (R6): the payee at h gets the founder share.
     {

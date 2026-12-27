@@ -63,10 +63,11 @@ enum class EventKind : std::uint8_t {
     Distribution = 6,
     RingDeposit = 7,
     RingRefund = 8,
-    RingAward = 9
+    RingAward = 9,
+    FedTax = 10
 };
 const char* eventKindName(EventKind kind);  // "sent", "received", "fee", "range-reward", ...
-bool isReward(EventKind kind);              // range-reward, prime-reward, distribution, ring-award
+bool isReward(EventKind kind);              // range-reward, prime-reward, distribution, ring-award, fed-tax
 enum class RefKind : std::uint8_t { None = 0, Item = 1, Range = 2, Prime = 3 };
 struct Event {
     std::uint64_t height{0};

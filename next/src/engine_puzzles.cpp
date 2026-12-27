@@ -154,7 +154,7 @@ void Engine::fundPuzzles() {
     for (auto it = puzzles_.begin(); it != puzzles_.end();) {
         Puzzle& z = it->second;
         if (z.status != Puzzle::Status::Opening) { ++it; continue; }
-        if (mainHeld(fedFundAddress()) < z.spec.prize) {
+        if (!mainHolds(fedFundAddress(), z.spec.prize)) {
             it = puzzles_.erase(it);  // never opened: nothing moved
             continue;
         }

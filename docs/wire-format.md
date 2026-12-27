@@ -290,7 +290,7 @@ QUERY_ANSWER (63) is the request's type (one byte), then:
 | 62 | STATUS body (bytes), index height, index bytes, memory bytes, stopped (text, ≤ 256 bytes) |
 
 An **event** is: height, address, asset (ring, q, index), sign (0/1), amount, kind (1 sent, 2 received,
-3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award),
+3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award, 10 fed-tax),
 cause (one byte, a `MoneyCause` code; 0 none; any other value is refused; 2026-12-26), reference kind (0 none, 1 item, 2 range, 3 prime), then the item hash, the range's start and end, or the
 prime. A **block summary** is: height, hash, local time (unix seconds the follower applied it, by its own clock: local and approximate, not chain data; 0 unknown), prime,
 provider, counts of ranges, transfers, governance items, ring commits, ring payees, ring reveals, ring

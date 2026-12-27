@@ -566,13 +566,14 @@ for ring outcomes:
 
 | Kind | Where | Reference |
 |---|---|---|
-| `ring-award` | each new ring prime of a row, to each address with a due (`AssetLedger::dues`: miner, payee, validators, holders below; R11, R13) | none (the asset is the ring prime) |
+| `ring-award` | each new ring prime of a row, to each address with a due (`AssetLedger::dues`: miner, payee, holders below, and the Fed fund for the tax and the share of 2 and 3; R11, R13) | none (the asset is the ring prime) |
 | `ring-refund` | a valid reveal returns the deposit | the reveal (sha3 of its encoding) |
 | `sent`, `received` | one each per output of a transfer | the transfer |
 | `fee` | a transfer's fee, and a ring commit's fee (MinFee), on the sender | the transfer or commit |
 | `ring-deposit` | a ring commit's deposit | the commit |
 | `range-reward`, `prime-reward` | D8 | the accepted range `[start, end]`, the prime |
-| `distribution` | D17, per validator payout (`AssetLedger::poolPayouts`, what `distributePool` then pays) | none |
+| `distribution` | D17, per asset of the fee pool, to the Fed fund (`AssetLedger::poolPayouts`, what `distributePool` then pays) | none |
+| `fed-tax` | the Fed tax (parameter 92) on a main reward, to the Fed fund | none (the asset is the prime) |
 
 **Causes (history labels, 2026-12-26).** Each change also carries a cause: what moved it, beyond the kind.
 None for plain transfers and rewards. Otherwise one of: bank transactions by their kind (`bank-found`,
@@ -604,7 +605,7 @@ that finds files of another version builds the index again from its store when i
 |---|---|---|---|
 | `blocks.ix` | `PCNXIXBL` | height, from 1 (the genesis seeds included) | height, block hash, time (always 0 here), closing prime, provider (empty for the seeds), counts of ranges, transfers, governance items, ring commits, ring payees, ring reveals and ring blocks, the range span (flag, start, end), then the `[start, end)` offsets of the height's frames in `txs.ix`, `events.ix` and `ranges.ix` |
 | `txs.ix` | `PCNXIXTX` | included item: transfers, governance items, ring commits, ring payees, notes, bank transactions, puzzle transactions, cash transactions (block order), then the reveals of the height's ring batch | item hash (sha3 of its canonical encoding, as SUBMISSION_RESULT names it), height, kind (1 transfer, 2 governance, 3 ring commit, 4 ring payee, 5 ring reveal, 6 note, 7 bank, 8 puzzle, 9 cash), position in its list; refused items also carry the follower's reason |
-| `events.ix` | `PCNXIXEV` | balance change | height, address, asset (ring, q, index), sign and amount, kind (1 sent, 2 received, 3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award), cause (a `MoneyCause` code, 0 none), reference (0 none, 1 item hash, 2 range start and end, 3 prime) |
+| `events.ix` | `PCNXIXEV` | balance change | height, address, asset (ring, q, index), sign and amount, kind (1 sent, 2 received, 3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award, 10 fed-tax), cause (a `MoneyCause` code, 0 none), reference (0 none, 1 item hash, 2 range start and end, 3 prime) |
 | `ranges.ix` | `PCNXIXRG` | accepted range | accepted start, end, height, provider |
 | `times.ix` | `PCNXIXTM` | (not derived) 16-byte records at 16 + 16 (h − 1): the unix time at which this follower applied height h, and the first 8 bytes of SHA3-256(magic ‖ h ‖ time); zero: unknown |
 
@@ -658,7 +659,7 @@ request that cannot be answered gets QUERY_REFUSED with the reason.
 | ITEM (hash) | kind, height, position, the item's canonical encoding, a transfer's memo, and the events it caused; a pending transfer is unknown here |
 | BLOCK (height or hash, full) | the summary (with its local time), and with `full` the stored block and ring batch |
 | LATEST (count) | the last N summaries, newest first |
-| REWARDS (address, from local time, to local time) | range-reward, prime-reward, distribution and ring-award totals per local day (unix day of the follower's apply time: approximate) and kind, and per kind; amounts summed over assets (each main-chain prime is its own asset) |
+| REWARDS (address, from local time, to local time) | range-reward, prime-reward, distribution, ring-award and fed-tax totals per local day (unix day of the follower's apply time: approximate) and kind, and per kind; amounts summed over assets (each main-chain prime is its own asset) |
 | POOL | the fee pool per asset, the epoch length in force, the last height that ended an epoch with its distribution events, the next one |
 | FACTOR (n) | the factorization of n from chain records: the recorded divisor chain (n, d, height of the range), then the primes with exponents; refused below 2 and above the closing prime of the last indexed block |
 | PRATT (p) | the full Pratt certificate of p from chain records: per prime, the witness from its block (2 is the base, 3 takes 2, the genesis seeds, D7) and the factorization of p − 1, recursively; **checked (`query::verifyPratt`) before it is sent**; refused for a composite |

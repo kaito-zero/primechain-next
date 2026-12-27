@@ -75,7 +75,7 @@ void writeLine(Writer& w, const RewardLine& l) {
 
 bool readKind(Reader& r, EventKind& k) {
     std::uint8_t b = 0;
-    if (!r.u8(b) || b < 1 || b > 9) return false;
+    if (!r.u8(b) || b < 1 || b > 10) return false;
     k = static_cast<EventKind>(b);
     return true;
 }
@@ -695,13 +695,14 @@ const char* eventKindName(EventKind kind) {
     case EventKind::RingDeposit: return "ring-deposit";
     case EventKind::RingRefund: return "ring-refund";
     case EventKind::RingAward: return "ring-award";
+    case EventKind::FedTax: return "fed-tax";
     }
     return "?";
 }
 
 bool isReward(EventKind kind) {
     return kind == EventKind::RangeReward || kind == EventKind::PrimeReward || kind == EventKind::Distribution ||
-           kind == EventKind::RingAward;
+           kind == EventKind::RingAward || kind == EventKind::FedTax;
 }
 
 const char* itemKindName(ItemKind kind) {

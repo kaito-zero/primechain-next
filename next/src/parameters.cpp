@@ -127,6 +127,7 @@ const std::vector<ParamSpec> kSpecs = {
     {Param::CashRedeemWindow, "cash redemption window (blocks)", 1, 10000000, 1000},
     {Param::CashRedeemShareBp, "cash redemptions per window, share of notes (bp)", 0, 10000, 500},
     {Param::CashRedeemMin, "cash redemptions per window, at least", 0, 1000000, 4},
+    {Param::FedTaxBp, "Fed tax, share of all new money (bp)", 0, 1000, 500},  // at most 10%: no vote can pass it
 };
 
 u128 at(const ParameterValues& v, Param id) { return v.at(static_cast<std::uint32_t>(id)); }
@@ -177,17 +178,17 @@ std::string checkParameters(const ParameterValues& values) {
     if (at(values, Param::RangesPerBlock) * at(values, Param::MaxRangeComposites) < (u128(1) << 17))
         return "ranges per block times composites per range below 131,072";
     // Bank drill 2026-12-15, fix 2: every minimum in P must be reachable with mined holdings of about
-    // 0.5 P per prime within the asset limit of its transaction (minimum <= limit x 0.5 P). Founding
+    // 0.45 P per prime (half of 1 P after the highest Fed tax, 10%) within the asset limit of its transaction (minimum <= limit x 0.45 P). Founding
     // capital ([83]) is paid in by transfers beforehand, so no single transaction carries it.
     {
-        constexpr u128 kHolding = 500000;  // about one finder's share of a prime, in micro-units
+        constexpr u128 kHolding = 450000;  // about one finder's share of a prime, in micro-units
         const u128 list = u128(kMaxNoteMoney) * kHolding;
         if (at(values, Param::FxMinSample) > list)
-            return "parameter 88 (smallest FX trade for the price) above 64 assets of 0.5 P";
+            return "parameter 88 (smallest FX trade for the price) above 64 assets of 0.45 P";
         if (at(values, Param::MinFedLoan) > list)  // a repayment pays the whole loan in at most 64 assets
-            return "parameter 49 (smallest Fed loan) above 64 assets of 0.5 P";
+            return "parameter 49 (smallest Fed loan) above 64 assets of 0.45 P";
         if (at(values, Param::RingDeposit) + at(values, Param::MinFee) > kHolding)  // one asset pays both
-            return "ring deposit plus minimum fee above one asset of 0.5 P";
+            return "ring deposit plus minimum fee above one asset of 0.45 P";
     }
     return {};
 }

@@ -151,6 +151,9 @@ void reveal(Engine& e, const RingReveal& v) {
     require(e.submitRingReveal(v, error), "reveal submitted: " + error);
 }
 
+// What the protocol's one purse has of an asset: the fee pool, and the Fed fund it empties into every epoch.
+Amount purse(const Engine& e, const Integer& asset) { return *e.feePoolBalance(asset).add(e.balance(fedFundAddress(), asset)); }
+
 // A main-chain prime in which `a` holds at least `need` (mined earlier).
 Integer fundedAsset(const Engine& e, const Miner& m, const Amount& need) {
     for (const auto& x : e.assets().assets())
@@ -202,14 +205,14 @@ void raceTests() {
         const Amount dep = Amount::fromRaw(e.parameter(Param::RingDeposit));
         require(dep == Amount(100000), "deposit starts at 100,000 micro-units");
         const Amount a0 = e.balance(w.A.address, w.a_asset), b0 = e.balance(w.B.address, w.b_asset);
-        const Amount pool_a0 = e.feePoolBalance(w.a_asset);
+        const Amount pool_a0 = purse(e, w.a_asset);
         const Amount fee = Amount::fromRaw(e.parameter(Param::MinFee));  // every commit pays it to the pool
         const Amount pool_end = *pool_a0.add(w.b_asset == w.a_asset ? *fee.add(fee) : fee);
         commit(e, makeCommit(e, w.A, kSecretA, w.a_asset));
         Block b100 = w.next();
         require(b100.header.height == 100 && b100.ring_commits.size() == 1, "A's commit in block 100");
         require(e.balance(w.A.address, w.a_asset) == *a0.sub(*dep.add(fee)), "the deposit and fee leave A");
-        require(e.feePoolBalance(w.a_asset) == *pool_a0.add(fee), "the deposit is held by nobody; only the fee goes to the pool");
+        require(purse(e, w.a_asset) == *pool_a0.add(fee), "the deposit is held by nobody; only the fee goes to the pool");
         commit(e, makeCommit(e, w.B, kSecretB, w.b_asset));
         require(w.next().header.height == 101, "B commits at 101");
         require(e.balance(w.B.address, w.b_asset) == *b0.sub(*dep.add(fee)), "the deposit and fee leave B");
@@ -236,7 +239,7 @@ void raceTests() {
         require(e.rings().commits().empty(), "both commits settled");
         require(e.balance(w.A.address, w.a_asset) == *a0.sub(fee) && e.balance(w.B.address, w.b_asset) == *b0.sub(fee),
                 "both deposits returned (B as the loser)");
-        require(e.feePoolBalance(w.a_asset) == pool_end, "only the fees went to the pool");
+        require(purse(e, w.a_asset) == pool_end, "only the fees went to the pool");
         // B3.3 wiring: the ledger has the ring with the same terms and founder.
         const RingRecord* lr = e.assets().ring(1);
         require(lr && lr->terms == r.terms && lr->opened == 105 && lr->payees == r.payees, "ring wired into the asset ledger");
@@ -278,7 +281,7 @@ void raceTests() {
         World w;
         Engine& e = w.e;
         const Amount dep = Amount::fromRaw(e.parameter(Param::RingDeposit));
-        const Amount a0 = e.balance(w.A.address, w.a_asset), pool0 = e.feePoolBalance(w.a_asset);
+        const Amount a0 = e.balance(w.A.address, w.a_asset), pool0 = purse(e, w.a_asset);
         const Amount fee = Amount::fromRaw(e.parameter(Param::MinFee));  // each commit pays it to the pool
         commit(e, makeCommit(e, w.A, kSecretA, w.a_asset));
         w.next();
@@ -293,7 +296,7 @@ void raceTests() {
         require(e.height() == 111 && e.rings().ring(1) && e.rings().ring(1)->founder == w.B.address &&
                 e.rings().ring(1)->opened == 111, "B's ring opens at 111 = 101 + 10");
         require(!sealedAt(e, 100, 0), "A's commit expired");
-        require(e.feePoolBalance(w.a_asset) == *pool0.add(dep)->add(*fee.mul(w.b_asset == w.a_asset ? 2 : 1)), "A's deposit went to the fee pool (with the commit fees)");
+        require(purse(e, w.a_asset) == *pool0.add(dep)->add(*fee.mul(w.b_asset == w.a_asset ? 2 : 1)), "A's deposit went to the fee pool (with the commit fees)");
         require(e.balance(w.A.address, w.a_asset) == *a0.sub(*dep.add(fee)), "A is not refunded (nor the fee)");
         std::string error;
         require(!e.submitRingReveal(makeReveal(100, 0, kSecretA), error), "a reveal after expiry is refused");
@@ -407,6 +410,7 @@ void ruleTests() {
         policy.parameters[pid(Param::CertificateBytes)] = 1024;  // the lowest bound, to test the limit
         // B3.8: the five reveals below (one of 2,000 bytes) in one batch need more than the default cost budget.
         policy.parameters[pid(Param::RingBatchCost)] = 100000;
+        policy.parameters[pid(Param::FedTaxBp)] = 0;  // one asset pays five deposits below: a full 500,000
         World w(policy);
         Engine& e = w.e;
         const Amount dep = Amount::fromRaw(e.parameter(Param::RingDeposit));
@@ -427,7 +431,7 @@ void ruleTests() {
         };
         const Amount fee = Amount::fromRaw(e.parameter(Param::MinFee)), each = *dep.add(fee);  // deposit and commit fee
         const Integer asset = fundedAsset(e, w.B, *each.mul(bad.size()));
-        const Amount pool0 = e.feePoolBalance(asset), b0 = e.balance(w.B.address, asset);
+        const Amount pool0 = purse(e, asset), b0 = e.balance(w.B.address, asset);
         for (std::size_t i = 0; i < bad.size(); ++i) {
             commit(e, makeCommit(e, w.B, bad[i].first, asset, std::nullopt, i + 1));
         }
@@ -449,7 +453,7 @@ void ruleTests() {
                 }
             require(seen, "forfeit recorded for bad reveal " + std::to_string(i));
         }
-        require(e.feePoolBalance(asset) == *pool0.add(*each.mul(bad.size()))->add(w.c_asset == asset ? fee : Amount{}), "the deposits and fees went to the fee pool");
+        require(purse(e, asset) == *pool0.add(*each.mul(bad.size()))->add(w.c_asset == asset ? fee : Amount{}), "the deposits and fees went to the fee pool");
         require(e.balance(w.B.address, asset) == *b0.sub(*each.mul(bad.size())), "no refund for invalid reveals");
         for (std::size_t i = 0; i < bad.size(); ++i) require(!sealedAt(e, 102, i), "invalid commit settled");
         reveal(e, makeReveal(103, 0, good));
