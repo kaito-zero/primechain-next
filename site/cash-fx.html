@@ -27,10 +27,10 @@
 </div></header>
 <main>
 <h1>Cash and FX</h1>
-<p class="lead">Two ways money moves at the edges of PrimeChain Next: private digital cash notes that pass from hand to hand, and foreign-exchange desks at banks that trade primes against bitcoin and USDT. The FX desk is in code on the testnet. Cash is designed, and stays closed at launch.</p>
+<p class="lead">Two ways money moves at the edges of PrimeChain Next: private digital cash notes that pass from hand to hand, and foreign-exchange desks at banks that trade primes against bitcoin and USDT. Both run on testnet 6. On the main network, cash opens only after outside reviews of its proofs.</p>
 
 <div class="new"><h3>What is new</h3>
-<p>Chaum-style blind-signed cash, with the risk capped by design: notes come in small tranches, each with its own key and its own limit. The chain itself can prove a forgery: if more notes of one kind are spent than were ever signed, that kind freezes in the same block. Every note is fully backed by coins in a public vault, and anyone can redeem a note on chain.</p>
+<p>Private cash on hash-based STARK proofs, so it is post-quantum like the rest of the chain, and no signing key exists that could be stolen or broken. Every note is fully backed by coins in a public vault, anyone can redeem a note on chain, and two independent verifiers must both accept every spend. If something goes wrong, cash can be frozen, and a kind can be closed, with its holders paid out from its own vault.</p>
 <p>On the FX side, the chain caps each bank's currency risk: a trade that would take a bank's open position past 20% of its capital is refused.</p>
 </div>
 
@@ -38,34 +38,37 @@
 
 <h2>Cash: digital notes</h2>
 
-<p>A cash note is a signed serial number worth a fixed amount. It moves between wallets off chain, by QR code, message or NFC, like a banknote passes between people. Nobody on the chain sees who paid whom. The chain only records that a serial was used, so it cannot be spent twice.</p>
+<p>A cash note is worth a fixed amount and lives in a wallet, like a banknote in a pocket. It can be paid online, or handed over offline as a short text or QR code. Nobody on the chain sees who paid whom: the chain only learns that some note was used, never which one, so it cannot be spent twice.</p>
 
 <p>Do not confuse cash notes with the <em>promissory notes</em> on the <a href="banks.html">Banks</a> page. Those are loans, recorded on chain by name. Cash notes are bearer notes.</p>
 
-<h3>How a note is made <span class="tag designed">designed</span></h3>
-<p>Notes use <strong>RSA blind signatures</strong>, the method David Chaum published in 1982, following the published standard for blind RSA (RFC 9474). Keys are at least 3,072 bits. The wallet hides ("blinds") a random serial, has it signed, then removes the blinding. The signer never sees the serial, so nobody can link a note to the person who got it.</p>
-<p>Each <strong>kind</strong> of note (one series and one denomination) has its own key. That key is shared so that 2 of 3 validators must sign (threshold RSA). On the testnet one party will generate and split the keys, openly; a key ceremony on chain comes later (<a href="https://github.com/midlincoln/primechain-next/blob/main/docs/ceremonies.md">ceremonies.md</a>).</p>
+<h3>How a note works <span class="tag built">built</span></h3>
+<p>A note is a secret in the wallet, derived from the wallet's key, so the 24 backup words also bring back the notes. The chain stores only a <strong>commitment</strong> to it, as a leaf of a hash tree; there is one tree per <strong>kind</strong> (one series and one denomination).</p>
+<p>To spend, the wallet makes a <strong>STARK proof</strong>: "I know the secret of a leaf in this tree", without saying which leaf. With the proof it publishes the note's <strong>nullifier</strong>, a value only that note can produce, which marks it as used. A spend either <em>refreshes</em> the note into a new one, which is how a payment works (the payer refreshes straight into the receiver's request), or <em>redeems</em> it to an address, which the vault pays. This is the structure of Zcash's Orchard pool, built on hash functions (Poseidon2) instead of elliptic curves.</p>
+<p>A proof is about 120 to 150 KB. A PC makes one in a fraction of a second; a validator checks it in about 30 ms.</p>
 
-<h3>The rules <span class="tag designed">designed</span></h3>
+<h3>The rules <span class="tag built">built</span></h3>
 <ul>
 <li><strong>Fully backed.</strong> Every note is backed 100% by coins in an on-chain vault, one keyless vault per kind.</li>
-<li><strong>Banks buy, anyone redeems.</strong> Only banks buy notes from the vault, at par. Anyone can turn a note back into coins directly on chain, at par. Nobody can block a redemption.</li>
-<li><strong>A one-time key per note.</strong> A bare serial could be stolen in transit, so each note carries its own one-time key, which must sign its use.</li>
-<li><strong>Refresh.</strong> A digital note can be copied. So whoever receives one swaps it for a fresh note at once. The validators check the old note, mark its serial spent and blind-sign a new one. No coins move; a small fee is paid. The first use of a serial wins; any later copy is refused.</li>
-<li><strong>Denominations.</strong> Four to start: 1,000, 10,000, 100,000 and 1,000,000 micro-units (0.001, 0.01, 0.1 and 1 P). Fees are paid separately, so notes stay round.</li>
-<li><strong>Tranches.</strong> Each kind has its own small limit (at most 1% of supply when cash opens, as proposed), and all cash together has a limit (at most 5%). A broken key puts only its own kind at risk.</li>
+<li><strong>Banks buy, anyone redeems.</strong> Only banks buy notes into the vault, at par. Anyone can turn a note back into coins on chain, at par. Nobody can block a redemption.</li>
+<li><strong>Stamps pay the fee.</strong> Each spend also uses up a small <em>stamp</em> note, whose value goes to the Fed fund. So the fee names no account, and spending cash needs no address at all.</li>
+<li><strong>Denominations.</strong> Set by the vote that opens a series. Testnet 6 has 0.001, 0.01, 0.1 and 1 P, and stamps. There is no change: a payment uses whole notes.</li>
+<li><strong>Limits.</strong> All cash together, and each kind on its own, have voted limits. A block takes at most two spends, and redemptions of one kind have a speed limit. If the proofs could ever be forged, these limits bound the loss.</li>
+<li><strong>Notes never expire.</strong></li>
 </ul>
 
-<h3>Freeze on proof of forgery <span class="tag designed">designed</span></h3>
-<p>The chain counts notes signed and notes spent, per kind. If more are spent than were signed, that is proof of forgery, and the kind freezes in the same block, with no vote. Validators can also freeze a kind by emergency vote on suspicion, such as a leaked key. A redemption speed limit per kind (proposed: at most 5% of a kind per 1,000 blocks) leaves a forger only a small slice before the freeze.</p>
-<p>After a freeze, holders register their notes during a presentation window. The kind's remaining backing is then paid out pro rata, at most at par. Forged and honest notes look the same, so holders of that one kind share the loss. No other kind is touched.</p>
+<h3>Two verifiers <span class="tag built">built</span></h3>
+<p>Every spend is checked twice: by our own verifier, written in C++ from a <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/stark-verifier-spec.md">specification</a> we wrote for this circuit, and by the verifier of Plonky3, the proof library the wallet uses. Both must accept, or the spend is refused. A bug in either one alone cannot let a bad proof through.</p>
 
-<h3>Closed at launch <span class="tag built">built</span></h3>
-<p>Cash is switched off by its own parameters. The total cash limit (parameter 37) and the limit per kind (parameter 38) are in the code's parameter table at zero. Denominations, minimum key size, deadlines and the swap fee (parameters 39–42) are set in the design. Opening cash takes a validator vote with notice. Note issuing itself is not in code yet. See <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/protocol-parameters.md">protocol-parameters.md</a>.</p>
+<h3>If something goes wrong: freeze, close, claim <span class="tag built">built</span></h3>
+<p>Cash can be <strong>frozen</strong>. If a kind ever has more notes spent than were made, that proves a forgery, and since all kinds rest on the same proofs, every kind freezes in that block, with no vote. Validators can also freeze one kind by vote, on suspicion. Frozen notes cannot be spent or redeemed. A second vote can then <strong>close</strong> the kind for good. Its holders claim by revealing their note to the chain (no proof is needed): first a sealed claim, then the opening, so nobody can copy a claim on its way. After the claim window, the vault is shared out pro rata, at most at par; late claims are paid at the same rate, and what is left goes to the Fed fund. Forged and honest notes look the same, so holders of that kind share its loss. No other kind's vault is touched.</p>
+<p>On testnet 6 the whole path was drilled: notes bought, paid, refreshed and redeemed, and then one kind frozen, closed and claimed.</p>
 
-<h3>The post-quantum version <span class="tag planned">planned</span></h3>
-<p>The rest of PrimeChain Next signs with post-quantum keys. RSA cash does not, and we say so: a large quantum computer could forge RSA notes. The loss is bounded by the cash limits. Payer privacy does not depend on RSA, since the blinding hides the serial perfectly.</p>
-<p>The main candidate to replace it is a <strong>note pool with STARK proofs</strong>: the structure of Zcash's Orchard pool without its elliptic curves. Notes are leaves of a hash tree on chain. A spender proves "my note is in the tree" without saying which one, and publishes a nullifier so it cannot be spent twice. It rests on hash functions, so there is no signing key to break or steal. Proof sizes are not measured yet, and other candidates stay open. Every note has a version and a series, so a new scheme arrives as a new series and holders swap before a deadline, with no chain restart.</p>
+<h3>How sure we are, said openly <span class="tag built">built</span></h3>
+<p>By Plonky3's own estimate, the proof settings give about 104 bits of security if a standard conjecture about these proofs holds, and 65 bits proven without it. A flaw in a proof system would not show inside a private pool, which is why the limits above exist. Every byte of a real proof has been damaged in turn, and both verifiers refused every copy. One outside review has checked the tests, the votes and the accounting. Before cash holds real value we want reviewers to check the proofs and the privacy themselves; the <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/cash-review-brief.md">review brief</a> says what we would like found.</p>
+
+<h3>On the main network <span class="tag designed">designed</span></h3>
+<p>Cash is opened by a validator vote with notice, one series at a time, and starts with small limits. That vote waits for the outside reviews. The design, with the reasons for each choice, is in <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/monetary-layer.md">monetary-layer.md</a>, from "The STARK note pool" on.</p>
 
 <h2>FX desks at banks</h2>
 
@@ -105,9 +108,9 @@ $ primechain-next-wallet fx-orders --query follower/query.sock --network ID --ba
 
 <h2>How this compares</h2>
 <div class="cards">
-<div class="card"><h3>Chaum's ecash and DigiCash</h3><p>The same blind-signature idea. DigiCash ran one central mint and went bankrupt in 1998. Here, notes are backed by a public on-chain vault, signing is shared among validators, and anyone can redeem on chain.</p></div>
-<div class="card"><h3>GNU Taler</h3><p>Blind-signed coins, denominations and a refresh step, like ours. Taler hides the payer but keeps the merchant's income visible, and its exchange is a regulated operator. Here, the vault, spent serials and limits live on a public chain.</p></div>
-<div class="card"><h3>Zcash shielded pools</h3><p>A note tree with nullifiers and hidden amounts, built on elliptic-curve proofs, which are not post-quantum. Our planned pool borrows the structure, uses hash-based STARK proofs, fixed denominations and no hidden amounts, and keeps a cash limit, since a proof-system flaw would be invisible inside a pool.</p></div>
+<div class="card"><h3>Chaum's ecash and DigiCash</h3><p>The first private bearer notes, made with blind signatures. DigiCash ran one central mint and went bankrupt in 1998. Here no mint signs anything: a proof takes the place of the signature, notes are backed by a public on-chain vault, and anyone can redeem on chain.</p></div>
+<div class="card"><h3>GNU Taler</h3><p>Blind-signed coins, denominations and a refresh step; ours has denominations and a refresh step too. Taler hides the payer but keeps the merchant's income visible, and its exchange is a regulated operator. Here, the vault, the used nullifiers and the limits live on a public chain.</p></div>
+<div class="card"><h3>Zcash shielded pools</h3><p>A note tree with nullifiers and hidden amounts, built on elliptic-curve proofs, which are not post-quantum. Our pool borrows the structure, uses hash-based STARK proofs, fixed denominations and no hidden amounts, and keeps a cash limit, since a proof-system flaw would be invisible inside a pool.</p></div>
 <div class="card"><h3>Exchanges and stablecoin on-ramps</h3><p>A centralized exchange holds its customers' coins and runs one order book. Here, banks trade their own holdings, customers keep their own keys, the chain caps each bank's currency risk, and every trade is public. Known risk: USDT can be frozen by its issuer.</p></div>
 </div>
 

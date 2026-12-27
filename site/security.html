@@ -103,7 +103,7 @@ fast, final blocks and almost no energy, but more trust in a small group. We say
 database on disk, committed once per block in one atomic transaction. The state is summarised by a
 <strong>state root</strong> built from four append-only Merkle trees, and that root is in every agreed
 block header. Each block, a validator recomputes the root from what changed and compares. A damaged record
-on a changed path shows up at once. <span class="tag built">built</span> (running on testnet 3)</p>
+on a changed path shows up at once. <span class="tag built">built</span> (running since testnet 3)</p>
 <p>The rules: the block file is written and synced before the store commits; nothing touches the store
 before a block is sealed; a store that is ahead of its block file, or belongs to another chain, refuses to
 start. Tests killed the process 200 times during database commits and 60 times at random moments while

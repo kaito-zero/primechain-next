@@ -28,7 +28,7 @@
 <main>
 <h1>Status and roadmap</h1>
 <p class="lead">What is built, what is running, what was measured, and what comes next.
-Updated 25 December 2026.</p>
+Updated 27 December 2026.</p>
 
 <h2>The testnet</h2>
 <table>
@@ -37,6 +37,16 @@ Updated 25 December 2026.</p>
 <tr><th>Pace</th><td>about 28,000 blocks a day with our own miners; about 55,000 with an outside miner (testnet 4)</td></tr>
 <tr><th>Safety faults</th><td>none, in this or the five earlier testnets</td></tr>
 </table>
+
+<h3>Live now</h3>
+<table id="live">
+<tr><th>Height</th><td id="live-height">loading…</td></tr>
+<tr><th>Last block</th><td id="live-last">…</td></tr>
+<tr><th>Blocks</th><td id="live-pace">…</td></tr>
+<tr><th>Validators</th><td id="live-validators">…</td></tr>
+<tr><th>On chain</th><td id="live-chain">…</td></tr>
+</table>
+<p class="small" id="live-note">Read from our follower on the testnet every few minutes. Times are its clock, approximate.</p>
 <p>Testnets are reset from genesis whenever the design improves; test coins have no value and do not
 carry over. Testnet 1 ran about three days (over 200,000 blocks); testnet 2 about a day (36,157
 blocks); testnet 3 moved the validator state to disk, ran five days (299,432 blocks) and carried the
@@ -58,6 +68,8 @@ with cash.</p>
 <tr><td>Banks, parts 1 and 2: founding, deposits, redemption, reserves, freezes, interest</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Puzzles with prizes: opened by a validator vote, claimed by commit then reveal, paid from the Fed fund (<a href="puzzles.html">puzzles</a>)</td><td><span class="tag built">built</span></td></tr>
 <tr><td>State store: validator state on disk, Merkle state root, <code>verify</code></td><td><span class="tag built">built</span></td></tr>
+<tr><td>FX trades at banks: locked trades, fills, refunds, disputes recorded, a reference price (<a href="cash-fx.html">cash and FX</a>)</td><td><span class="tag built">built</span></td></tr>
+<tr><td>Private cash on STARK proofs: series by vote, buy, pay, refresh, redeem, stamps, two verifiers, freeze, close and claims (<a href="cash-fx.html">cash and FX</a>)</td><td><span class="tag built">built</span> (on testnet 6; one outside review so far)</td></tr>
 </table>
 
 <h2>Measured</h2>
@@ -75,13 +87,47 @@ to new addresses, inside a 300 MB memory limit:</p>
 <tr><td>Governance and validator commands</td><td><span class="tag designed">designed</span></td></tr>
 <tr><td>The Fed tax that fills the Fed fund, and pay for validators and infrastructure</td><td><span class="tag designed">designed</span></td></tr>
 <tr><td>The discount window and the rest of banking (prudential ratios, wind-down)</td><td><span class="tag designed">designed</span></td></tr>
-<tr><td>An invited testnet with outside observers</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>Cash notes, as the first upgrade after launch</td><td><span class="tag designed">designed</span></td></tr>
-<tr><td>Higher-degree rings, privacy, other evidence (class groups, curves)</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>Outside reviews of the cash proofs and privacy, before cash holds real value</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>A public testnet: anyone mines and runs a follower; outside observers</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>Higher-degree rings, hidden amounts, other evidence (class groups, curves)</td><td><span class="tag planned">planned</span></td></tr>
 <tr><td>Carrying over balances from the first PrimeChain testnet</td><td><span class="tag designed">designed</span></td></tr>
 </table>
 <p>The full plan: <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/next-plan.md">next-plan.md</a>.</p>
 </main>
+<script>
+(function () {
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  function ago(seconds) {
+    if (seconds < 90) return Math.max(0, Math.round(seconds)) + " seconds ago";
+    if (seconds < 5400) return Math.round(seconds / 60) + " minutes ago";
+    return Math.round(seconds / 3600) + " hours ago";
+  }
+  function n(x) { return x.toLocaleString("en-US"); }
+  fetch("/status.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+    var now = Date.now() / 1000;
+    var fresh = now - Date.parse(d.updated) / 1000;
+    set("live-height", n(d.height) + " (frontier " + n(Number(d.frontier)) + ")");
+    set("live-last", ago(now - d.last_block_time));
+    var pace = [];
+    if (d.blocks_last_hour !== null) pace.push(n(d.blocks_last_hour) + " in the last hour");
+    if (d.blocks_last_day !== null) pace.push(n(d.blocks_last_day) + " in the last day");
+    set("live-pace", pace.length ? pace.join(", ") : "not measured yet");
+    var up = d.validators.filter(function (v) { return v.answering; });
+    var builds = {};
+    up.forEach(function (v) { builds[v.build] = true; });
+    var b = Object.keys(builds);
+    set("live-validators", up.length + " of " + d.validators.length + " answering" +
+        (b.length === 1 ? ", all on build " + b[0].slice(0, 7) : b.length > 1 ? ", builds " + b.map(function (x) { return x.slice(0, 7); }).join(", ") : ""));
+    set("live-chain", d.banks + (d.banks === 1 ? " active bank, " : " active banks, ") +
+        d.puzzles_open + (d.puzzles_open === 1 ? " open puzzle" : " open puzzles"));
+    set("live-note", "Read from our follower on " + d.network + ", " + ago(fresh) + ". Times are its clock, approximate." +
+        (fresh > 1800 ? " The data is old: the follower or the publisher may be stopped." : ""));
+  }).catch(function () {
+    set("live-height", "not available right now");
+    ["live-last", "live-pace", "live-validators", "live-chain"].forEach(function (id) { set(id, "–"); });
+  });
+})();
+</script>
 <footer class="site"><div class="bar">
   PrimeChain Next is in testnet. Testnet coins have no value. Code:
   <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>

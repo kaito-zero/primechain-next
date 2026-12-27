@@ -109,7 +109,7 @@ $ primechain-next-miner mine --network ID --key miner.key --connect 127.0.0.1:93
 
 <h2>Resources</h2>
 <p>The testnet runs three validators on small cloud servers with 1 vCPU and 2 GB of RAM each. Since testnet 3, balances, accounts and the prime list live in an on-disk state store, committed with every block. The state root is built from four append-only Merkle trees. Memory no longer grows with the number of holders. Two parts still grow slowly with the chain (about 10 MB per million blocks of kept certificates), and they are on the list for the next memory audit.</p>
-<p>The state store is on a development branch that runs testnet 3. Its design note is not yet on the main branch.</p>
+<p>The state store runs on every testnet since testnet 3.</p>
 
 <h2>Licence</h2>
 <p>The code in the <code>next/</code> folder is MIT licensed. The licence for the documents and experiments is not chosen yet. Reviews and pull requests are welcome; please ask before contributing outside <code>next/</code>. Code: <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>, with a local three-validator testnet for your own machine in <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/local-testnet.md">local-testnet.md</a>.</p>

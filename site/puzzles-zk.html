@@ -196,7 +196,7 @@
 
 <h2 id="onchain">On chain</h2>
 <p>There are no zero-knowledge puzzles on chain yet. Puzzle claims on this chain use a plain <a href="puzzles-hash.html#onchain">commitment</a>: a SHA3-256 hash first, the answer itself later; the answer becomes public once the claim is made. The on-chain puzzles with prizes are discrete logarithms, <a href="puzzles.html#ladder">in numbers mod p</a> and <a href="puzzles-ec.html#onchain">on elliptic curves</a>.</p>
-<p>PrimeChain’s planned private cash is designed around a STARK note pool: a payment would prove, without revealing which note it spends, that the note exists and has not been spent. A STARK rests on hashes only, which suits a chain that already signs with ML-DSA against quantum computers. It is not built yet.</p>
+<p>PrimeChain’s private cash is a STARK note pool: a payment proves, without revealing which note it spends, that the note exists and has not been spent. A STARK rests on hashes only, which suits a chain that already signs with ML-DSA against quantum computers. It runs on the testnet (<a href="cash-fx.html">cash</a>).</p>
 
 <h3>Sources</h3>
 <ul>
