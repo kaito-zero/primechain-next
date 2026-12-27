@@ -4837,6 +4837,20 @@ void cashTests(const std::string& vectors) {
         wrong = refresh;
         wrong.public_values[0] ^= 1;  // a root never recorded
         require(!e->submitCash(wrong, refresh_proof, error) && error.find("last 100") != std::string::npos, "unknown root refused: " + error);
+
+        // A root must be one of the kind the public values name (kaito-zero, PR #9): a recent, real root of
+        // another kind would otherwise let a note of a cheap kind be spent from a dear one's vault.
+        const auto& value_roots = e->cashKinds().at({1, 1000}).roots;
+        const auto& stamp_roots = e->cashKinds().at({2, 10}).roots;
+        require(!value_roots.empty() && !stamp_roots.empty() && value_roots.back() != stamp_roots.back(), "both kinds have roots, and they differ");
+        wrong = refresh;
+        std::copy(stamp_roots.back().begin(), stamp_roots.back().end(), wrong.public_values.begin());
+        const bool took_value = e->submitCash(wrong, refresh_proof, error);
+        require(!took_value && error.find("last 100") != std::string::npos, "the stamp kind's root as the note's, refused: " + error);
+        wrong = refresh;
+        std::copy(value_roots.back().begin(), value_roots.back().end(), wrong.public_values.begin() + 8);
+        const bool took_stamp = e->submitCash(wrong, refresh_proof, error);
+        require(!took_stamp && error.find("last 100") != std::string::npos, "the note kind's root as the stamp's, refused: " + error);
     }
     const Amount fed0 = e->mainBalance(fedFundAddress());
     require(e->submitCash(refresh, refresh_proof, error), "refresh: " + error);
