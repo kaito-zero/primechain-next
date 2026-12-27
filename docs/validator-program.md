@@ -574,6 +574,18 @@ for ring outcomes:
 | `range-reward`, `prime-reward` | D8 | the accepted range `[start, end]`, the prime |
 | `distribution` | D17, per validator payout (`AssetLedger::poolPayouts`, what `distributePool` then pays) | none |
 
+**Causes (history labels, 2026-12-26).** Each change also carries a cause: what moved it, beyond the kind.
+None for plain transfers and rewards. Otherwise one of: bank transactions by their kind (`bank-found`,
+`bank-redeem`, `bank-settle`, `bank-reserve`, `bank-release`, `bank-rate`, `fed-borrow`, `fed-repay`,
+`fx-trade`, `fx-fill`, `fx-dispute`, `bank-service`); `bank-deposit` (a transfer to a deposit address),
+`reserve-share`, `reserve-top-up`, `redemption-overdue`, `fed-loan-default`, `fed-loan-closed`, `fx-paid`
+(a filled trade released to the bank), `fx-refund` (an unfilled trade back to the customer); notes
+(`note-issue`, `note-endorse`, `note-pay`, `note-claim`, `note-bid`, `note-auction`, `account-lien`);
+puzzles (`puzzle-commit`, `puzzle-reveal`, `puzzle-fund`, `puzzle-close`, `puzzle-refund`, `puzzle-prize`);
+cash (`cash-buy`, `cash-refresh`, `cash-redeem`, `cash-seal`, `cash-claim`, `cash-stamp`, `cash-claim-paid`,
+`cash-rest`); `ring-income`. The codes are `MoneyCause` in `model.hpp`. The wallet's `history` and `tx`
+print them as `sent (fx-trade)`; `--json` adds `"cause"`.
+
 Deposits forfeited or expired go to the fee pool, which is no address: no event. With each change the
 engine records the balance of its (asset, address) before the first change of the height. Before the index
 writes a height, the events of each (asset, address) plus that balance must equal the ledger's balance
@@ -583,14 +595,16 @@ STOPPED` in the log, `index_stopped` in `status`): the follower keeps following 
 
 ### Files (`DIR/index/`)
 
-Each file: a 16-byte header (8-byte magic, version 1 as 8 bytes little-endian), then frames:
+Each file: a 16-byte header (8-byte magic, version 2 as 8 bytes little-endian), then frames. A follower
+that finds files of another version builds the index again from its store when it starts (version 2,
+2026-12-26: causes and the puzzle and cash items).
 `length (4 bytes LE) ‖ payload ‖ the first 8 bytes of SHA3-256(magic ‖ payload)`.
 
 | File | Magic | One frame per | Payload |
 |---|---|---|---|
 | `blocks.ix` | `PCNXIXBL` | height, from 1 (the genesis seeds included) | height, block hash, time (always 0 here), closing prime, provider (empty for the seeds), counts of ranges, transfers, governance items, ring commits, ring payees, ring reveals and ring blocks, the range span (flag, start, end), then the `[start, end)` offsets of the height's frames in `txs.ix`, `events.ix` and `ranges.ix` |
-| `txs.ix` | `PCNXIXTX` | included item: transfers, governance items, ring commits, ring payees (block order), then the reveals of the height's ring batch | item hash (sha3 of its canonical encoding, as SUBMISSION_RESULT names it), height, kind (1 transfer, 2 governance, 3 ring commit, 4 ring payee, 5 ring reveal), position in its list |
-| `events.ix` | `PCNXIXEV` | balance change | height, address, asset (ring, q, index), sign and amount, kind (1 sent, 2 received, 3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award), reference (0 none, 1 item hash, 2 range start and end, 3 prime) |
+| `txs.ix` | `PCNXIXTX` | included item: transfers, governance items, ring commits, ring payees, notes, bank transactions, puzzle transactions, cash transactions (block order), then the reveals of the height's ring batch | item hash (sha3 of its canonical encoding, as SUBMISSION_RESULT names it), height, kind (1 transfer, 2 governance, 3 ring commit, 4 ring payee, 5 ring reveal, 6 note, 7 bank, 8 puzzle, 9 cash), position in its list; refused items also carry the follower's reason |
+| `events.ix` | `PCNXIXEV` | balance change | height, address, asset (ring, q, index), sign and amount, kind (1 sent, 2 received, 3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award), cause (a `MoneyCause` code, 0 none), reference (0 none, 1 item hash, 2 range start and end, 3 prime) |
 | `ranges.ix` | `PCNXIXRG` | accepted range | accepted start, end, height, provider |
 | `times.ix` | `PCNXIXTM` | (not derived) 16-byte records at 16 + 16 (h − 1): the unix time at which this follower applied height h, and the first 8 bytes of SHA3-256(magic ‖ h ‖ time); zero: unknown |
 

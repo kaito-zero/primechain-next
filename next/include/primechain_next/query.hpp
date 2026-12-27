@@ -75,6 +75,7 @@ struct Event {
     bool negative{false};
     Amount amount;
     EventKind kind{EventKind::Sent};
+    MoneyCause cause{MoneyCause::None};  // history labels (2026-12-26): what moved it
     RefKind ref{RefKind::None};
     Hash256 item{};                    // RefKind::Item: the transfer, ring commit or ring reveal
     Integer start{0}, end{0};          // RefKind::Range: [start, end]; RefKind::Prime: end = the prime
@@ -84,7 +85,8 @@ void encode(Writer& w, const Event& e);
 bool decode(Reader& r, Event& e);
 
 // The item kinds of txs.ix and of ITEM answers.
-enum class ItemKind : std::uint8_t { Transfer = 1, Governance = 2, RingCommit = 3, RingPayee = 4, RingReveal = 5, Note = 6, Bank = 7 };
+enum class ItemKind : std::uint8_t { Transfer = 1, Governance = 2, RingCommit = 3, RingPayee = 4, RingReveal = 5, Note = 6, Bank = 7,
+                                     Puzzle = 8, Cash = 9 };  // 8, 9: history labels (2026-12-26)
 const char* itemKindName(ItemKind kind);
 
 // A block's summary, as blocks.ix keeps it (plus the local time, which is not derived: see local_time).

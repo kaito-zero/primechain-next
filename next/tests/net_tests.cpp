@@ -1871,6 +1871,16 @@ void stallTest(const std::string& binary, std::uint16_t base) {
                 "a transfer whose answer stalled is sent again and included:\n" + out);
         std::cout << "  transfer whose answer was lost: " << took << " s\n";
     }
+    {   // 2026-12-22 fix list: pipeline-mine on a line that never answers connects again, it does not wait forever.
+        relay.mode(StallRelay::Mode::Always);
+        const std::string out = net.root + "/stall-pipeline.txt";
+        const double start = seconds();
+        const int rc = runTool(g_miner, {"pipeline-mine", "--network", net.network, "--key", key, "--connect", via, "--seconds", "22"}, out, 60);
+        const std::string log = slurp(out);
+        require(rc == 0 && log.find("no answer from " + via + " for 15 s; connecting again") != std::string::npos,
+                "pipeline-mine connects again after 15 s of silence:\n" + log);
+        std::cout << "  pipeline-mine on a silent line: reconnected, ended after " << seconds() - start << " s\n";
+    }
     relay.mode(StallRelay::Mode::Pass);
     stopProc(miner);
     const auto [rcb, bal, tb] = wallet({"balance", "--address", bob}, direct, "stall-bob");

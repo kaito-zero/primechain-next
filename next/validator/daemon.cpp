@@ -2631,6 +2631,14 @@ bool Daemon::prepareIndex(std::string& error) {
     index_ = std::make_unique<Index>();
     std::string why;
     if (index_->open(dir, why)) return true;
+    if (why.find("not an index file of version") != std::string::npos) {  // history labels: an older layout
+        logLine("index: written in an older layout (" + why + "); building it again from the store");
+        std::error_code ec;
+        for (const char* name : {"blocks.ix", "txs.ix", "events.ix", "ranges.ix"}) fs::remove(dir + "/" + name, ec);
+        if (index_->open(dir, error)) return true;
+        error = "index: " + error;
+        return false;
+    }
     logLine("index: damaged (" + why + "); cutting it back to its last complete height");
     if (index_->open(dir, why, /*repair=*/true)) {
         logLine("index: repaired: " + index_->repaired());

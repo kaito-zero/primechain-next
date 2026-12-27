@@ -279,7 +279,7 @@ QUERY_ANSWER (63) is the request's type (one byte), then:
 | For | Answer |
 |---|---|
 | 53 | index height, count, per entry: event, balance after it (amount), memo (bytes); more (0/1), next cursor |
-| 54 | hash, kind (1 transfer, 2 governance, 3 ring commit, 4 ring payee, 5 ring reveal), height, position, the item (bytes), memo (bytes), events |
+| 54 | hash, kind (1 transfer, 2 governance, 3 ring commit, 4 ring payee, 5 ring reveal, 6 note, 7 bank, 8 puzzle, 9 cash), height, position, the item (bytes), memo (bytes), events |
 | 55 | block summary, full (0/1), then if full: the block (bytes), ring batch flag and bytes |
 | 56 | count, block summaries |
 | 57 | days, then totals: count, per line: local day, kind, total (amount), count |
@@ -291,7 +291,7 @@ QUERY_ANSWER (63) is the request's type (one byte), then:
 
 An **event** is: height, address, asset (ring, q, index), sign (0/1), amount, kind (1 sent, 2 received,
 3 fee, 4 range-reward, 5 prime-reward, 6 distribution, 7 ring-deposit, 8 ring-refund, 9 ring-award),
-reference kind (0 none, 1 item, 2 range, 3 prime), then the item hash, the range's start and end, or the
+cause (one byte, a `MoneyCause` code; 0 none; any other value is refused; 2026-12-26), reference kind (0 none, 1 item, 2 range, 3 prime), then the item hash, the range's start and end, or the
 prime. A **block summary** is: height, hash, local time (unix seconds the follower applied it, by its own clock: local and approximate, not chain data; 0 unknown), prime,
 provider, counts of ranges, transfers, governance items, ring commits, ring payees, ring reveals, ring
 blocks, span flag, span start and end. `events.ix` and `blocks.ix` hold these encodings

@@ -253,6 +253,7 @@ bool Engine::isOperations(const Hash256& bank, const Address& a) const {
 }
 
 bool Engine::applyBank(const BankTx& b, std::string& error) {
+    const Cause cause(*this, static_cast<MoneyCause>(b.kind));
     const std::uint64_t h = height_ + 1;  // the block being sealed
     if (b.nonce != nonce(b.signer) + 1) { error = "nonce out of order"; return false; }
     const AssetId fee_x = AssetId::main(b.fee_asset);
@@ -681,6 +682,7 @@ void Engine::creditDeposits(const Transfer& t) {
         const AssetId x = AssetId::main(out.asset);
         const Address reserve = reserveAddress(role->first);
         const Hash256 item = sha3(encode(t));
+        const Cause cause(*this, MoneyCause::ReserveShare);
         if (policy_.report_changes) {
             noteChange(BalanceChange::Kind::Sent, out.receiver, x, true, share, item);
             noteChange(BalanceChange::Kind::Received, reserve, x, false, share, item);
@@ -774,6 +776,7 @@ void Engine::unfreezeIfClear(const Hash256& id) {
 // own capital: owners lose before customers), oldest deadline first, as far as they reach; what they do
 // not reach stays owed (paid as they refill, or by the bank). A bank with nothing left overdue unfreezes.
 void Engine::settleOverdueRedemptions() {
+    const Cause cause(*this, MoneyCause::RedemptionOverdue);
     if (banks_.redemptions.empty()) {
         reserve_moved_.clear();
         return;
@@ -816,6 +819,7 @@ void Engine::settleOverdueRedemptions() {
 // A Fed loan paid in full, whoever paid: the notes the Fed took and that are still open go back to the address
 // that pledged them, what was paid on them above the debt goes to the bank, and the bank may unfreeze.
 void Engine::closeFedLoan(const Hash256& id) {
+    const Cause cause(*this, MoneyCause::FedLoanClosed);
     const FedLoan l = banks_.loans.at(id);
     const Address holder = fedLoanAddress(id);
     for (const auto& nid : l.notes)
@@ -838,6 +842,7 @@ void Engine::closeFedLoan(const Hash256& id) {
 // 3. paid in full: closeFedLoan. Otherwise the bank is frozen and its pledged notes pass to fedLoanAddress. A
 //    note whose ring is at auction passes once the auction is over (its money goes to the claiming bank).
 void Engine::defaultFedLoans() {
+    const Cause cause(*this, MoneyCause::FedLoanDefault);
     const std::uint64_t h = height_ + 1;
     std::vector<std::pair<std::uint64_t, Hash256>> late;
     for (const auto& [id, l] : banks_.loans)
@@ -951,6 +956,7 @@ void Engine::bankStep() {
             const Address reserve = reserveAddress(id);
             for (const auto& role : bank.roles) {
                 if (role.role != BankRole::Operations || !(held < required)) continue;
+                const Cause cause(*this, MoneyCause::ReserveTopUp);
                 held = *held.add(moveMain(role.address, reserve, *required.sub(held), id));
             }
         }
@@ -1068,6 +1074,7 @@ void Engine::fxStep() {
             fxSample(l.bank, l.customer, l.currency, *moneySum(l.money), l.other_amount);
         }
         const Address from = fxEscrowAddress();
+        const Cause cause(*this, l.filled_at != 0 ? MoneyCause::FxPaid : MoneyCause::FxRefund);
         std::vector<std::pair<AssetId, Amount>> debits;
         std::vector<AssetLedger::Credit> credits;
         for (const auto& m : l.money) {

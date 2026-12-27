@@ -402,7 +402,7 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
     case 1: {
         ItemAnswer a;
         std::uint8_t kind = 0;
-        if (!r.hash(a.hash) || !r.u8(kind) || kind < 1 || kind > 7 || !r.varint(a.height) || !r.varint(a.position) ||
+        if (!r.hash(a.hash) || !r.u8(kind) || kind < 1 || kind > 9 || !r.varint(a.height) || !r.varint(a.position) ||
             !r.bytes(a.item, body.size()) || !r.bytes(a.memo, kMaxMemoBytes) || !readEvents(r, a.events))
             return false;
         if (!r.done()) {  // bank drill fix 1
@@ -713,6 +713,8 @@ const char* itemKindName(ItemKind kind) {
     case ItemKind::RingReveal: return "ring-reveal";
     case ItemKind::Note: return "note";
     case ItemKind::Bank: return "bank";
+    case ItemKind::Puzzle: return "puzzle";
+    case ItemKind::Cash: return "cash";
     }
     return "?";
 }
@@ -724,6 +726,7 @@ void encode(Writer& w, const Event& e) {
     w.u8(e.negative ? 1 : 0);
     w.amount(e.amount);
     w.u8(static_cast<std::uint8_t>(e.kind));
+    w.u8(static_cast<std::uint8_t>(e.cause));
     w.u8(static_cast<std::uint8_t>(e.ref));
     switch (e.ref) {
     case RefKind::None: break;
@@ -738,10 +741,11 @@ void encode(Writer& w, const Event& e) {
 
 bool decode(Reader& r, Event& e) {
     e = Event{};
-    std::uint8_t ref = 0;
+    std::uint8_t ref = 0, cause = 0;
     if (!r.varint(e.height) || !r.text(e.address, kMaxText) || !decode(r, e.asset) || !readFlag(r, e.negative) ||
-        !r.amount(e.amount) || !readKind(r, e.kind) || !r.u8(ref) || ref > 3)
+        !r.amount(e.amount) || !readKind(r, e.kind) || !r.u8(cause) || !isMoneyCause(cause) || !r.u8(ref) || ref > 3)
         return false;
+    e.cause = static_cast<MoneyCause>(cause);
     e.ref = static_cast<RefKind>(ref);
     switch (e.ref) {
     case RefKind::None: return true;

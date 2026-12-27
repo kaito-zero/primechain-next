@@ -204,6 +204,7 @@ bool Engine::checkNoteState(const NoteTx& n, std::uint64_t h, std::string& error
 }
 
 bool Engine::applyNote(const NoteTx& n, std::string& error) {
+    const Cause cause(*this, static_cast<MoneyCause>(30 + static_cast<int>(n.kind)));
     const std::uint64_t h = height_ + 1;  // the block being sealed
     if (n.nonce != nonce(n.signer) + 1) { error = "nonce out of order"; return false; }
     if (!checkNoteState(n, h, error)) return false;
@@ -409,6 +410,7 @@ void Engine::moveEscrow(const std::vector<NoteMoney>& cash, const Address& to, A
 // debt goes to the owner). Another bid wins: the lender is paid what is still owed, the owner the surplus.
 // Either way the lien ends; a note not paid in full stays open, unsecured.
 void Engine::auctionStep() {
+    const Cause cause(*this, MoneyCause::NoteAuction);
     const std::uint64_t h = height_ + 1;
     for (auto x = auctions_.begin(); x != auctions_.end();) {
         if (x->second.end > h) { ++x; continue; }
@@ -498,6 +500,7 @@ void Engine::updateDiversions(std::uint64_t h, const std::set<std::uint64_t>& ri
 // value), at most kMaxSweepMoves assets per address per block. Then diversions whose arrest ended are undone
 // (unless this block recorded ring rows: then at the next batch, before its rows).
 void Engine::accountLienStep() {
+    const Cause cause(*this, MoneyCause::AccountLien);
     if (account_liens_.empty() && diverted_.empty() && auction_liens_.empty()) return;
     const std::uint64_t h = height_ + 1;
     auto endPaid = [&] {  // notes that left the table (paid, foreclosed): their account liens end

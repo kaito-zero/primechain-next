@@ -451,6 +451,50 @@ void codecTest() {
         std::string error;
         require(query::decodeAnswer(query::encodeAnswer(a), back, error) && back == a, "answer round trip: " + error);
     }
+    {  // history labels (2026-12-26): an event carries its cause; a cause outside the list is refused
+        query::Event ev;
+        ev.height = 9;
+        ev.address = "pcx-c";
+        ev.asset = query::Asset{0, Integer(97), 0};
+        ev.negative = true;
+        ev.amount = Amount(5);
+        ev.kind = query::EventKind::Sent;
+        ev.cause = MoneyCause::FxTrade;
+        ev.ref = query::RefKind::Item;
+        ev.item = sha3(Bytes{15});
+        query::HistoryAnswer h;
+        h.entries.push_back(query::HistoryEntry{ev, Amount(7), {}});
+        query::ItemAnswer cash_item = applied;
+        cash_item.kind = query::ItemKind::Cash;
+        cash_item.refused = false;
+        cash_item.reason.clear();
+        cash_item.events.push_back(ev);
+        query::ItemAnswer puzzle_item = cash_item;
+        puzzle_item.kind = query::ItemKind::Puzzle;
+        for (const auto& a : {query::Answer(h), query::Answer(cash_item), query::Answer(puzzle_item)}) {
+            query::Answer back;
+            std::string error;
+            require(query::decodeAnswer(query::encodeAnswer(a), back, error) && back == a, "labelled answer round trip: " + error);
+        }
+        Writer w;
+        encode(w, ev);
+        Bytes raw = w.data();
+        query::Event back;
+        {
+            Reader r(raw, 64);
+            require(decode(r, back) && r.done() && back == ev && std::string(moneyCauseName(back.cause)) == "fx-trade", "event with a cause");
+        }
+        for (std::size_t i = 0; i < raw.size(); ++i)  // the cause byte: the one before the ref byte (1, Item)
+            if (raw[i] == static_cast<std::uint8_t>(MoneyCause::FxTrade) && i + 1 < raw.size() && raw[i + 1] == 1) {
+                raw[i] = 99;
+                Reader r(raw, 64);
+                require(!decode(r, back), "an unknown cause refused");
+                break;
+            }
+        for (int c = 0; c < 256; ++c)
+            if (isMoneyCause(static_cast<std::uint8_t>(c)))
+                require(c == 0 || std::string(moneyCauseName(static_cast<MoneyCause>(c))).size() > 3, "every cause has a name");
+    }
     query::Refused r{53, "a page is at most 1000 entries"};
     query::Refused rb;
     std::string error;

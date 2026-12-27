@@ -357,6 +357,7 @@ void Engine::cashClaimStep() {
         }
         const Kid kid = id;
         auto pay = [&](const Address& to, const Amount& amount, const Hash256& item) {
+            const Cause cause(*this, to == fedFundAddress() ? MoneyCause::CashRest : MoneyCause::CashClaimPaid);
             const std::uint64_t head = k.lots_head;
             payFromVault(k, kid, to, amount, item);
             c.left = *c.left.sub(amount);
@@ -619,6 +620,7 @@ void Engine::cashBegin() {
 }
 
 bool Engine::applyCash(const CashTx& t, std::string& error) {
+    const Cause cause(*this, static_cast<MoneyCause>(50 + static_cast<int>(t.kind)));
     const std::uint64_t h = height_ + 1;
     const Hash256 item = cashTxId(t);
     if (t.kind == CashTxKind::Buy) {
@@ -748,7 +750,10 @@ bool Engine::applyCash(const CashTx& t, std::string& error) {
         ++k->spent;
         k->nullifier_chain = chain(k->nullifier_chain, digestBytes(n));
     }
-    payFromVault(s, sid, fedFundAddress(), Amount(sid.second), item);  // the fee: the stamp's value
+    {
+        const Cause stamp(*this, MoneyCause::CashStamp);
+        payFromVault(s, sid, fedFundAddress(), Amount(sid.second), item);  // the fee: the stamp's value
+    }
     if (redeem) {
         payFromVault(v, vid, *cashPayee(t.public_values), Amount(vid.second), item);
         ++v.window_redeemed;

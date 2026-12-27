@@ -21,7 +21,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::uint64_t kFileHeader = 16;      // magic (8) and version (8)
-constexpr std::uint64_t kFileVersion = 1;
+constexpr std::uint64_t kFileVersion = 2;  // 2: history labels (2026-12-26): event causes, puzzle and cash items
 constexpr std::uint32_t kMaxFrame = 16u << 20;  // a frame's payload, at most (damage above it)
 constexpr std::size_t kCheckBytes = 8;
 constexpr std::uint64_t kFrameOverhead = 4 + kCheckBytes;
@@ -108,7 +108,7 @@ Bytes encodeTx(const Index::TxEntry& t) {
 bool decodeTx(const Bytes& payload, Index::TxEntry& t) {
     Reader r(payload, Limits{}.max_integer_bytes);
     std::uint8_t kind = 0;
-    if (!r.hash(t.hash) || !r.varint(t.height) || !r.u8(kind) || kind < 1 || kind > 7 || !r.varint(t.position)) return false;
+    if (!r.hash(t.hash) || !r.varint(t.height) || !r.u8(kind) || kind < 1 || kind > 9 || !r.varint(t.position)) return false;
     t.kind = static_cast<query::ItemKind>(kind);
     t.refused = false;
     t.reason.clear();
@@ -541,6 +541,8 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
     for (std::size_t i = 0; i < block.ring_payees.size(); ++i) item(encode(block.ring_payees[i]), query::ItemKind::RingPayee, i);
     for (std::size_t i = 0; i < block.notes.size(); ++i) item(encode(block.notes[i]), query::ItemKind::Note, i);  // M2
     for (std::size_t i = 0; i < block.banks.size(); ++i) item(encode(block.banks[i]), query::ItemKind::Bank, i);  // M3
+    for (std::size_t i = 0; i < block.puzzles.size(); ++i) item(encode(block.puzzles[i]), query::ItemKind::Puzzle, i);
+    for (std::size_t i = 0; i < block.cash.size(); ++i) item(encode(block.cash[i]), query::ItemKind::Cash, i);
     // Bank drill fix 1: the block marks what it included as refused; the engine that applied it knows why.
     for (const auto& x : block.refused) {
         const query::ItemKind kind = x.section == RefusedSection::Transfers     ? query::ItemKind::Transfer
@@ -570,6 +572,7 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
             e.negative = c.negative;
             e.amount = c.amount;
             e.kind = static_cast<query::EventKind>(c.kind);
+            e.cause = c.cause;
             if (c.kind == BalanceChange::Kind::RangeReward) {
                 e.ref = query::RefKind::Range;
                 e.start = c.start;

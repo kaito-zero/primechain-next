@@ -254,6 +254,12 @@ bool answerItem(const QueryEnv& env, Heights& heights, const query::ItemRequest&
     case query::ItemKind::Bank:
         if ((ok = i < b.banks.size())) a.item = encode(b.banks[i]);
         break;
+    case query::ItemKind::Puzzle:
+        if ((ok = i < b.puzzles.size())) a.item = encode(b.puzzles[i]);
+        break;
+    case query::ItemKind::Cash:
+        if ((ok = i < b.cash.size())) a.item = encode(b.cash[i]);
+        break;
     }
     if (!ok || sha3(a.item) != q.hash) {
         reason = "the index names an item the stored block does not hold (height " + std::to_string(t.height) + ")";

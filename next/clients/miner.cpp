@@ -319,8 +319,11 @@ int pipelineMine(const Args& a) {
         std::unique_ptr<Connection> conn;
         int in_flight = 0;
         double last_sent = 0, retry_at = 0;
+        double last_heard = 0;  // 2026-12-22 fix list: a line that stalls answers nothing; connect again
         std::uint64_t height = 0;
     };
+    // Seconds without any answer (the miner asks every status-ms): then the line is taken as stalled.
+    const double kSilentLimit = std::max(15.0, 5.0 * static_cast<double>(status_ms) / 1000);
     std::vector<Peer> peers;
     for (const auto& c : a.connect) {
         Peer p;
@@ -385,6 +388,14 @@ int pipelineMine(const Args& a) {
                     continue;
                 }
                 std::cout << "connected " << p.endpoint.text() << std::endl;
+                p.last_heard = now;
+            }
+            if (now - p.last_heard > kSilentLimit) {
+                std::cout << "no answer from " << p.endpoint.text() << " for " << static_cast<int>(kSilentLimit)
+                          << " s; connecting again" << std::endl;
+                p.conn->close();
+                p.retry_at = now;
+                continue;
             }
             if (p.in_flight >= kInFlight && now - p.last_sent > 3) p.in_flight = 0;  // an answer was lost
             if (p.in_flight < kInFlight && (now - p.last_sent) * 1000 >= static_cast<double>(status_ms)) {
@@ -402,6 +413,7 @@ int pipelineMine(const Args& a) {
             Peer& p = *polled[i];
             wire::Message m;
             while (p.conn->connected() && p.conn->receive(m, 0.0005, error)) {
+                p.last_heard = seconds();
                 if (const auto* s = std::get_if<wire::Status>(&m)) {
                     if (p.in_flight > 0) --p.in_flight;
                     p.height = s->height;

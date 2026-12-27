@@ -556,13 +556,16 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
                                    /*fresh_asset=*/true);
                 }
     // The founder shares past the debt go back to the owner.
-    for (const auto& e : excess) {
-        if (policy_.report_changes) {
-            noteChange(BalanceChange::Kind::Sent, e.from, e.asset, true, e.amount, Hash256{});
-            noteChange(BalanceChange::Kind::Received, e.to, e.asset, false, e.amount, Hash256{});
+    {
+        const Cause cause(*this, MoneyCause::RingIncome);
+        for (const auto& e : excess) {
+            if (policy_.report_changes) {
+                noteChange(BalanceChange::Kind::Sent, e.from, e.asset, true, e.amount, Hash256{});
+                noteChange(BalanceChange::Kind::Received, e.to, e.asset, false, e.amount, Hash256{});
+            }
+            const SpendRefusal r = ledger_.spend(e.from, {{e.asset, e.amount}}, {{e.asset, e.to, e.amount}}, e.asset, Amount{}, h);
+            if (r != SpendRefusal::None) throw std::logic_error(std::string("income past the debt: ") + refusalText(r));
         }
-        const SpendRefusal r = ledger_.spend(e.from, {{e.asset, e.amount}}, {{e.asset, e.to, e.amount}}, e.asset, Amount{}, h);
-        if (r != SpendRefusal::None) throw std::logic_error(std::string("income past the debt: ") + refusalText(r));
     }
     // B3.6: then the reveals (refunds, forfeits) and the R5 openings for h.
     ringStep(h);

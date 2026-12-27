@@ -39,7 +39,9 @@ and writes both frames back to back on that connection; the validator applies th
 prime finds the gap covered. A STATUS that only shows its own range arriving is not news: it sends again
 for the same tip only after a refusal or after 60 s without a decision. On `pcnext-testnet-3` with one
 outside miner (2026-12-13, about 220 ms to each validator), the share of block rewards went from about
-0.61 with `mine` to about 0.88 per block.
+0.61 with `mine` to about 0.88 per block. A validator that answers nothing for 15 s (or five
+`--status-ms`, if longer) is taken as a stalled line: `no answer from HOST:PORT for 15 s; connecting again`
+(2026-12-26).
 
 **Limits.** Trial division: integers from 2^40 on are refused (the reference algorithm, not a fast one).
 Main chain only: **ring mining (RING_WORK) is not in the miner yet**; it needs a ring opened on chain
@@ -81,7 +83,7 @@ relay between the wallet and a validator holds back answers).
 | `send-many ... --file CSV [--memo TEXT] [--dry-run] [--new-batch] [--query PATH] [--yes]` | a payout list, without paying anyone twice (below) |
 | `bulk-send ... --to ADDR --amount X [--execute]` | v1's name: one receiver from any mix of primes; plan only without `--execute` |
 | `upgrade ... --key OLD --to ADDR [--yes]` | moves an old (ML-DSA only) key's main-chain holdings to a hybrid address |
-| `history --query PATH --network ID (--key \| --address) [--asset P] [--since DATE] [--page N] [--before C] [--json]` | received, sent, fees and rewards, newest first, with the running balance |
+| `history --query PATH --network ID (--key \| --address) [--asset P] [--since DATE] [--page N] [--before C] [--json]` | received, sent, fees and rewards, newest first, with the running balance; each line names its cause when there is one, as `sent (fx-trade)` or `received (puzzle-prize)` (`--json`: `"cause"`) |
 | `tx HASH --query PATH --network ID [--key FILE] [--json]` | included (height, position, memo, events), pending in this wallet, or unknown |
 | `pending --query PATH --network ID --key FILE [--forget HASH]` | this wallet's transfers not yet included |
 | `rewards --query PATH --network ID (--key \| --address) [--since DATE] [--by day\|kind] [--json]` | reward totals |

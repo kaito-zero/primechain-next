@@ -1334,6 +1334,57 @@ bool decode(const Bytes& data, CashTx& out, const Limits& limits, std::string& e
 
 Hash256 cashTxId(const CashTx& tx) { return sha3(encode(tx)); }
 
+const char* moneyCauseName(MoneyCause c) {
+    switch (c) {
+    case MoneyCause::None: return "";
+    case MoneyCause::BankFound: return "bank-found";
+    case MoneyCause::BankRedeem: return "bank-redeem";
+    case MoneyCause::BankSettle: return "bank-settle";
+    case MoneyCause::BankReserve: return "bank-reserve";
+    case MoneyCause::BankRelease: return "bank-release";
+    case MoneyCause::BankRate: return "bank-rate";
+    case MoneyCause::BankBorrow: return "fed-borrow";
+    case MoneyCause::BankRepay: return "fed-repay";
+    case MoneyCause::FxTrade: return "fx-trade";
+    case MoneyCause::FxFill: return "fx-fill";
+    case MoneyCause::FxDispute: return "fx-dispute";
+    case MoneyCause::BankService: return "bank-service";
+    case MoneyCause::BankDeposit: return "bank-deposit";
+    case MoneyCause::ReserveShare: return "reserve-share";
+    case MoneyCause::ReserveTopUp: return "reserve-top-up";
+    case MoneyCause::RedemptionOverdue: return "redemption-overdue";
+    case MoneyCause::FedLoanDefault: return "fed-loan-default";
+    case MoneyCause::FedLoanClosed: return "fed-loan-closed";
+    case MoneyCause::FxPaid: return "fx-paid";
+    case MoneyCause::FxRefund: return "fx-refund";
+    case MoneyCause::NoteIssue: return "note-issue";
+    case MoneyCause::NoteEndorse: return "note-endorse";
+    case MoneyCause::NotePay: return "note-pay";
+    case MoneyCause::NoteClaim: return "note-claim";
+    case MoneyCause::NoteBid: return "note-bid";
+    case MoneyCause::NoteAuction: return "note-auction";
+    case MoneyCause::AccountLien: return "account-lien";
+    case MoneyCause::PuzzleCommit: return "puzzle-commit";
+    case MoneyCause::PuzzleReveal: return "puzzle-reveal";
+    case MoneyCause::PuzzleFund: return "puzzle-fund";
+    case MoneyCause::PuzzleClose: return "puzzle-close";
+    case MoneyCause::PuzzleRefund: return "puzzle-refund";
+    case MoneyCause::PuzzlePrize: return "puzzle-prize";
+    case MoneyCause::CashBuy: return "cash-buy";
+    case MoneyCause::CashRefresh: return "cash-refresh";
+    case MoneyCause::CashRedeem: return "cash-redeem";
+    case MoneyCause::CashSeal: return "cash-seal";
+    case MoneyCause::CashClaim: return "cash-claim";
+    case MoneyCause::CashStamp: return "cash-stamp";
+    case MoneyCause::CashClaimPaid: return "cash-claim-paid";
+    case MoneyCause::CashRest: return "cash-rest";
+    case MoneyCause::RingIncome: return "ring-income";
+    }
+    return nullptr;
+}
+
+bool isMoneyCause(std::uint8_t v) { return moneyCauseName(static_cast<MoneyCause>(v)) != nullptr; }
+
 Hash256 cashClaimSeal(const CashTx& claim) {
     Writer w;
     w.text("primechain-next/cash-claim-seal");

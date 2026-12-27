@@ -633,6 +633,39 @@ struct BlockHeader {                  // D9 (no previous prime)
     Hash256 finance_root{};           // reserved (monetary layer)
 };
 
+// History labels (2026-12-26): why a balance changed, as the engine reports it beside sent/received/fee.
+// Not chain data: the follower's index keeps it and query answers carry it. None: a plain transfer, a reward,
+// or anything the kind already says. Bank transaction causes equal their BankKind, notes 30 + NoteKind,
+// puzzle transactions 40 + PuzzleKind, cash transactions 50 + CashTxKind; the rest are the per-block steps.
+enum class MoneyCause : std::uint8_t {
+    None = 0,
+    BankFound = 1, BankRedeem = 2, BankSettle = 3, BankReserve = 4, BankRelease = 5, BankRate = 6, BankBorrow = 7,
+    BankRepay = 8, FxTrade = 9, FxFill = 10, FxDispute = 11, BankService = 12,
+    BankDeposit = 19,        // a transfer to a bank's deposit address
+    ReserveShare = 20,       // a deposit's reserve part, moved to the bank's reserve
+    ReserveTopUp = 21,       // the reserve topped up from the operations addresses
+    RedemptionOverdue = 22,  // an overdue redemption paid by the chain
+    FedLoanDefault = 23,     // a late Fed loan collected
+    FedLoanClosed = 24,      // a Fed loan paid in full: pledges and surplus returned
+    FxPaid = 25,             // a filled FX trade's primes released to the bank
+    FxRefund = 26,           // an FX trade not filled in time, back to the customer
+    NoteIssue = 31, NoteEndorse = 32, NotePay = 33, NoteClaim = 34, NoteBid = 35,
+    NoteAuction = 36,        // a ring auction settled
+    AccountLien = 37,        // an account lien collected
+    PuzzleCommit = 41, PuzzleReveal = 42,
+    PuzzleFund = 45,         // the prize moved from the Fed fund into the puzzle's vault
+    PuzzleClose = 46,        // a closed puzzle's prize back to the Fed fund
+    PuzzleRefund = 47,       // a solver's deposit back
+    PuzzlePrize = 48,        // the prize paid to the winner
+    CashBuy = 51, CashRefresh = 52, CashRedeem = 53, CashSeal = 54, CashClaim = 55,
+    CashStamp = 56,          // a redemption's stamp: its value to the Fed fund
+    CashClaimPaid = 57,      // a claim on a closed kind paid
+    CashRest = 58,           // what a closed kind's vault holds after the claims, to the Fed fund
+    RingIncome = 60          // ring income past the founder's debt, back to the owner
+};
+const char* moneyCauseName(MoneyCause cause);  // "fx-trade", ...; "" for None
+bool isMoneyCause(std::uint8_t value);
+
 // Bank drill 2026-12-15, fix 1 (docs/bank-drill-2026-12-15.md): a transaction included as refused. Its
 // form and signatures are good, its nonce is the next one, its state check fails: it pays its fee and uses
 // its nonce, nothing else. The reason is not on chain (each follower has it from its own replay).

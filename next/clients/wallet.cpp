@@ -899,6 +899,12 @@ Address addressArg(std::string& error) {
 
 std::string jsonText(const std::string& s) { return jsonString(s); }
 
+// History labels (2026-12-26): "sent", or "sent (fx-trade)" when the follower names a cause.
+std::string eventText(const query::Event& e) {
+    const std::string kind = query::eventKindName(e.kind);
+    return e.cause == MoneyCause::None ? kind : kind + " (" + moneyCauseName(e.cause) + ")";
+}
+
 int history() {
     std::string error;
     const Address who = addressArg(error);
@@ -931,13 +937,15 @@ int history() {
         const std::string sign = e.event.negative ? "-" : "+";
         if (flag("json")) {
             std::cout << "{\"height\":" << e.event.height << ",\"local_time\":" << t << ",\"kind\":"
-                      << jsonText(query::eventKindName(e.event.kind)) << ",\"asset\":" << jsonText(query::assetText(e.event.asset))
+                      << jsonText(query::eventKindName(e.event.kind))
+                      << (e.event.cause == MoneyCause::None ? "" : ",\"cause\":" + jsonText(moneyCauseName(e.event.cause)))
+                      << ",\"asset\":" << jsonText(query::assetText(e.event.asset))
                       << ",\"amount\":\"" << sign << e.event.amount.str() << "\",\"balance\":\"" << e.balance.str() << "\""
                       << (e.event.ref == query::RefKind::Item ? ",\"item\":\"" + hex(e.event.item) + "\"" : "")
                       << (e.memo.empty() ? "" : ",\"memo\":" + jsonText(std::string(e.memo.begin(), e.memo.end()))) << "}\n";
             continue;
         }
-        std::cout << isoDay(t) << "  h " << e.event.height << "  " << query::eventKindName(e.event.kind) << "  " << sign
+        std::cout << isoDay(t) << "  h " << e.event.height << "  " << eventText(e.event) << "  " << sign
                   << primeText(e.event.amount) << " " << query::assetText(e.event.asset);
         if (!e.memo.empty()) std::cout << "  memo \"" << std::string(e.memo.begin(), e.memo.end()) << "\"";
         std::cout << "  bal " << primeText(e.balance) << "\n";
@@ -978,7 +986,7 @@ int tx() {
             std::cout << "included: height " << it.height << ", position " << it.position << ", " << query::itemKindName(it.kind) << "\n";
         if (!it.memo.empty()) std::cout << "memo: \"" << std::string(it.memo.begin(), it.memo.end()) << "\"\n";
         for (const auto& e : it.events)
-            std::cout << "  " << e.address << "  " << query::eventKindName(e.kind) << "  " << (e.negative ? "-" : "+")
+            std::cout << "  " << e.address << "  " << eventText(e) << "  " << (e.negative ? "-" : "+")
                       << primeText(e.amount) << " " << query::assetText(e.asset) << "\n";
         return 0;
     }
@@ -4186,7 +4194,17 @@ int main(int argc, char** argv) {
             return pending();
         }
         if (command == "send-many" && flag("dry-run") && opt("connect").empty()) return usage();
-        if (opt("network").empty() || opt("connect").empty()) return usage();
+        if (opt("network").empty() || opt("connect").empty()) {
+            // 2026-12-22 fix list: say what is missing instead of the whole usage text.
+            static const std::set<std::string> kNeedsValidator{"balance", "bank-cosign", "bank-found", "bank-rate", "bank-redeem", "bank-release", "bank-reserve", "bank-service", "bank-settle", "bulk-send", "cash", "cash-buy", "cash-claim", "cash-give", "cash-pay", "cash-redeem", "cash-request", "cash-seal", "cash-take", "fed-borrow", "fed-repay", "fx-buy", "fx-dispute", "fx-fill", "fx-pay", "fx-refund", "note-bid", "note-claim", "note-cosign", "note-endorse", "note-issue", "note-pay", "puzzle-solve", "ring-find", "ring-open", "ring-payee", "send-many", "transfer", "upgrade"};
+            if (!kNeedsValidator.count(command)) return usage();
+            std::cerr << command << ": needs " << (opt("network").empty() ? "--network ID" : "")
+                      << (opt("network").empty() && opt("connect").empty() ? " and " : "")
+                      << (opt("connect").empty() ? "--connect HOST:PORT[,HOST:PORT]" : "")
+                      << ", or the same as `network = ...` and `connect = ...` lines in ~/.primechain-next/wallet.conf"
+                         " (docs/miner-and-wallet.md)\n";
+            return 64;
+        }
         if (command == "balance") return balance();
         if (command == "transfer") return transfer();
         if (command == "upgrade") return upgrade();

@@ -127,10 +127,24 @@ void submit(Engine& e, const RangeSubmission& r) {
     require(e.submitRange(r, error), "range rejected: " + error);
 }
 
+// History labels (2026-12-26): every cause an engine with report_changes noted, per test (see causesSeen).
+std::set<MoneyCause> g_causes;
+
 void closeWith(Engine& e, const Miner& m) {
     std::string error;
     const auto p = e.acceptedFrontier().get_ui() + 1;
     require(e.closeBlock(makePrime(e, m, p), error).has_value(), "prime rejected: " + error);
+    if (e.policy().report_changes && e.lastChangesHeight() == e.height())
+        for (const auto& c : e.lastChanges()) g_causes.insert(c.cause);
+}
+
+// The labels a test's money moves must carry; each one missing is named.
+void requireCauses(const std::string& test, std::initializer_list<MoneyCause> expected) {
+    std::string seen;
+    for (const auto c : g_causes) seen += std::string(" ") + (c == MoneyCause::None ? "none" : moneyCauseName(c));
+    std::cout << test << ": history labels seen:" << seen << "\n";
+    for (const auto c : expected) require(g_causes.count(c) == 1, test + ": no money move labelled " + moneyCauseName(c));
+    g_causes.clear();
 }
 
 // Mine every block whose closing prime is <= limit; ranges split across miners for variety.
@@ -488,6 +502,8 @@ void mineDecided(Engine& e, const std::vector<Miner>& miners) {
     const PrimeSubmission prime = makePrime(e, miners[1], e.acceptedFrontier().get_ui() + 1);
     const auto contents = e.buildPrimeContents(prime, error);
     require(contents && e.applyDecidedPrime(prime, *contents, error).has_value(), "decided prime: " + error);
+    if (e.policy().report_changes && e.lastChangesHeight() == e.height())
+        for (const auto& c : e.lastChanges()) g_causes.insert(c.cause);
 }
 
 // Memory audit 2026-12-17: who may wait, how many, how far ahead, how long.
@@ -3311,6 +3327,8 @@ void notesTests() {
 // asset, and every payment here is put together from many assets, as on the testnet.
 void banksRealTests() {
     Policy policy;
+    policy.report_changes = true;  // history labels
+    g_causes.clear();
     policy.epoch_length = 1000;
     policy.parameters[pid(Param::BankWaiting)] = 2;
     policy.parameters[pid(Param::FxDeadline)] = 4;
@@ -3542,6 +3560,47 @@ void banksRealTests() {
                     e.lastRefusals()[0].second == "the operations addresses hold less than the redemption",
                 "9 P owed, 5 P held: refused at inclusion");
     }
+    // History labels: a trade not filled goes back at its deadline (fx-refund); a filled one disputed (fx-dispute).
+    {
+        auto lock = [&](std::uint8_t tag) {
+            BankTx t = makeBank(e, C1, BankKind::FxTrade, e.nonce(C1.address) + 1, Integer(2));
+            t.bank = id;
+            t.currency = kFxBtc;
+            t.side = kFxCustomerBuys;
+            t.other_amount = Amount(1000000);
+            t.quote[0] = tag;
+            t.money = gather(C1.address, ps(1), kMaxNoteMoney, nullptr);
+            t.fee_asset = feeAsset(C1.address, t.money);
+            signBank(e, t, C1, everyone);
+            require(e.submitBank(t, error), "a 1 P lock: " + error);
+            mineOne(e, miners);
+            const Hash256 tid = fxTradeId(t);
+            require(e.banks().fx_locks.count(tid) == 1, "1 P locked");
+            return tid;
+        };
+        const Hash256 lone = lock(7);
+        const std::uint64_t lone_due = e.banks().fx_locks.at(lone).due;
+        const Hash256 argued = lock(8);
+        BankTx fill2 = makeBank(e, O, BankKind::FxFill, e.nonce(O.address) + 1, feeAsset(O.address, {}));
+        fill2.bank = id;
+        fill2.trade = argued;
+        fill2.other_tx[0] = 8;
+        signBank(e, fill2, O, everyone);
+        require(e.submitBank(fill2, error), "fill: " + error);
+        mineOne(e, miners);
+        BankTx dispute = makeBank(e, C1, BankKind::FxDispute, e.nonce(C1.address) + 1, feeAsset(C1.address, {}));
+        dispute.bank = id;
+        dispute.trade = argued;
+        dispute.evidence = Bytes{'n', 'o', ' ', 'B', 'T', 'C'};
+        signBank(e, dispute, C1, everyone);
+        require(e.submitBank(dispute, error), "dispute: " + error);
+        mineOne(e, miners);
+        while (e.height() <= lone_due) mineOne(e, miners);
+        require(!e.banks().fx_locks.count(lone), "the unfilled lock went back");
+    }
+    requireCauses("banks_real", {MoneyCause::None, MoneyCause::BankFound, MoneyCause::BankRedeem, MoneyCause::BankSettle,
+                                 MoneyCause::FxTrade, MoneyCause::FxFill, MoneyCause::FxDispute, MoneyCause::BankDeposit,
+                                 MoneyCause::ReserveShare, MoneyCause::FxPaid, MoneyCause::FxRefund});
     std::cout << "banks_real: founding at 1,000 P, a 50 P deposit, a 40 P settlement, FX at 10 P (price, lock, fill, release) "
                  "from mined holdings ok in "
               << seconds() - t0 << " s\n";
@@ -3556,6 +3615,8 @@ void puzzleTests() {
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = (fs::path(tmpl) / "chain").string();
     Policy policy;
+    policy.report_changes = true;  // history labels
+    g_causes.clear();
     policy.governance_notice = 3;
     policy.epoch_length = 1000;
     policy.snapshot_interval = 5;
@@ -3916,6 +3977,8 @@ void puzzleTests() {
     }
     fs::remove_all(tmpl);
     std::cout << "puzzles: " << checks << " checks passed\n";
+    requireCauses("puzzles", {MoneyCause::None, MoneyCause::PuzzleCommit, MoneyCause::PuzzleFund, MoneyCause::PuzzleClose,
+                              MoneyCause::PuzzleRefund, MoneyCause::PuzzlePrize});
 }
 
 void certificateTests() {
@@ -4276,10 +4339,17 @@ struct CashTestAccess {
                     k.closing->left == Amount(2), "three equal payouts leave two units");
             refused(sim, claim(3, holder), "nothing is left", "remainder cannot fund another share");
             const Amount before = sim.mainBalance(fed);
-            while (sim.height_ + 1 <= start + 701) block(sim);
+            sim.policy_.report_changes = true;  // history labels: the rest is labelled cash-rest
+            bool labelled = false;
+            while (sim.height_ + 1 <= start + 701) {
+                block(sim);
+                for (const auto& c : sim.lastChanges())
+                    labelled |= c.cause == MoneyCause::CashRest && c.address == fed && !c.negative && c.amount == Amount(2);
+            }
             require(k.closing->done && k.closing->left == Amount{} && sim.mainBalance(vault) == Amount{} &&
                     sim.mainBalance(fed) == *before.add(Amount(2)) && k.lots_head == k.lots_tail,
                     "the Fed fund receives exactly the rounding remainder");
+            require(labelled, "the remainder's move is labelled cash-rest");
         });
         scenario("claim limits", [&](Engine& sim) {
             fill(sim, 500, 0);
@@ -4326,6 +4396,8 @@ void cashTests(const std::string& vectors) {
     require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
     const std::string dir = (fs::path(tmpl) / "chain").string();
     Policy policy;
+    policy.report_changes = true;  // history labels
+    g_causes.clear();
     policy.governance_notice = 3;
     policy.epoch_length = 100000;
     policy.snapshot_interval = 5;
@@ -4619,6 +4691,8 @@ void cashTests(const std::string& vectors) {
     require(again->cashKinds().at({1, 1000}).closing->paid == 1 && again->balance(D.address, a) == *had.add(Amount(1000)),
             "the claim is paid at full value after the reopen");
     std::cout << "cash: series by vote, bank buys, a refresh and a redemption with real proofs, a copied proof, slots, speed limit, both freezes, full tree, reopen ok\n";
+    requireCauses("cash", {MoneyCause::None, MoneyCause::BankFound, MoneyCause::CashBuy, MoneyCause::CashRedeem,
+                           MoneyCause::CashSeal, MoneyCause::CashStamp, MoneyCause::CashClaimPaid});
 }
 
 int main(int argc, char** argv) {

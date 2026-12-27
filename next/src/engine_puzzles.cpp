@@ -88,6 +88,7 @@ bool Engine::submitPuzzle(const PuzzleTx& t, std::string& error) {
 }
 
 bool Engine::applyPuzzle(const PuzzleTx& t, std::uint64_t index, std::string& error) {
+    const Cause cause(*this, static_cast<MoneyCause>(40 + static_cast<int>(t.kind)));
     const std::uint64_t h = height_ + 1;
     const auto it = puzzles_.find(t.puzzle);
     if (it == puzzles_.end()) { error = "no puzzle with that ID"; return false; }
@@ -157,6 +158,7 @@ void Engine::fundPuzzles() {
             it = puzzles_.erase(it);  // never opened: nothing moved
             continue;
         }
+        const Cause cause(*this, MoneyCause::PuzzleFund);
         const Amount moved = moveMain(fedFundAddress(), puzzleVaultAddress(it->first), z.spec.prize, it->first);
         if (moved != z.spec.prize) throw std::logic_error("the Fed fund refused a checked puzzle prize");
         z.status = Puzzle::Status::Open;
@@ -172,6 +174,7 @@ void Engine::puzzleStep() {
     const std::uint64_t h = height_ + 1;
     auto refund = [&](const PuzzleCommitRecord& c, const Hash256& item) {
         if (c.deposit == Amount{}) return;
+        const Cause cause(*this, MoneyCause::PuzzleRefund);
         const AssetId asset = AssetId::main(c.deposit_asset);
         if (policy_.report_changes) noteChange(BalanceChange::Kind::Received, c.solver, asset, false, c.deposit, item);
         ledger_.credit(asset, c.solver, c.deposit, h);
@@ -181,7 +184,10 @@ void Engine::puzzleStep() {
     };
     for (auto& [id, z] : puzzles_) {
         if (z.status == Puzzle::Status::Closing) {
-            moveMain(puzzleVaultAddress(id), fedFundAddress(), mainHeld(puzzleVaultAddress(id)), id);
+            {
+                const Cause cause(*this, MoneyCause::PuzzleClose);
+                moveMain(puzzleVaultAddress(id), fedFundAddress(), mainHeld(puzzleVaultAddress(id)), id);
+            }
             for (const auto& c : z.commits) refund(c, id);
             z.commits.clear();
             z.status = Puzzle::Status::Closed;
@@ -195,7 +201,10 @@ void Engine::puzzleStep() {
                 if (c.revealed && (!best || c.height < best->height || (c.height == best->height && c.index < best->index))) best = &c;
             if (!best) throw std::logic_error("a puzzle with a valid reveal has no revealed commit");
             z.winner = best->solver;
-            moveMain(puzzleVaultAddress(id), z.winner, mainHeld(puzzleVaultAddress(id)), id);
+            {
+                const Cause cause(*this, MoneyCause::PuzzlePrize);
+                moveMain(puzzleVaultAddress(id), z.winner, mainHeld(puzzleVaultAddress(id)), id);
+            }
             for (const auto& c : z.commits) (c.revealed ? refund(c, id) : forfeit(c));
             z.commits.clear();
             z.status = Puzzle::Status::Solved;

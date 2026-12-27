@@ -104,6 +104,7 @@ struct BalanceChange {
         RingAward = 9      // R11: a new ring prime's issuance due to an address
     };
     Kind kind{Kind::Sent};
+    MoneyCause cause{MoneyCause::None};  // history labels: what moved it (set by Engine::Cause scopes)
     Address address;
     AssetId asset;
     bool negative{false};
@@ -755,6 +756,16 @@ private:
     Hash256 open_batch_hash_{};                               // B3.6: the ring batch of the open block (zero: none)
     std::uint64_t outcomes_height_{0};                        // the block lastRingOutcomes() describes
     std::vector<BalanceChange> changes_;                      // T1a: of height changes_height_ (not state)
+    MoneyCause cause_{MoneyCause::None};                      // history labels: the cause noteChange records
+    // Sets the cause of the changes noted while it lives (nested scopes restore the outer one).
+    struct Cause {
+        Engine& e;
+        MoneyCause outer;
+        Cause(Engine& engine, MoneyCause c) : e(engine), outer(engine.cause_) { e.cause_ = c; }
+        ~Cause() { e.cause_ = outer; }
+        Cause(const Cause&) = delete;
+        Cause& operator=(const Cause&) = delete;
+    };
     std::uint64_t changes_height_{0};
     std::map<std::pair<AssetId, Address>, Amount> changes_before_;
     // State store: the chain primes, balances and pools are in ledger_.state(); the accounts (keys and

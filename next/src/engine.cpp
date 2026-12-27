@@ -246,6 +246,7 @@ void Engine::noteChange(BalanceChange::Kind kind, const Address& address, const 
         changes_before_.emplace(key, fresh_asset ? Amount{} : ledger_.owned(asset, address));
     BalanceChange c;
     c.kind = kind;
+    c.cause = cause_;
     c.address = address;
     c.asset = asset;
     c.negative = negative;
@@ -548,6 +549,8 @@ bool Engine::applyTransfer(const Transfer& t, std::string& error) {
     if (policy_.report_changes) {  // T1a: one sent and one received per output, then the fee
         const Hash256 item = sha3(encode(t));
         for (const auto& c : credits) {
+            const auto role = bankRoleOf(banks_, c.receiver);  // history labels: a deposit at a bank
+            const Cause cause(*this, role && role->second == BankRole::Deposit ? MoneyCause::BankDeposit : MoneyCause::None);
             noteChange(BalanceChange::Kind::Sent, t.sender, c.asset, true, c.amount, item);
             noteChange(BalanceChange::Kind::Received, c.receiver, c.asset, false, c.amount, item);
         }
