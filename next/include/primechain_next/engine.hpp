@@ -571,6 +571,8 @@ private:
     Moved payFromOperations(const Hash256& bank, const Address& to, const Amount& amount, const Hash256& item, std::size_t& pieces);
     Amount reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const;  // rho of deposits plus unpaid redemptions
     void defaultFedLoans();           // part 2, in bankStep: Fed loans past their deadline
+    Amount fedFree() const;           // what the Fed fund holds and has not promised (BankTable::payouts)
+    void payFedPromises();            // after the openings are funded: the oldest promise first, with the pieces left
     void closeFedLoan(const Hash256& id);  // paid in full: what the Fed still holds for it goes back to the bank
     void bankStep();                  // part 2, after settleOverdueRedemptions: activation, rates, interest
     // The FX desk: would the bank's net open position stay within parameter 71 (or the caps 75/76 before a
@@ -721,7 +723,8 @@ private:
     bool checkPuzzleForm(const PuzzleTx& tx, std::string& error) const;
     bool checkPuzzleProposal(const GovernanceProposal& p, std::string& error) const;
     bool applyPuzzle(const PuzzleTx& tx, std::uint64_t index, std::string& error);
-    void fundPuzzles();                                       // start of the puzzle section: openings take their prize
+    void fundPuzzles();                                       // start of the puzzle section: openings are promised their prize
+    void drawPuzzleTarget(const Hash256& id, Puzzle& z) const;  // from the block just sealed
     bool emptyVault(const Hash256& id, const Puzzle& z, const Address& to);
     void puzzleStep();                                        // end of the puzzle section: settle, expire, close
     void encodePuzzles(Writer& w) const;

@@ -632,6 +632,8 @@ bool answerBanks(const QueryEnv& env, const query::BanksRequest& q, Answer& out,
     }
     for (const auto& [id, l] : t.loans)  // the listed banks' Fed loans (few: each needs Fed shares)
         if (listed.count(l.bank) && a.loans.size() < query::kDefaultPage) a.loans.push_back(query::LoanEntry{id, l});
+    for (const auto& e : a.loans)
+        if (const Amount left = fedPayoutLeft(t, e.id); left != Amount{}) a.arriving.emplace_back(e.id, left);
     for (const auto& [id, l] : t.fx_locks)  // the listed banks' open FX trades (at most 256 per bank)
         if (listed.count(l.bank) && a.fx_locks.size() < query::kMaxPage) a.fx_locks.push_back(query::FxLockEntry{id, l});
     for (const std::uint64_t c : {kFxBtc, kFxUsdtTron})

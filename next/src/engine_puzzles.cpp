@@ -148,26 +148,30 @@ bool Engine::applyPuzzle(const PuzzleTx& t, std::uint64_t index, std::string& er
 
 // ---------------------------------------------------------------- per block
 
-// Openings scheduled at this height take their prize from the Fed fund, or are dropped if it holds less.
+void Engine::drawPuzzleTarget(const Hash256& id, Puzzle& z) const {
+    if (z.spec.check == kPuzzleEcLog) puzzlePoint(z.spec, tip_, id, z.target, z.target_y);
+    else z.target = puzzleTarget(z.spec.p, tip_, id);
+}
+
+// Openings scheduled at this height are promised their prize by the Fed fund, or dropped if it has less that is
+// free. Then the fund pays what it has promised (payFedPromises): a prize in few pieces at once, a large one over
+// the next blocks. A puzzle voted closed before its prize is complete gets no more of it.
 void Engine::fundPuzzles() {
-    const std::uint64_t h = height_ + 1;
+    if (std::erase_if(banks_.payouts, [&](const FedPayout& p) {
+            return p.kind == FedPayoutKind::Prize && puzzles_.at(p.id).status == Puzzle::Status::Closing;
+        }) > 0)
+        finance_root_cache_.reset();
     for (auto it = puzzles_.begin(); it != puzzles_.end();) {
-        Puzzle& z = it->second;
-        if (z.status != Puzzle::Status::Opening) { ++it; continue; }
-        const auto limit = static_cast<std::size_t>(parameter(Param::PaymentPieces));
-        const std::size_t pieces = piecesFor({fedFundAddress()}, z.spec.prize, limit);
-        if (mainHeld(fedFundAddress()) < z.spec.prize || pieces > limit) {  // not there, or in too many pieces
+        const Puzzle& z = it->second;
+        if (z.status != Puzzle::Status::Opening || fedPayoutLeft(banks_, it->first) != Amount{}) { ++it; continue; }
+        if (fedFree() < z.spec.prize) {
             it = puzzles_.erase(it);  // never opened: nothing moved
             continue;
         }
-        if (pieces > step_pieces_) { ++it; continue; }  // the next block has room again
-        const Cause cause(*this, MoneyCause::PuzzleFund);
-        const Amount moved = moveMain(fedFundAddress(), puzzleVaultAddress(it->first), z.spec.prize, it->first, step_pieces_).amount;
-        if (moved != z.spec.prize) throw std::logic_error("the Fed fund refused a checked puzzle prize");
-        z.status = Puzzle::Status::Open;
-        z.opened = h;
+        banks_.payouts.push_back({FedPayoutKind::Prize, it->first, z.spec.prize});
         ++it;
     }
+    payFedPromises();
 }
 
 // Pays out a puzzle's vault, the largest pieces first; true once it is empty or the prize has been moved (what

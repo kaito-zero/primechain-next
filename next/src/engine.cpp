@@ -774,8 +774,7 @@ void Engine::activateScheduled(std::uint64_t height) {
                 Puzzle z;
                 z.spec = p.puzzle;
                 z.status = Puzzle::Status::Opening;  // funded from the Fed fund in the next block, or dropped
-                if (p.puzzle.check == kPuzzleEcLog) puzzlePoint(p.puzzle, tip_, id, z.target, z.target_y);
-                else z.target = puzzleTarget(p.puzzle.p, tip_, id);
+                drawPuzzleTarget(id, z);  // drawn again if the prize takes more than this block (payFedPromises)
                 z.opened = height;
                 puzzles_.emplace(id, std::move(z));
             }
@@ -1798,6 +1797,8 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
         }
     }
     if (!r.done()) return fail("trailing bytes");
+    for (const auto& p : banks_.payouts)
+        if (p.kind == FedPayoutKind::Prize && !puzzles_.count(p.id)) return fail("a promised prize without its puzzle");
     return true;
 }
 

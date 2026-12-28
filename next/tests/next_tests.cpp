@@ -4268,6 +4268,20 @@ void certificateTests() {
 // inside a dry run, so the engine is left as it was.
 namespace primechain::next {
 struct CashTestAccess {
+    // A puzzle voted closed while its prize is still arriving: no more of it is paid, and its part goes back.
+    static void closeOpening(const Engine& engine, const Hash256& id) {
+        const Amount whole = *engine.mainBalance(fedFundAddress()).add(engine.mainBalance(puzzleVaultAddress(id)));
+        require(engine.dryRun([&](Engine& sim) {
+            sim.puzzles_.at(id).status = Puzzle::Status::Closing;
+            for (int block = 0; block < 9 && sim.puzzles_.at(id).status != Puzzle::Status::Closed; ++block) {
+                sim.step_pieces_ = 100;
+                sim.fundPuzzles();
+                require(sim.banks_.payouts.empty(), "nothing more is promised");
+                sim.puzzleStep();
+            }
+            return sim.puzzles_.at(id).status == Puzzle::Status::Closed && sim.mainHeld(fedFundAddress()) == whole;
+        }), "a closed opening gives its part back");
+    }
     // Payments in pieces (2026-12-27): the steps of the chain itself, each called alone with 100 pieces.
     static void pieces(const Engine& engine, const Hash256& id, const Address& rich, const Address& nobody) {
         std::string why;
@@ -5257,6 +5271,191 @@ void pieceTests() {
     std::cout << "pieces: transfers wait, payments go on over blocks, largest first, freeze rules, replay ok\n";
 }
 
+// The Fed fund's promises (founder, 2026-12-28): a loan and a prize in more pieces than a block moves are paid over
+// blocks; what is promised is not lent twice; a restart in the middle goes on; a closed opening gives its part back.
+void promiseTests() {
+    namespace fs = std::filesystem;
+    std::string tmpl = (fs::temp_directory_path() / "pcnext-promise-XXXXXX").string();
+    require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
+    const std::string dir = tmpl + "/chain";
+    TestPolicy policy;
+    policy.epoch_length = 100000;
+    policy.snapshot_interval = 1;
+    policy.governance_notice = 3;
+    policy.parameters[pid(Param::FedTaxBp)] = 0;  // the fund holds what this test sends it
+    policy.parameters[pid(Param::PaymentPieces)] = 100;
+    policy.parameters[pid(Param::TransactionPieces)] = 2000;
+    policy.parameters[pid(Param::BankMinCapital)] = 3000;
+    policy.parameters[pid(Param::BankWaiting)] = 2;
+    policy.parameters[pid(Param::DiscountLimit)] = 100;
+    policy.parameters[pid(Param::MinFedLoan)] = 1;
+    const Val val = newVal(policy.network_id);
+    Genesis genesis;
+    genesis.validators.push_back(val.record);
+    const std::vector<Miner> miners{newMiner(), newMiner()};
+    const Miner D1 = newMiner(), O1 = newMiner(), D2 = newMiner(), O2 = newMiner();
+    const std::vector<const Miner*> everyone{&miners[0], &miners[1], &D1, &O1, &D2, &O2};
+    std::string error;
+    auto e = Engine::open(dir, policy, genesis, error);
+    require(e.has_value(), "store: " + error);
+    mineTo(*e, 9000, miners);
+    const Address fund = fedFundAddress();
+    auto send = [&](const Miner& from, const Address& to, std::size_t n, std::uint64_t amount) {  // n primes, one transfer
+        const Integer fee = assetWith(*e, from, 100000);
+        std::vector<TransferInput> in;
+        std::vector<TransferOutput> out;
+        for (std::uint64_t q = 5; out.size() < n && q <= e->chainFrontier().get_ui(); q = nextPrime(q)) {
+            if (Integer(q) == fee || e->balance(from.address, q) < Amount(amount) || e->balance(to, q) != Amount{}) continue;
+            in.push_back({q, Amount(amount)});
+            out.push_back({q, Amount(amount), to});
+        }
+        require(out.size() == n, "enough primes");
+        in.push_back({fee, Amount(1)});
+        std::sort(in.begin(), in.end(), [](const auto& x, const auto& y) { return x.asset < y.asset; });
+        require(e->submitTransfer(makeTransfer(*e, from, in, out, fee, 1, e->nonce(from.address) + 1), error), "send: " + error);
+        mineDecided(*e, miners);
+    };
+    std::vector<Hash256> ids;
+    for (int i = 0; i < 2; ++i) {
+        const Miner &F = miners[static_cast<std::size_t>(i)], &D = i ? D2 : D1, &O = i ? O2 : O1;
+        send(F, O.address, 50, 20000);
+        BankTx found = makeBank(*e, F, BankKind::Found, e->nonce(F.address) + 1, assetWith(*e, F, 100));
+        found.founders = {{F.address, Amount(500000)}};
+        found.roles = {{BankRole::Deposit, D.address}, {BankRole::Operations, O.address}};
+        signBank(*e, found, F, everyone);
+        require(e->submitBank(found, error), "found: " + error);
+        mineDecided(*e, miners);
+        ids.push_back(bankId(found));
+        require(e->banks().banks.count(ids.back()), "founded");
+    }
+    while (!e->banks().banks.at(ids[1]).active) mineDecided(*e, miners);
+    send(miners[0], fund, 300, 1000);
+    send(miners[1], fund, 300, 1000);
+    const Amount held = e->mainBalance(fund);
+    require(held == Amount(630000), "the fund: 600 small pieces and two banks' shares");
+    const NoteTx owe = makeNote(*e, O2, NoteKind::Issue, e->nonce(O2.address) + 1, assetWith(*e, O2, 100), {}, {{e->height() + 5000, Amount(500000)}}, O1.address);
+    require(e->submitNote(owe, error), "note: " + error);
+    mineDecided(*e, miners);
+    require(e->notes().count(noteId(owe)), "one large note");
+
+    // A loan of 330,000u on it: 304 pieces or so.
+    auto bankTx = [&](BankKind kind) {
+        BankTx b = makeBank(*e, O1, kind, e->nonce(O1.address) + 1, assetWith(*e, O1, 100));
+        b.bank = ids[0];
+        return b;
+    };
+    BankTx borrow = bankTx(BankKind::Borrow);
+    borrow.notes = {noteId(owe)};
+    borrow.amount = Amount(330000);
+    signBank(*e, borrow, O1, everyone);
+    const Hash256 loan = fedLoanId(borrow);
+    const Amount had = e->mainBalance(O1.address);
+    require(e->submitBank(borrow, error), "borrow: " + error);
+    mineDecided(*e, miners);
+    require(e->banks().loans.count(loan) && e->lastRefusals().empty(), "the loan is made");
+    const FedLoan first = e->banks().loans.at(loan);
+    int blocks = 1;
+    for (; fedPayoutLeft(e->banks(), loan) != Amount{}; ++blocks) {
+        const Amount left = fedPayoutLeft(e->banks(), loan);
+        const FedLoan& l = e->banks().loans.at(loan);
+        require(blocks < 10 && left < Amount(330000) && *e->mainBalance(fund).add(Amount(330000)) == *held.add(left), "a part each block");
+        require(l.since == e->height() && l.due - l.since == first.due - first.since && l.least - l.since == first.least - first.since && l.principal == Amount(330000),
+                "the interest and the deadline wait for the last part");
+        if (blocks == 1) {  // not repaid before it is paid out; a restart in the middle changes nothing
+            BankTx repay = bankTx(BankKind::Repay);
+            repay.loan = loan;
+            signBank(*e, repay, O1, everyone);
+            std::string why;
+            if (e->submitBank(repay, why)) {
+                mineDecided(*e, miners);
+                require(e->lastRefusals().size() == 1 && e->banks().loans.count(loan), "a repayment before the last part is refused");
+            } else {
+                require(why.find("still paying") != std::string::npos, "a repayment before the last part is refused: " + why);
+                mineDecided(*e, miners);
+            }
+            require(e->verifyState(error, true), "verify: " + error);
+            const Hash256 root = e->stateRoot();
+            const auto promised = e->banks().payouts;
+            e.reset();
+            e = Engine::open(dir, policy, genesis, error);
+            require(e && e->stateRoot() == root && e->banks().payouts == promised && promised.size() == 1, "reopened in the middle: " + error);
+            continue;
+        }
+        mineDecided(*e, miners);
+    }
+    const FedLoan& paid = e->banks().loans.at(loan);
+    require(blocks == 4 && paid.since == e->height() && paid.due == first.due + 3 && e->mainBalance(fund) == Amount(300000), "paid out in four blocks: " + std::to_string(blocks));
+    require(!(e->mainBalance(O1.address) < *had.add(Amount(329990))), "the bank has it all");
+    for (int i = 0; i < 6 && e->banks().loans.count(loan); ++i) {  // it can be repaid now, in parts too
+        BankTx repay = bankTx(BankKind::Repay);
+        repay.loan = loan;
+        signBank(*e, repay, O1, everyone);
+        require(e->submitBank(repay, error), "repay: " + error);
+        mineDecided(*e, miners);
+    }
+    require(!e->banks().loans.count(loan) && !(e->mainBalance(fund) < Amount(630000)), "repaid, with interest");
+
+    // Two prizes a block apart: the fund can promise only the first. It opens with its last part.
+    send(miners[0], fund, 200, 1000);
+    send(miners[1], fund, 200, 1000);
+    std::uint64_t sequence = 0;
+    auto vote = [&](std::uint64_t from, std::uint64_t prize) {
+        GovernanceTx g;
+        g.kind = GovernanceTxKind::Vote;
+        GovernanceProposal& q = g.proposal;
+        q.kind = GovernanceKind::PuzzleOpen;
+        const std::uint64_t modulus = nextPrime(from);
+        q.puzzle.p = modulus;
+        std::vector<Integer> f;
+        std::vector<PrattStep> st;
+        require(pratt::build(modulus, q.puzzle.witness, f, st), "certificate");
+        q.puzzle.factors = f;
+        q.puzzle.steps = st;
+        q.puzzle.prize = Amount(prize);
+        q.puzzle.deposit = Amount(10);
+        q.puzzle.reveal_window = 3;
+        q.network_id = policy.network_id;
+        q.validator_set_digest = e->validatorSetDigest();
+        q.effective_height = e->height() + 8;
+        q.expiry_height = e->height() + 50;
+        q.sequence = ++sequence;
+        g.signer_key = val.consensus.key.public_key;
+        g.signature = sign(val.consensus, governanceSigningPayload(g));
+        require(e->submitGovernance(g, error), "vote: " + error);
+        return proposalId(q);
+    };
+    const Hash256 za = vote(200000, 700000);
+    mineDecided(*e, miners);
+    const Hash256 zb = vote(300000, 690000);
+    for (int i = 0; i < 20 && e->banks().payouts.empty(); ++i) mineDecided(*e, miners);
+    require(e->banks().payouts.size() == 1, "one prize is promised");
+    for (int i = 0; i < 2; ++i) mineDecided(*e, miners);
+    require(e->puzzles().size() == 1, "the other did not fit beside it");
+    const Hash256 z = e->puzzles().begin()->first;
+    require(z == za && zb != za && e->puzzles().at(z).status == Puzzle::Status::Opening && e->puzzles().at(z).target == 0, "opening: no numbers yet");
+    CashTestAccess::closeOpening(*e, z);
+    while (fedPayoutLeft(e->banks(), z) != Amount{}) mineDecided(*e, miners);
+    const Puzzle& open = e->puzzles().at(z);
+    require(open.status == Puzzle::Status::Open && open.opened == e->height() && open.target >= 2 && e->mainBalance(puzzleVaultAddress(z)) == open.spec.prize,
+            "open with its last part, the numbers drawn then");
+
+    require(e->verifyState(error, true), "verify: " + error);
+    const Hash256 root = e->stateRoot();
+    std::vector<Block> all;
+    for (std::uint64_t h = 1; h <= e->height(); ++h) {
+        Bytes raw;
+        std::optional<Bytes> ring;
+        Block blk;
+        require(e->storedHeight(h, raw, ring, error) && decode(raw, blk, policy.limits, error), "stored block: " + error);
+        all.push_back(blk);
+    }
+    auto replayed = Engine::replay(policy, genesis, all, error);
+    require(replayed && replayed->stateRoot() == root, "replay agrees: " + error);
+    e.reset();
+    fs::remove_all(tmpl);
+    std::cout << "promises: a loan and a prize over blocks, nothing promised twice, restart, close, replay ok\n";
+}
+
 int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "engine";
@@ -5277,7 +5476,7 @@ int main(int argc, char** argv) {
         else if (mode == "account_liens") accountLienTests();
         else if (mode == "banks") banksTests();
         else if (mode == "banks_real") banksRealTests();
-        else if (mode == "pieces") pieceTests();
+        else if (mode == "pieces") { pieceTests(); promiseTests(); }
         else if (mode == "certificates") certificateTests();
         else if (mode == "puzzles") puzzleTests();
         else if (mode == "cash") cashTests(argc > 2 ? argv[2] : "experiments/stark_cash/vectors");

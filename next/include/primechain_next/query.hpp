@@ -378,6 +378,7 @@ struct BanksAnswer {
     std::vector<std::pair<std::uint64_t, Amount>> fx_prices;  // per currency, the valuation price (primes per whole coin)
     std::vector<FxLockEntry> fx_locks;          // open locked FX trades of the banks listed (at most a page)
     std::uint64_t interbank_samples{0};         // samples behind interbank_rate (0: none yet; an optional trailing field)
+    std::vector<std::pair<Hash256, Amount>> arriving;  // of the loans listed: what the Fed still pays out (sent when there is any)
     bool operator==(const BanksAnswer&) const = default;
 };
 struct RingInfo {

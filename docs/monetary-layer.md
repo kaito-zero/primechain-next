@@ -2878,13 +2878,14 @@ block, 1,000 to start, and the four rules below:
 
 | Payment | More pieces than the limit |
 |---|---|
-| Fed loan; the bank's side of an FX trade | refused, with the reason; make several smaller ones |
+| The bank's side of an FX trade | refused, with the reason; make several smaller ones |
+| Fed loan; puzzle prize (since 2026-12-28) | promised at once, paid over the next blocks (below) |
 | Repaying the Fed; settling a redemption | pays what fits; the rest stays owed |
 | Fed shares at founding | collected over the waiting period; the bank opens once they are paid |
 | Late Fed loan; overdue redemption; reserve top-up | takes what fits, continues in the next block. A late loan freezes the bank unless the money for all of it is there |
 | What a repaid loan's address still holds | goes back to the bank over blocks if needed; the loan stays listed, owing nothing, until then |
 | Fee pools at an epoch's end | at most 1,000 assets (parameter 97); the others at the next epoch's end |
-| Puzzle prize | a prize that needs more is refused at the vote's effect; winner and refunds are paid over blocks if needed |
+| A puzzle's winner, or the prize of a closed one | paid over blocks if needed |
 | Account liens; cash claims | unchanged: they have their own limits (256 and 512) |
 
    A transaction that fits the limit, but not what is left of this block, waits for the next one. So does
@@ -2893,6 +2894,22 @@ block, 1,000 to start, and the four rules below:
    12.8 P of Fed money; 64 before); larger sums are paid in several transactions.
 5. **Transactions (parameter 98):** the transfers of a block list at most 2,000 pieces together, and each
    other kind of transaction at most half as many. What does not fit waits.
+
+**The Fed fund's promises (agreed and built 2026-12-28).** The tax fills the fund with 0.05 P pieces, so 1,000
+of them are about 50 P: one loan or prize could not be larger. Now:
+
+1. **Promised first.** A loan or a prize in more pieces than parameter 97 is recorded with what is still to pay.
+   Promised money is not free: no other loan or prize can count on it.
+2. **Then paid, block by block,** with the pieces the chain's own steps have left, the oldest promise first. The
+   limit per block does not change. Late loans and the other steps of banks come before it.
+3. **A loan's interest and deadline run from its last part.** Its notes are pledged from the start. It can be
+   repaid once it is paid out.
+4. **A puzzle opens with the last part of its prize,** and its numbers are drawn from the block before that one. Until
+   then it shows none. If the validators close it before, the part that arrived goes back to the fund.
+5. **What fits in one block is paid at once, as before.** Blocks made before this rule stay valid if no loan or
+   prize in them was refused for its pieces.
+
+A loan of 300 P in 0.05 P pieces takes 6 blocks, a prize of 1,000 P takes 20.
 
 **What a piece is (founder, 2026-12-27): one prime sent to one receiver.** A transfer counts its outputs. Its
 inputs need no count: each is also in an output, but for one that pays the fee. Notes, bank transactions and

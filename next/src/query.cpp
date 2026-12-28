@@ -381,6 +381,13 @@ struct AnswerWriter {
             w.varint(l.due);
         }
         w.varint(a.interbank_samples);  // bank drill fix 2: tells "no samples yet" from 0%
+        if (!a.arriving.empty()) {
+            w.varint(a.arriving.size());
+            for (const auto& [id, left] : a.arriving) {
+                w.hash(id);
+                w.amount(left);
+            }
+        }
     }
 };
 
@@ -615,6 +622,12 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
             a.fx_locks.push_back(std::move(e));
         }
         if (!r.done() && (!r.varint(a.interbank_samples) || a.interbank_samples > 1000)) return false;  // optional (fix 2)
+        if (!r.done()) {
+            if (!readCount(r, n) || n == 0 || n > a.loans.size()) return false;
+            a.arriving.resize(n);
+            for (auto& [id, left] : a.arriving)
+                if (!r.hash(id) || !r.amount(left)) return false;
+        }
         out = std::move(a);
         return true;
     }

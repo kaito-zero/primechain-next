@@ -115,6 +115,16 @@ struct FedLoan {
     bool operator==(const FedLoan&) const = default;
 };
 
+// What the Fed fund has promised and not yet paid (founder, 2026-12-28): a loan or a puzzle prize in more pieces
+// than a block moves (parameter 97) is paid over blocks, the oldest promise first. Promised money is not free.
+enum class FedPayoutKind : std::uint8_t { Loan = 1, Prize = 2 };
+struct FedPayout {
+    FedPayoutKind kind{FedPayoutKind::Loan};
+    Hash256 id{};                   // the loan, or the puzzle
+    Amount left;
+    bool operator==(const FedPayout&) const = default;
+};
+
 constexpr std::size_t kInterbankSamples = 16;
 constexpr std::size_t kMaxFedLoans = 16;                       // open Fed loans per bank, at most (bounds the per-block work)
 constexpr std::size_t kFxPriceSamples = 16;                    // the FX valuation price: the median of the latest 16 trades
@@ -127,6 +137,7 @@ struct BankTable {
     std::map<Hash256, Redemption> redemptions;  // pending, by redemption ID
     std::map<Hash256, FedLoan> loans;           // open Fed loans, by loan ID
     bool behind{false};                         // a step stopped at its pieces per block: it goes on in the next one
+    std::vector<FedPayout> payouts;             // oldest first (encoded only when there are any)
     std::vector<std::uint64_t> interbank;       // yearly rates (basis points) of the latest priced bank-to-bank notes
     std::map<Hash256, FxLock> fx_locks;         // open locked FX trades, by trade ID
     std::map<std::uint64_t, std::vector<FxSample>> fx_prices;  // per currency, the latest settled trades, oldest first
@@ -136,7 +147,8 @@ struct BankTable {
     std::map<Hash256, std::size_t> fx_open;
     std::map<std::pair<Hash256, Address>, std::size_t> fx_open_by;
     bool empty() const {
-        return banks.empty() && redemptions.empty() && loans.empty() && interbank.empty() && fx_locks.empty() && fx_prices.empty();
+        return banks.empty() && redemptions.empty() && loans.empty() && interbank.empty() && fx_locks.empty() && fx_prices.empty() &&
+               payouts.empty();
     }
     bool operator==(const BankTable&) const = default;
 };
@@ -156,6 +168,7 @@ Amount bankInterest(const Amount& balance, std::uint64_t rate);
 Amount termInterest(const Amount& amount, std::uint64_t rate, std::uint64_t blocks);
 // What a Fed loan owes in block `height`: principal and interest for the blocks used (rules of 2026-12-17).
 Amount fedLoanOwed(const FedLoan& l, std::uint64_t height);
+Amount fedPayoutLeft(const BankTable& t, const Hash256& id);  // what the Fed still has to pay out on a loan or a prize
 // A payment of `paid` (at most what is owed) in block `height`: interest first, then principal.
 void fedLoanPay(FedLoan& l, const Amount& paid, std::uint64_t height);
 // The interbank rate: the median of the samples (0 without any). The discount rate: that plus the spread,

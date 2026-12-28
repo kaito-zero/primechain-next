@@ -378,14 +378,18 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         const auto owed_new = b.amount.add(termInterest(b.amount, rate, term));
         const auto after = owed_new ? open.add(*owed_new) : std::nullopt;
         if (!limit || !after || *limit < *after) { error = "above the bank's Fed loan limit (parameter 69)"; return false; }
-        if (mainHeld(fedFundAddress()) < b.amount) { error = "the Fed fund does not hold that much"; return false; }
-        if (!admitPayment({fedFundAddress()}, b.amount, /*may_split=*/false, error)) return false;
+        if (fedFree() < b.amount) { error = "the Fed fund does not hold that much beyond what it has promised"; return false; }
+        // In more pieces than a block moves: promised, and paid over the next blocks (founder, 2026-12-28).
+        const auto most = static_cast<std::size_t>(parameter(Param::PaymentPieces));
+        if (piecesFor({fedFundAddress()}, b.amount, most) <= most &&
+            !admitPayment({fedFundAddress()}, b.amount, /*may_split=*/false, error)) return false;
         break;
     }
     case BankKind::Repay: {
         if (!isOperations(b.bank, b.signer)) { error = "only an operations address of the bank repays the Fed"; return false; }
         const auto it = banks_.loans.find(b.loan);
         if (it == banks_.loans.end() || it->second.bank != b.bank || fedLoanOwed(it->second, h) == Amount{}) { error = "unknown or repaid loan"; return false; }
+        if (fedPayoutLeft(banks_, b.loan) != Amount{}) { error = "the Fed is still paying this loan out: repay it after the last part"; return false; }
         if (!operationsCover(b.bank, fedLoanOwed(it->second, h), b.fee)) { error = "the operations addresses hold less than the loan owes"; return false; }
         if (!admitPayment(operationsOf(b.bank), *fedLoanOwed(it->second, h).add(b.fee), /*may_split=*/true, error)) return false;
         break;
@@ -532,6 +536,11 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         const std::uint64_t rate = discountRate(banks_, parameter(Param::DiscountSpread), parameter(Param::DiscountFloor));
         const std::uint64_t least = std::min(static_cast<std::uint64_t>(parameter(Param::FedMinInterest)), term);
         banks_.loans.emplace(fedLoanId(b), FedLoan{b.bank, b.signer, b.amount, Amount{}, rate, h, h + least, h + term, b.notes});
+        const auto most = static_cast<std::size_t>(parameter(Param::PaymentPieces));
+        if (piecesFor({fedFundAddress()}, b.amount, most) > most) {
+            banks_.payouts.push_back({FedPayoutKind::Loan, fedLoanId(b), b.amount});
+            break;
+        }
         if (moveMain(fedFundAddress(), b.signer, b.amount, item, tx_pieces_).amount != b.amount)
             throw std::logic_error("the Fed fund paid less than checked");
         break;
@@ -885,6 +894,48 @@ void Engine::closeFedLoan(const Hash256& id) {
     l.principal = l.interest = Amount{};  // nothing owed: returnSurplus empties its address and removes it
     finance_root_cache_.reset();
     unfreezeIfClear(l.bank);
+}
+
+Amount Engine::fedFree() const {
+    Amount free = mainHeld(fedFundAddress());
+    for (const auto& p : banks_.payouts) {
+        if (free < p.left) return Amount{};
+        free = *free.sub(p.left);
+    }
+    return free;
+}
+
+// The Fed fund's promises (founder, 2026-12-28), with the pieces the chain's other steps left in this block. A
+// loan's interest and deadline run from its last part; a puzzle opens, and its target is drawn, with its last part.
+void Engine::payFedPromises() {
+    if (banks_.payouts.empty()) return;
+    const std::uint64_t h = height_ + 1;
+    finance_root_cache_.reset();
+    for (auto& p : banks_.payouts) {
+        const bool loan = p.kind == FedPayoutKind::Loan;
+        const Cause cause(*this, loan ? MoneyCause::BankBorrow : MoneyCause::PuzzleFund);
+        const Address to = loan ? banks_.loans.at(p.id).borrower : puzzleVaultAddress(p.id);
+        const Moved m = moveMain(fedFundAddress(), to, p.left, p.id, step_pieces_);
+        p.left = *p.left.sub(m.amount);
+        if (p.left != Amount{} && !m.cut) throw std::logic_error("the Fed fund holds less than it promised");
+        if (loan) {
+            FedLoan& l = banks_.loans.at(p.id);
+            const std::uint64_t later = h - l.since;
+            l.since += later;
+            l.least += later;
+            l.due += later;
+            continue;
+        }
+        Puzzle& z = puzzles_.at(p.id);
+        if (p.left != Amount{}) {
+            z.target = z.target_y = 0;  // nobody starts before it is open
+            continue;
+        }
+        if (z.opened != h) drawPuzzleTarget(p.id, z);
+        z.status = Puzzle::Status::Open;
+        z.opened = h;
+    }
+    std::erase_if(banks_.payouts, [](const FedPayout& p) { return p.left == Amount{}; });
 }
 
 // At the end of the bank step, with the pieces the block has left.

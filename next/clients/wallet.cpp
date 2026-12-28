@@ -2707,6 +2707,8 @@ int puzzlesList() {
     for (const auto& x : list) {
         const Puzzle& z = x.puzzle;
         std::cout << "puzzle " << hex(x.id) << "  " << puzzleStatusName(z.status) << "\n";
+        if (z.status == Puzzle::Status::Opening)
+            std::cout << "  the prize is still arriving; the numbers to solve are drawn when it is complete\n";
         if (z.spec.check == kPuzzleEcLog)
             std::cout << "  elliptic-curve discrete log: find k with k G = P on y^2 = x^3 + a x + b mod p\n"
                       << "  p = " << z.spec.p.get_str() << " (" << mpz_sizeinbase(z.spec.p.get_mpz_t(), 2) << " bits)\n"
@@ -3320,6 +3322,11 @@ int banksList() {
     if (!opt("after").empty() && !hashArg("after", q.after, error)) { std::cerr << "banks: " << error << "\n"; return 64; }
     const auto a = askBanks(q, error);
     if (!a) { std::cerr << "banks: " << error << "\n"; return 2; }
+    const auto arriving = [&](const Hash256& loan) {  // what the Fed still pays out on it
+        for (const auto& [id, left] : a->arriving)
+            if (id == loan) return left;
+        return Amount{};
+    };
     const bool json = flag("json");
     if (json) std::cout << "{\"height\":" << a->height << ",\"banks\":[";
     else std::cout << "height " << a->height << ": " << a->banks.size() << " bank(s)\n";
@@ -3383,7 +3390,7 @@ int banksList() {
             const auto& e = a->loans[i];
             std::cout << (i ? "," : "") << "{\"id\":\"" << hex(e.id) << "\",\"bank\":\"" << hex(e.loan.bank) << "\",\"borrower\":\""
                       << e.loan.borrower << "\",\"owed\":\"" << primeText(fedLoanOwed(e.loan, a->height + 1)) << "\",\"rate_bp\":" << e.loan.rate << ",\"due\":" << e.loan.due
-                      << ",\"notes\":" << e.loan.notes.size() << "}";
+                      << ",\"notes\":" << e.loan.notes.size() << ",\"arriving\":\"" << primeText(arriving(e.id)) << "\"}";
         }
         std::cout << "],\"more\":" << (a->more ? "true" : "false") << "}\n";
         return 0;
@@ -3392,7 +3399,8 @@ int banksList() {
               << interbankText(a->interbank_rate, a->interbank_samples) << "\n";
     for (const auto& e : a->loans)
         std::cout << "Fed loan " << hex(e.id) << ": " << primeText(fedLoanOwed(e.loan, a->height + 1)) << " P owed now (" << rateText(e.loan.rate) << " a year) by " << e.loan.borrower << ", due by height "
-                  << e.loan.due << (e.loan.due < a->height ? " (OVERDUE)" : "") << ", " << e.loan.notes.size() << " note(s) pledged\n";
+                  << e.loan.due << (e.loan.due < a->height ? " (OVERDUE)" : "") << ", " << e.loan.notes.size() << " note(s) pledged"
+                  << (arriving(e.id) != Amount{} ? "; the Fed still pays out " + primeText(arriving(e.id)) + " P of it over the next blocks" : std::string()) << "\n";
     for (const auto& e : a->redemptions)
         std::cout << "redemption " << hex(e.id) << ": " << primeText(e.redemption.amount) << " P to " << e.redemption.payee
                   << ", due by height " << e.redemption.due << (e.redemption.due <= a->height ? " (OVERDUE: paid from the reserve)" : "")
