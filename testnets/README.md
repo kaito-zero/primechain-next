@@ -1,6 +1,13 @@
 # Testnet genesis files
 
-## pcnext-testnet-7
+## pcnext-testnet-8
+
+- File: `pcnext-testnet-8-genesis.txt` (the three validators' public records; no keys or secrets)
+- SHA-256 of the file: `52a1ef95d934e4432c008cc71cfc7e32624941530d7a85f7611a1691f900a22c`
+- Genesis digest the nodes report: `c0a13eb7a82aefc6844ff93dcb72a2ae132b25563b08510e37b5a4c5756bbc71`
+- Needs a build from commit 3aece78 or later (validator pay and the removal of a validator that signs twice change the rules).
+
+## pcnext-testnet-7 (ended at height 22,001)
 
 - File: `pcnext-testnet-7-genesis.txt` (the three validators' public records; no keys or secrets)
 - SHA-256 of the file: `4be3e59d725bfa42d978fd475ad579b0b9f944dec4df5092c88d1f3b3e136128`
@@ -27,7 +34,7 @@ index = true
 
 `primechain-next-validator follow --config follower.conf`
 
-Mining: `primechain-next-miner mine --network pcnext-testnet-7 --key FILE --connect 192.81.209.230:9339`
+Mining: `primechain-next-miner mine --network pcnext-testnet-8 --key FILE --connect 192.81.209.230:9339`
 (more `--connect` for the other validators).
 
 Testnets are disposable: a reset brings a new genesis file here.

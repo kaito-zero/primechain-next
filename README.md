@@ -124,11 +124,13 @@ the reference bank with real test-network Bitcoin and USDT, and the first puzzle
 with a STARK proof that two separate verifiers must accept. All cash is limited to 500 P and each kind
 to 100 P.
 
-**Testnet 7 (2026-12-28).** Testnet 6 ran two days (about 180,000 blocks) with no safety fault; its cash
-was bought, paid, redeemed, frozen and claimed in drills. Testnet 7 (`pcnext-testnet-7`) adds the Fed
-tax (5% of all new money goes to the Fed fund, by vote, never above 10%), limits on what one block
-moves, a waiting list ordered by fee, and a least fee of 0.00001 P for each prime sent to each
-receiver. The genesis file is in [testnets/](testnets/README.md).
+**Testnet 8 (2026-12-28).** Testnet 7 ran 22,001 blocks with no safety fault; it added the Fed tax
+(5% of all new money goes to the Fed fund, by vote, never above 10%), limits on what one block moves, a
+waiting list ordered by fee, and a least fee of 0.00001 P for each prime sent to each receiver. Testnet 8
+(`pcnext-testnet-8`) adds pay for validators from the Fed fund for the blocks they sign, and the removal
+of a validator that signs two different votes for one step: anyone may send the two signatures, the
+chain removes it without a vote, its key never returns and its unpaid pay is lost. The genesis file is in
+[testnets/](testnets/README.md).
 
 If Next becomes the public chain, v1 holder balances are meant to carry over through a published
 snapshot or swap; the details (height, eligible balances, reserves, procedure) will be published before

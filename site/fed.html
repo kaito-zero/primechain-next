@@ -31,7 +31,8 @@
 
 <div class="new"><h3>What is new</h3>
 <p>Since testnet 7 (28 December 2026) a <strong>Fed tax</strong> of 5% of all new money, main rewards and ring issuance (never more than 10%), goes to the Fed fund. <strong>All protocol income</strong> now lands in that one fund, transfer fees too. <span class="tag built">built</span></p>
-<p>Next, designed and not yet in code: validators, and later other infrastructure, are paid a <strong>salary</strong> from it for work the chain can check. Payments follow a fixed order. The tax stops while the fund holds its <strong>target</strong>: a lending core plus an operating reserve. <span class="tag designed">designed</span></p></div>
+<p>Since testnet 8 (28 December 2026) validators are paid a <strong>salary</strong> from the fund for the blocks they sign. <span class="tag built">built</span></p>
+<p>Next, designed and not yet in code: pay for other infrastructure, and the fund's <strong>target</strong>, a lending core plus an operating reserve, at which the tax stops. <span class="tag designed">designed</span></p></div>
 
 <h2>The unit</h2>
 <p>One prime (written "1 P") is 1,000,000 micro-units. This is fixed. It is a measure, like 1 bitcoin = 100,000,000 satoshi. It is not "what a block pays". If validators vote the block reward down to 800,000 micro-units, a block pays 0.8 P. <span class="tag built">built</span></p>
@@ -93,7 +94,8 @@
 <h3>The target</h3>
 <p>The target (parameter 93) has two parts. The <strong>lending core</strong> is sized to the banking system's liabilities (proposed: a share of total bank deposits, with a fixed minimum). Running costs never touch it. The <strong>operating reserve</strong> is a voted number of epochs of pay and dividends, so pay continues through a slow patch. Before any bank exists, the fund simply fills. <span class="tag designed">designed</span></p>
 
-<h3>Pay, like a salary</h3>
+<h3>Pay, like a salary <span class="tag built">built</span></h3>
+<p>Built on testnet 8: 0.5 P per validator per epoch of 100 blocks (parameter 94), for having signed at least half of the epoch's blocks (parameter 95). All pay together is at most half of the epoch's income, a rule in the code and not a number validators can vote, because they vote their own pay. Each block records who signed the one before it, one bit per validator, so a replay counts the same. Pay goes to the payout address in the validator's record, so its key need not be on the server.</p>
 <ul>
 <li>A fixed, voted amount per epoch for each paid role. A number, not a share, so it does not grow with issuance.</li>
 <li>Paid only for work done and visible on chain. A validator must have signed a voted share of the epoch's blocks. An offline validator is not paid.</li>
