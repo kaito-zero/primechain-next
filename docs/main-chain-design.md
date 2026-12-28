@@ -438,7 +438,10 @@ A3-1 to A3-3 and the model test. Choices the design left open, for review:
     after every event because crashes fall between events; a real node must
     write it to disk before sending.
 11. **Evidence** covers votes only; a second proposal from the same proposer
-    in a round is ignored (the first one wins).
+    in a round is ignored (the first one wins). Since 2026-12-28 a node that
+    receives two votes of one validator for one step sends them as a
+    governance transaction that removes that validator (`monetary-layer.md`,
+    "A validator that signs twice is removed").
 12. **Known limitation, n = 3:** with q = 2, one Byzantine validator can make
     the two honest validators decide different values (test
     `next_consensus_byzantine3` shows it). The equivocator's two conflicting

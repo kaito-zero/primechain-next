@@ -266,14 +266,27 @@ struct GovernanceProposal {
 
 // On-chain governance transaction: a validator's vote (signed with its consensus key), or the
 // "ready" message of a validator being added (signed with its new consensus key, A3-3).
-enum class GovernanceTxKind : std::uint8_t { Vote = 1, Ready = 2 };
+// DoubleVote (founder, 2026-12-28): proof that a validator signed two different votes for one step. Anyone may
+// send it: the two signatures are the proof, the transaction itself is not signed. The validator is removed from
+// the next block on, its key never comes back, and its unpaid pay is lost.
+enum class GovernanceTxKind : std::uint8_t { Vote = 1, Ready = 2, DoubleVote = 3 };
+
+struct DoubleVote {
+    Hash256 set_digest{};                 // the validator set both votes were signed under
+    std::uint64_t h{0}, k{0}, round{0};
+    std::uint8_t phase{0};                // consensus::Phase
+    std::optional<Hash256> first, second; // the two values (none: nil), first < second
+    Bytes first_signature, second_signature;
+    bool operator==(const DoubleVote&) const = default;
+};
 
 struct GovernanceTx {
     std::uint64_t version{kVersion1};
     GovernanceTxKind kind{GovernanceTxKind::Vote};
-    GovernanceProposal proposal;
-    Bytes signer_key;
-    Bytes signature;
+    GovernanceProposal proposal;          // DoubleVote: only its network_id
+    Bytes signer_key;                     // DoubleVote: the key of the validator that signed twice
+    Bytes signature;                      // DoubleVote: empty
+    DoubleVote proof;                     // DoubleVote only
 };
 
 // B3.4: opening rings (docs/ring-records.md section 2, rings-design.md R5). Hard decoder bound for

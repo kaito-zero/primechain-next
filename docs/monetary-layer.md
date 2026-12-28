@@ -2972,6 +2972,35 @@ larger payments have to be split.
 - **Not built:** the fund target (93) and the lending core. Until the core has a size, the ceiling is what
   protects it: at least half of the income stays in the fund.
 
+### A validator that signs twice is removed (agreed and built 2026-12-28)
+
+An honest validator never signs two different votes for one step (the same height, instance, round and
+phase). Two such signatures prove by themselves that it broke the rules, and they are the direct way to make
+two different final blocks, so:
+- **Removal by proof, without a vote:** anyone may send the two votes with their signatures (a governance
+  transaction of kind double vote, unsigned, without a fee). The chain checks both signatures and removes
+  the validator with the block that holds the proof. Validators send the proof by themselves when they
+  receive both votes.
+- **For good:** the key is written into the state and never comes back, not even by vote. The operator may
+  apply again with a new key, by the usual vote.
+- **Pay is lost:** it is not paid for the running epoch, and what is left of an earlier promise stays in the
+  Fed fund. The chain pays its promises before it reads the proofs in a block, so pay that falls due in
+  the same block as the proof is still paid.
+- **The last validator is never removed**, or nobody could close a block.
+- **Not covered:** two different proposals (they alone cannot make two final blocks); voting for another value
+  in a later round against its own lock (this can also lead to two final blocks, but no two votes prove it: an
+  honest validator may do it with a newer proof of a quorum, so people have to look into it); silence and
+  slowness (these cost pay only); and a quorum that signs twice together: it also decides whether the proof enters
+  a block.
+- **With three validators** one that signs twice can still make two final blocks before it is removed. The
+  others then stop (a safety fault) and people decide. Four validators withstand one.
+- **Mistakes count too**, since the chain cannot tell them from intent. The validator program guards against the
+  likely one, a lost or old chain directory (`validator-program.md`, "What this validator signed"). It cannot
+  guard against one key running on two machines.
+- **Later, when outside validators are close:** a deposit that a validator loses with the removal (first to
+  those it harmed, the rest to the Fed fund; the size is open), and an owner key kept off the server that
+  can replace the signing key.
+
 ### The order of payments (agreed 2026-12-12)
 
 Each epoch, the fund's income is used in this order; what is left stays in the purse:

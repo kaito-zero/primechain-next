@@ -1,5 +1,6 @@
 // Tests for PrimeChain Next A2.1: codec, number types, engine rules (D1-D14), replay.
 // Usage: primechain-next-tests codec|engine|chain [limit]
+#include "primechain_next/consensus_messages.hpp"
 #include "primechain_next/crypto.hpp"
 #include "primechain_next/ec.hpp"
 #include "primechain_next/pratt.hpp"
@@ -5458,6 +5459,185 @@ void promiseTests() {
 
 // Validator pay (founder, 2026-12-28): a fixed voted pay for each validator that signed its share of the epoch,
 // all together at most half of the fund's income, never from promised money, and the same after a restart.
+// A validator that signed two votes for one step is removed by the proof alone (founder, 2026-12-28).
+void doubleVoteTests() {
+    namespace fs = std::filesystem;
+    std::string tmpl = (fs::temp_directory_path() / "pcnext-double-XXXXXX").string();
+    require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
+    const std::string dir = tmpl + "/chain";
+    TestPolicy policy;
+    policy.epoch_length = 10;
+    policy.snapshot_interval = 1;
+    policy.governance_notice = 3;
+    policy.parameters[pid(Param::ValidatorPay)] = 40000;
+    std::vector<Val> vals;
+    Genesis genesis;
+    for (int i = 0; i < 3; ++i) {
+        vals.push_back(newVal(policy.network_id));
+        genesis.validators.push_back(vals.back().record);
+    }
+    const std::vector<Miner> miners{newMiner(), newMiner()};
+    std::string error;
+    auto e = Engine::open(dir, policy, genesis, error);
+    require(e.has_value(), "store: " + error);
+    auto signersOf = [&](std::vector<std::size_t> who) {  // the bitmap in the order of the set in force
+        Bytes out((e->validators().size() + 7) / 8, 0);
+        for (std::size_t i = 0; i < e->validators().size(); ++i)
+            for (const auto w : who)
+                if (e->validators()[i].consensus_key == vals[w].record.consensus_key) out[i / 8] |= static_cast<std::uint8_t>(1u << (i % 8));
+        return out;
+    };
+    auto block = [&](std::vector<std::size_t> who) {
+        const auto p = nextPrime(e->chainFrontier().get_ui());
+        submit(*e, makeRange(*e, miners[0], e->chainFrontier().get_ui() + 1, p - 1));
+        while (e->decideNextRange()) {}
+        const PrimeSubmission prime = makePrime(*e, miners[1], e->acceptedFrontier().get_ui() + 1);
+        const auto contents = e->buildPrimeContents(prime, error, who.empty() ? Bytes{} : signersOf(who));
+        require(contents && e->checkPrimeValue(prime, *contents, error) && e->applyDecidedPrime(prime, *contents, error), "block: " + error);
+    };
+    auto reopen = [&] {
+        const Hash256 root = e->stateRoot();
+        e.reset();
+        e = Engine::open(dir, policy, genesis, error);
+        require(e && e->stateRoot() == root, "the same after a restart: " + error);
+    };
+    auto active = [&](std::size_t w) {
+        return std::any_of(e->validators().begin(), e->validators().end(), [&](const ValidatorRecord& v) { return v.consensus_key == vals[w].record.consensus_key; });
+    };
+    const Hash256 a = sha3(Bytes{1}), b = sha3(Bytes{2}), set = e->validatorSetDigest();
+    auto signVote = [&](std::size_t w, consensus::Vote v, const std::string& network, const Hash256& digest) {
+        return sign(vals[w].consensus, consensus::voteSigningPayload(network, digest, v));
+    };
+    auto proof = [&](std::size_t w, std::optional<Hash256> x, std::optional<Hash256> y) {
+        if (y < x) std::swap(x, y);
+        GovernanceTx t;
+        t.kind = GovernanceTxKind::DoubleVote;
+        t.proposal.network_id = policy.network_id;
+        t.signer_key = vals[w].record.consensus_key;
+        const consensus::Vote v{{5, 1}, 2, consensus::Phase::Precommit, x, 0, {}};
+        consensus::Vote v2 = v;
+        v2.value = y;
+        t.proof = {set, 5, 1, 2, 2, x, y, signVote(w, v, policy.network_id, set), signVote(w, v2, policy.network_id, set)};
+        return t;
+    };
+    auto refused = [&](GovernanceTx t, const char* what) { require(!e->submitGovernance(t, error), std::string("refused: ") + what); };
+    // Epoch one: everyone signs, so everyone is promised pay; the last block of the epoch leaves the promise open.
+    while (e->height() % 10 != 0) block({});
+    for (int i = 0; i < 10; ++i) block({0, 1, 2});
+    require(e->banks().payouts.size() == 3, "three are promised their pay");
+    block({0, 1, 2});
+    require(e->banks().payouts.empty() && e->mainBalance(vals[2].record.payout_address) == Amount(40000), "and paid with the next block");
+    while (e->height() % 10 != 9) block({0, 1, 2});  // the next block ends the epoch: all three have earned it
+    const GovernanceTx good = proof(2, a, b);
+    // What is not a proof.
+    { auto t = good; t.proof.second = t.proof.first; t.proof.second_signature = t.proof.first_signature; refused(t, "the same vote twice"); }
+    { auto t = good; std::swap(t.proof.first, t.proof.second); std::swap(t.proof.first_signature, t.proof.second_signature); refused(t, "the wrong order"); }
+    { auto t = good; t.signer_key = vals[1].record.consensus_key; refused(t, "another validator's key"); }
+    { auto t = good; t.proof.second_signature = signVote(1, {{5, 1}, 2, consensus::Phase::Precommit, t.proof.second, 0, {}}, policy.network_id, set); refused(t, "one vote of another validator"); }
+    { auto t = good; t.proof.second_signature = signVote(2, {{5, 1}, 3, consensus::Phase::Precommit, t.proof.second, 0, {}}, policy.network_id, set); refused(t, "votes of two rounds"); }
+    { auto t = good; t.proof.second_signature = signVote(2, {{6, 1}, 2, consensus::Phase::Precommit, t.proof.second, 0, {}}, policy.network_id, set); refused(t, "votes of two heights"); }
+    { auto t = good; t.proof.second_signature = signVote(2, {{5, 2}, 2, consensus::Phase::Precommit, t.proof.second, 0, {}}, policy.network_id, set); refused(t, "votes of two instances"); }
+    { auto t = good; t.proof.second_signature = signVote(2, {{5, 1}, 2, consensus::Phase::Prevote, t.proof.second, 0, {}}, policy.network_id, set); refused(t, "a prevote and a precommit"); }
+    { auto t = good; t.proof.second_signature = signVote(2, {{5, 1}, 2, consensus::Phase::Precommit, t.proof.second, 0, {}}, "another", set); refused(t, "a vote of another network"); }
+    { auto t = good; t.proof.second_signature = signVote(2, {{5, 1}, 2, consensus::Phase::Precommit, t.proof.second, 0, {}}, policy.network_id, a); refused(t, "a vote under another set"); }
+    { auto t = good; t.proof.phase = 3; refused(t, "an unknown phase"); }
+    { auto t = good; t.signature = Bytes{1}; refused(t, "a signature nothing needs"); }
+    { auto t = good; t.proposal.network_id = "another"; refused(t, "another network"); }
+    {   // A key that is no validator's.
+        const Val stranger = newVal(policy.network_id);
+        vals.push_back(stranger);
+        refused(proof(3, a, b), "a key outside the set");
+        vals.pop_back();
+    }
+    {   // One encoding, and it reads back.
+        GovernanceTx back;
+        require(decode(encode(good), back, Limits{}, error) && encode(back) == encode(good) && back.proof == good.proof, "encoding: " + error);
+        const GovernanceTx nil = proof(2, std::nullopt, b);
+        require(!nil.proof.first && decode(encode(nil), back, Limits{}, error) && back.proof == nil.proof, "a vote for nothing is a vote too");
+    }
+    require(active(2) && e->bannedKeys().empty(), "nothing happened yet");
+    // The vote to bring the key back is prepared before, to be sent after.
+    require(e->submitGovernance(good, error), "the proof: " + error);
+    refused(proof(2, std::nullopt, b), "a second proof while one waits");
+    const Amount pay2 = e->mainBalance(vals[2].record.payout_address), pay1 = e->mainBalance(vals[1].record.payout_address);
+    block({0, 1, 2});
+    require(e->blocks().back().governance.size() == 1 && !active(2) && e->validators().size() == 2, "removed with the block that holds the proof");
+    require(e->bannedKeys().count(sha3(vals[2].record.consensus_key)) == 1 && e->pendingGovernanceCount() == 0, "and its key is banned");
+    require(e->banks().payouts.size() == 2 && e->banks().payroll.empty(), "the epoch's pay is promised to the other two only");
+    refused(good, "the proof again");
+    refused(proof(2, std::nullopt, a), "another proof against it");
+    reopen();
+    require(!active(2) && e->bannedKeys().size() == 1, "after a restart too");
+    block({0, 1});
+    require(e->mainBalance(vals[2].record.payout_address) == pay2, "the removed validator lost the pay of the epoch");
+    require(e->mainBalance(vals[1].record.payout_address) == *pay1.add(Amount(40000)), "the others are paid");
+    // The rest go on, and a vote of all of them does not bring the key back; a new key of the same operator may come.
+    auto vote = [&](std::size_t who, const ValidatorRecord& record, std::uint64_t sequence) {
+        GovernanceTx g;
+        g.kind = GovernanceTxKind::Vote;
+        g.proposal.network_id = policy.network_id;
+        g.proposal.kind = GovernanceKind::ValidatorAdd;
+        g.proposal.validator = record;
+        g.proposal.expiry_height = 60;
+        g.proposal.sequence = sequence;
+        g.proposal.validator_set_digest = e->validatorSetDigest();
+        g.signer_key = vals[who].record.consensus_key;
+        g.signature = sign(vals[who].consensus, governanceSigningPayload(g));
+        require(e->submitGovernance(g, error), "add vote: " + error);
+        return g.proposal;
+    };
+    auto ready = [&](const Val& v, const GovernanceProposal& p) {
+        GovernanceTx g;
+        g.kind = GovernanceTxKind::Ready;
+        g.proposal = p;
+        g.signer_key = v.record.consensus_key;
+        g.signature = sign(v.consensus, governanceSigningPayload(g));
+        require(e->submitGovernance(g, error), "ready: " + error);
+    };
+    vote(0, vals[2].record, 1);
+    ready(vals[2], vote(1, vals[2].record, 1));
+    for (int i = 0; i < 6; ++i) block({0, 1});
+    require(!active(2) && e->validators().size() == 2, "a banned key does not come back by vote");
+    const Val fresh = newVal(policy.network_id);
+    vote(0, fresh.record, 2);
+    ready(fresh, vote(1, fresh.record, 2));
+    for (int i = 0; i < 6; ++i) block({0, 1});
+    require(e->validators().size() == 3, "a new key may");
+    // Down to one: the last validator stays, or nobody could close a block.
+    vals.push_back(fresh);
+    for (const std::size_t w : {std::size_t{3}, std::size_t{1}, std::size_t{0}}) {
+        require(e->submitGovernance(proof(w, a, b), error), "proof: " + error);
+        block({0});
+    }
+    require(e->validators().size() == 1 && active(0) && e->bannedKeys().size() == 4, "the last one is not removed");
+    reopen();
+    block({0});
+    // Pay in more pieces than one block moves: the rest of a promise is lost with the proof.
+    e.reset();
+    policy.epoch_length = 210;
+    policy.parameters[pid(Param::PaymentPieces)] = 100;
+    policy.parameters[pid(Param::ValidatorPay)] = 100000000;  // the ceiling decides: half of about 208 taxes of one piece each
+    vals.resize(3);
+    e = Engine::open(tmpl + "/chain2", policy, genesis, error);
+    require(e.has_value(), "second store: " + error);
+    block({});
+    while (e->height() % 210 != 0) block({0, 1, 2});
+    require(e->banks().payouts.size() == 3, "three promises");
+    const FedPayout last = e->banks().payouts.back();
+    std::size_t w = 0;
+    while (vals[w].record.payout_address != last.to) ++w;
+    require(e->submitGovernance(proof(w, a, b), error), "proof: " + error);
+    block({0, 1, 2});
+    const Amount got = e->mainBalance(last.to);
+    require(e->banks().payouts.empty() && got != Amount{} && got < last.left, "it got what this block could pay, the rest is lost");
+    for (std::size_t i = 0; i < 3; ++i)
+        if (i != w) require(e->mainBalance(vals[i].record.payout_address) == last.left, "the others got everything");
+    block({});
+    require(e->mainBalance(last.to) == got, "and nothing comes later");
+    fs::remove_all(tmpl);
+    std::cout << "double vote: PASS\n";
+}
+
 void payTests() {
     namespace fs = std::filesystem;
     std::string tmpl = (fs::temp_directory_path() / "pcnext-pay-XXXXXX").string();
@@ -5586,6 +5766,7 @@ int main(int argc, char** argv) {
         else if (mode == "banks") banksTests();
         else if (mode == "banks_real") banksRealTests();
         else if (mode == "pay") payTests();
+        else if (mode == "doublevote") doubleVoteTests();
         else if (mode == "pieces") { pieceTests(); promiseTests(); }
         else if (mode == "certificates") certificateTests();
         else if (mode == "puzzles") puzzleTests();

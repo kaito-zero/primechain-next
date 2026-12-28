@@ -40,6 +40,19 @@ Catch-up from block files (N4) is part of `run` (a validator that is behind catc
 | `DIR/chain/consensus.dat` | the consensus state (`consensus::Durable` without its certificates): `PCNXCONS` ‖ version ‖ length ‖ state ‖ SHA3-256; replaced atomically (temp file, fsync, rename, fsync of the directory) when it changes |
 | `DIR/chain/certs.dat` | the certificates the node keeps (A3-3 retention), append-only frames: length ‖ a check of the length ‖ (h, k, certificate) ‖ SHA3-256; fsynced; compacted (rewritten atomically) when it holds more than twice what is kept, plus 1,000 |
 
+| `DIR/last-signed` | network ID, the last height this validator may have signed in, and the height it is silent up to; replaced atomically before anything signed in a new height is sent |
+
+**What this validator signed (2026-12-28).** Two different votes for one step remove a validator for good, so
+the program must not make one by forgetting. `last-signed` is outside `chain/`: if the chain directory is
+deleted or rolled back, the validator catches up, joins, and signs nothing until the height in the file is
+closed by the others. If a catch-up ends at the height where the validator left consensus, it goes on with
+the votes it had signed (`catch-up: resumed with the votes of before`). Two limits:
+- **One key, one machine.** Never start a copy of DIR elsewhere while the first may still run, and never restore
+  DIR from an old backup: the file would be old too.
+- If so many validators lost their chain directory at once that the rest is no quorum, the height
+  can never close, as all of them stay silent. The operators must then agree, and be sure that no votes for
+  that height are still around, before they delete `last-signed`.
+
 **Corruption refuses to start, with the file and the reason named; nothing is recreated silently
 (D19).** A bad magic, version, length or checksum in either state file; one of the two missing; a
 chain store past genesis without consensus state; consensus state without a block file; or any
@@ -420,7 +433,8 @@ staging file it left is discarded (it was unverified).
 ahead, the validator joins at its tip (`Node::join`): the next instance (tip + 1, 0), the certificate of
 the tip's prime decision from its verified seal and the set that signed it, the certificates kept (those
 of `consensus.dat` up to the height it left at, and those of the seals received). The state is rewritten
-and the marker removed (`catch-up: joined consensus at height …`). The open block's decisions then come by
+and the marker removed (`catch-up: joined consensus at height …`). (A validator back at the height it left goes on
+with its own saved state instead, see "What this validator signed".) The open block's decisions then come by
 the decision window as before. **Proposer-skip counters start at zero after a catch-up** (a choice, see
 below).
 

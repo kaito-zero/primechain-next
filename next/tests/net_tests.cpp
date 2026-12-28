@@ -2576,6 +2576,12 @@ void catchupBehindTest(const std::string& binary, std::uint16_t base) {
     net.stop(0);
     const std::uint64_t at = std::max(num(net.status(1), "height"), num(net.status(2), "height"));
     require(net.waitHeight(at + 5, 180, {1, 2}), "validators 1 and 2 decide without validator 0: validator 2 votes");
+    {   // What it may have signed is on disk outside chain/ (2026-12-28).
+        std::ifstream in(net.dirs[2] + "/last-signed");
+        std::string network;
+        std::uint64_t last = 0, silent = 0;
+        require(in >> network >> last >> silent && last >= at + 5 && silent > 2 && silent < last, "last-signed names the height, and the one it was silent up to");
+    }
     stopProc(miner);
     require(net.agree({1, 2}, 60, h), "validators 1 and 2 agree on the tip");
     const auto s1 = net.status(1), s2 = net.status(2);

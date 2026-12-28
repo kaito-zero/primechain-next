@@ -225,6 +225,14 @@ std::optional<query::BlockRequest> blockRequest(const std::string& which) {
     return r;
 }
 
+const char* governanceName(const GovernanceTx& g) {
+    return g.kind == GovernanceTxKind::Vote ? "vote" : g.kind == GovernanceTxKind::Ready ? "ready" : "double-vote";
+}
+// The proposal a vote or ready is for, or the hash of the validator key a double vote removes.
+Hash256 governanceSubject(const GovernanceTx& g) {
+    return g.kind == GovernanceTxKind::DoubleVote ? sha3(g.signer_key) : proposalId(g.proposal);
+}
+
 std::string transferJson(const Transfer& t) {
     std::ostringstream o;
     o << "{\"hash\":" << js(sha3(encode(t))) << ",\"sender\":" << js(t.sender) << ",\"nonce\":" << t.nonce << ",\"fee\":" << js(t.fee)
@@ -266,8 +274,8 @@ std::string blockJson(const query::BlockAnswer& a, const Block& b) {
     for (std::size_t i = 0; i < b.new_keys.size(); ++i) o << (i ? "," : "") << js(b.new_keys[i].address);
     o << "],\"governance_list\":[";
     for (std::size_t i = 0; i < b.governance.size(); ++i)
-        o << (i ? "," : "") << "{\"kind\":" << js(std::string(b.governance[i].kind == GovernanceTxKind::Vote ? "vote" : "ready"))
-          << ",\"proposal\":" << js(proposalId(b.governance[i].proposal)) << "}";
+        o << (i ? "," : "") << "{\"kind\":" << js(std::string(governanceName(b.governance[i])))
+          << (b.governance[i].kind == GovernanceTxKind::DoubleVote ? ",\"key\":" : ",\"proposal\":") << js(governanceSubject(b.governance[i])) << "}";
     o << "],\"ring_commit_list\":[";
     for (std::size_t i = 0; i < b.ring_commits.size(); ++i)
         o << (i ? "," : "") << "{\"discoverer\":" << js(b.ring_commits[i].discoverer) << ",\"commitment\":" << js(b.ring_commits[i].commitment)
@@ -438,8 +446,8 @@ int block() {
             std::cout << "      -> " << o.receiver << "  " << primeText(o.amount) << " p" << o.asset.get_str() << "\n";
     }
     for (const auto& v : b.governance)
-        std::cout << "  " << (v.kind == GovernanceTxKind::Vote ? "vote" : "ready") << "     on proposal "
-                  << hex(proposalId(v.proposal)).substr(0, 16) << "\n";
+        std::cout << "  " << governanceName(v) << (v.kind == GovernanceTxKind::DoubleVote ? "  proven: removes validator key " : "     on proposal ")
+                  << hex(governanceSubject(v)).substr(0, 16) << "\n";
     for (const auto& c : b.ring_commits) std::cout << "  ring commit by " << c.discoverer << "\n";
     for (const auto& x : b.ring_payees) std::cout << "  ring payee ring " << x.ring << " -> " << x.payee << "\n";
     for (const auto& n : b.notes) {  // M2

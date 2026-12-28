@@ -338,6 +338,15 @@ private:
     void loop();
     void afterEvent(std::vector<Outgoing>& out);
     void saveState();
+    // DIR/last-signed, outside chain/ (founder, 2026-12-28): the last height this validator may have signed in, and
+    // the height it signs nothing up to since it lost its votes. Written before anything signed in a height leaves.
+    std::string guard_path_;
+    std::uint64_t guard_signed_{0}, guard_hold_{0};
+    bool readGuard(std::string& error);
+    void writeGuard();
+    void holdSigning();  // a node without its earlier votes: silent in every height it may have signed in
+    bool resumeVotes(std::uint64_t now);
+    void enterConsensus(std::uint64_t now, const std::string& how);
     void refreshContext();
     void logDecisions();
     void dispatch(const std::vector<Outgoing>& out);
@@ -709,6 +718,7 @@ bool Daemon::startup(std::string& error) {
     }
 
     bool found = false;
+    if (!readGuard(error)) return false;
     if (!durable_.open(chain, config_.network_id, found, error)) return false;
     if (!consensus::readCatchupMarker(chain, marker_, has_marker_, error)) return false;
     if (found && !had_chain) {
@@ -751,8 +761,10 @@ bool Daemon::startup(std::string& error) {
             Durable d;
             if (!durable_.load(d, error)) return false;
             node_.emplace(Node::restore(key_.public_key, key_.secret_key, std::move(*engine), d, crypto_));
+            node_->setSignAfter(guard_hold_);
         } else {
             node_.emplace(key_.public_key, key_.secret_key, std::move(*engine), crypto_);
+            holdSigning();
         }
     } catch (const std::exception& e) {
         error = std::string("cannot restore the consensus state: ") + e.what();
@@ -866,6 +878,7 @@ void Daemon::tryJoin(std::uint64_t now) {
             logLine("catch-up: at height " + std::to_string(h) + ", " + why);
         }
     };
+    if (validatorIndex(key_.public_key) && resumeVotes(now)) return;
     if (h > 2 && (!anchor || anchor->certificate.id.h != h)) {
         wait("waiting for a sealed block before joining consensus (the tip's seal is not known here)");
         return;
@@ -903,11 +916,18 @@ void Daemon::tryJoin(std::uint64_t now) {
     j.set_change_heights.insert(set_changes_.begin(), set_changes_.end());
     node_.emplace(Node::join(key_.public_key, key_.secret_key, std::move(*engine_), j, crypto_));
     engine_.reset();
+    holdSigning();
+    if (!durable_.reset(node_->durable(), error)) throw std::runtime_error("cannot write the consensus state: " + error);
+    enterConsensus(now, "joined consensus");
+}
+
+// The rest of a join, with node_ ready and its state on disk.
+void Daemon::enterConsensus(std::uint64_t now, const std::string& how) {
+    std::string error;
     node_->setBeforeDecide([this](const Durable& d) {
         std::string why;
         if (!durable_.save(d, why)) throw std::runtime_error("cannot save the consensus state: " + why);
     });
-    if (!durable_.reset(node_->durable(), error)) throw std::runtime_error("cannot write the consensus state: " + error);
     if (!consensus::removeCatchupMarker(chain_dir_, error)) throw std::runtime_error("cannot remove the catch-up marker: " + error);
     has_marker_ = false;
     mode_ = Mode::Consensus;
@@ -918,7 +938,7 @@ void Daemon::tryJoin(std::uint64_t now) {
     catchup_->setFetching(false, now);
     context_height_ = UINT64_MAX;
     refreshContext();
-    logLine("catch-up: joined consensus at height " + std::to_string(h) + " instance=(" + std::to_string(node_->instance().h) + ",0)" +
+    logLine("catch-up: " + how + " at height " + std::to_string(node_->engine().height()) + " instance=(" + std::to_string(node_->instance().h) + ",0)" +
             " tip=" + hex(node_->engine().tip()).substr(0, 16) + " applied=" + std::to_string(catchup_->stats().applied) +
             " peak_rss_kb=" + std::to_string(rssKb("VmHWM:")));
     std::vector<Outgoing> out;
@@ -1513,8 +1533,65 @@ void Daemon::expireForwarded(std::uint64_t now) {
 
 // ---------------------------------------------------------------- state, decisions, context
 
+bool Daemon::readGuard(std::string& error) {
+    guard_path_ = config_.data_dir + "/last-signed";
+    std::ifstream in(guard_path_);
+    if (!in) return true;  // a first start, or removed by the operator
+    std::string network;
+    std::uint64_t last = 0, hold = 0;
+    if (!(in >> network >> last >> hold)) { error = "damaged file " + guard_path_ + ": refusing to start"; return false; }
+    if (network == config_.network_id) guard_signed_ = last, guard_hold_ = hold;
+    return true;
+}
+
+void Daemon::writeGuard() {
+    std::string error;
+    if (!replaceFile(guard_path_, config_.network_id + " " + std::to_string(guard_signed_) + " " + std::to_string(guard_hold_) + "\n", 0600, error))
+        throw std::runtime_error("cannot write " + guard_path_ + ": " + error);
+}
+
+void Daemon::holdSigning() {
+    node_->setSignAfter(guard_signed_);
+    if (guard_hold_ != guard_signed_) {
+        guard_hold_ = guard_signed_;
+        writeGuard();
+    }
+    if (node_->instance().h <= guard_signed_)
+        logLine("this validator may have signed up to height " + std::to_string(guard_signed_) +
+                " and no longer has those votes: it signs nothing until that block is closed (a second, different vote would remove it)");
+}
+
+// The catch-up ended where this validator left consensus: it goes on with the votes it signed there.
+bool Daemon::resumeVotes(std::uint64_t now) {
+    Durable d;
+    std::string ignored;
+    if (marker_.fork == 0 || !durable_.load(d, ignored) || d.id.h != engine_->height() + 1) return false;
+    std::string error;
+    auto reopened = [&] {
+        engine_.reset();
+        auto e = Engine::open(chain_dir_, policy_, genesis_.genesis, error);
+        if (!e) throw std::runtime_error("cannot reopen the chain store: " + error);
+        return e;
+    };
+    try {
+        node_.emplace(Node::restore(key_.public_key, key_.secret_key, std::move(*reopened()), d, crypto_));
+    } catch (const std::exception& ex) {
+        logLine(std::string("catch-up: the consensus state from before does not fit the store: ") + ex.what());
+        node_.reset();
+        engine_.emplace(std::move(*reopened()));
+        return false;
+    }
+    node_->setSignAfter(guard_hold_);
+    enterConsensus(now, "resumed with the votes of before");
+    return true;
+}
+
 void Daemon::saveState() {
     std::string error;
+    if (const std::uint64_t h = node_->instance().h; h > guard_signed_ && h > node_->signAfter()) {
+        guard_signed_ = h;
+        writeGuard();
+    }
     if (!durable_.save(node_->durable(), error)) throw std::runtime_error("cannot save the consensus state: " + error);
 }
 

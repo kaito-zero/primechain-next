@@ -412,8 +412,21 @@ bool readProposal(Reader& r, GovernanceProposal& p, const Limits& l) {
 
 bool readGovernance(Reader& r, GovernanceTx& t, const Limits& l) {
     std::uint8_t kind = 0;
-    if (!expectTag(r, kGovernanceTag, t.version) || !r.u8(kind) || kind < 1 || kind > 2) return false;
+    if (!expectTag(r, kGovernanceTag, t.version) || !r.u8(kind) || kind < 1 || kind > 3) return false;
     t.kind = static_cast<GovernanceTxKind>(kind);
+    if (t.kind == GovernanceTxKind::DoubleVote) {
+        DoubleVote& d = t.proof;
+        auto value = [&](std::optional<Hash256>& v) {
+            std::uint8_t has = 0;
+            if (!r.u8(has) || has > 1) return false;
+            v.reset();
+            if (has) v.emplace();
+            return !has || r.hash(*v);
+        };
+        return r.text(t.proposal.network_id, l.max_text) && r.bytes(t.signer_key, l.max_key_bytes) && r.hash(d.set_digest) && r.varint(d.h) &&
+               r.varint(d.k) && r.varint(d.round) && r.u8(d.phase) && value(d.first) && value(d.second) &&
+               r.bytes(d.first_signature, l.max_signature_bytes) && r.bytes(d.second_signature, l.max_signature_bytes);
+    }
     return readProposal(r, t.proposal, l) && r.bytes(t.signer_key, l.max_key_bytes) &&
            r.bytes(t.signature, l.max_signature_bytes);
 }
@@ -816,6 +829,23 @@ Bytes encode(const GovernanceTx& t) {
     w.varint(kGovernanceTag);
     w.varint(t.version);
     w.u8(static_cast<std::uint8_t>(t.kind));
+    if (t.kind == GovernanceTxKind::DoubleVote) {
+        const DoubleVote& d = t.proof;
+        w.text(t.proposal.network_id);
+        w.bytes(t.signer_key);
+        w.hash(d.set_digest);
+        w.varint(d.h);
+        w.varint(d.k);
+        w.varint(d.round);
+        w.u8(d.phase);
+        for (const auto* v : {&d.first, &d.second}) {
+            w.u8(*v ? 1 : 0);
+            if (*v) w.hash(**v);
+        }
+        w.bytes(d.first_signature);
+        w.bytes(d.second_signature);
+        return w.data();
+    }
     w.raw(encode(t.proposal));
     w.bytes(t.signer_key);
     w.bytes(t.signature);

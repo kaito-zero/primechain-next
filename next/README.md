@@ -166,7 +166,10 @@ Results (1 vCPU shared with a live validator, `nice -n 19`):
 | `next_consensus_crash` | one of three down for 60 blocks: with skip (M = 3) 12 timeouts and none in the last 30 blocks, 22 s logical; without skip 160 timeouts, 97 s logical |
 | `next_consensus_g2` | the G2 scenario (lost proposal, C crashes) decides in round ≥ 1 without C, for three proposer rotations |
 | `next_consensus_partition` | n = 4, 20% loss: a 2\|2 split decides nothing, a 3\|1 split continues, the isolated node restarts from its Store and catches up |
-| `next_consensus_byzantine4` | n = 4 with one equivocator: no conflicting decisions, evidence at honest nodes |
+| `next_consensus_byzantine4` | n = 4 with one equivocator: no conflicting decisions, evidence at honest nodes, the equivocator removed from the set |
+| `next_consensus_late_double` | n = 4, a second precommit for the block already closed: the proof is sent and its signer removed |
+| `next_consensus_hold` | a validator told to stay silent up to a height signs nothing until then, and everything after |
+| `next_double_vote` | the proof of a double vote: 13 forged or partial proofs refused, removal, banned key, lost pay, restart, a new key by vote, the last validator stays |
 | `next_consensus_byzantine3` | n = 3 with one equivocator: the known fork happens; evidence extracted from the two certificates |
 | `next_consensus_governance` | lapse; fee 1 → 7 after notice; add a validator with its ready message (it then signs); remove it; an add without ready never activates; a lapsed proposal's ready entry is pruned on every node; certificates verified across set changes; restart from a snapshot keeps governance state |
 | `next_consensus_header` | n = 4, a Byzantine proposer forges the header hash in its prime values: the engine rejects them, they are never decided, and every certified header hash matches the sealed block |

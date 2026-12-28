@@ -916,7 +916,7 @@ void Engine::payValidators() {
     std::vector<std::pair<Hash256, Address>> paid;
     for (const auto& v : validators_) {
         const auto it = roll.signed_blocks.find(sha3(v.consensus_key));
-        if (it != roll.signed_blocks.end() && u128(it->second) * 10000 >= parameter(Param::ValidatorWorkBp) * roll.blocks)
+        if (it != roll.signed_blocks.end() && !banned_.count(it->first) && u128(it->second) * 10000 >= parameter(Param::ValidatorWorkBp) * roll.blocks)
             paid.emplace_back(it->first, v.payout_address);
     }
     const Amount each = validatorPayEach(Amount::fromRaw(parameter(Param::ValidatorPay)), paid.size(), roll.income, fedFree());

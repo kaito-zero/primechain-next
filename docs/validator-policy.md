@@ -30,6 +30,7 @@ No code change is needed for V1–V3.
 
 ## Later
 
-Penalties (for example losing the reserve for provable double signing), removal after long
+Removal for provable double signing is built (2026-12-28, `monetary-layer.md`, "A validator that signs
+twice is removed"). Further penalties (a deposit that is lost with it), removal after long
 absence, limits on cross-ownership, and the target of seven validators in different
 countries and with different providers: decided when outside validators exist.

@@ -156,6 +156,7 @@ public:
     // reason text (not chain data: another version may word it differently).
     const std::vector<std::pair<Hash256, std::string>>& lastRefusals() const { return last_refusals_; }
     const std::vector<ValidatorRecord>& validators() const { return validators_; }
+    const std::map<Hash256, std::uint64_t>& bannedKeys() const { return banned_; }
     Hash256 validatorSetDigest() const { return validatorEpochDigest(); }
     Hash256 stateRoot() const;
     static std::size_t quorum(std::size_t n) { return consensus::quorum(n); }  // ceil(2n/3)
@@ -584,6 +585,8 @@ private:
     bool checkGovernanceForm(const GovernanceTx& tx, std::string& error) const;
     bool applyGovernance(const GovernanceTx& tx, std::string& error);
     bool isScheduled(const Hash256& proposal_id) const;
+    bool checkDoubleVote(const GovernanceTx& tx, std::string& error) const;
+    void applyDoubleVote(const Hash256& key);
     bool checkPauseProposal(const GovernanceProposal& p, std::string& error) const;  // B3.6
     void activateScheduled(std::uint64_t height);  // changes effective at `height` take effect now
     Hash256 governanceDigest() const;
@@ -618,6 +621,7 @@ private:
 
     Policy policy_;
     std::vector<ValidatorRecord> validators_;
+    std::map<Hash256, std::uint64_t> banned_;  // consensus-key hash -> the block that proved its double vote; for good
     std::uint64_t height_{0};
     Integer chain_frontier_;
     Integer accepted_frontier_;

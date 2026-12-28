@@ -1,4 +1,5 @@
 #include "primechain_next/engine.hpp"
+#include "primechain_next/consensus_messages.hpp"
 #include "primechain_next/pratt.hpp"
 
 #include "primechain_next/crypto.hpp"
@@ -222,6 +223,11 @@ Hash256 Engine::governanceDigest() const {
     for (const auto& [height, proposal] : scheduled_) {
         w.varint(height);
         w.hash(proposalId(proposal));
+    }
+    w.varint(banned_.size());
+    for (const auto& [key, height] : banned_) {
+        w.hash(key);
+        w.varint(height);
     }
     return sha3(w.data());
 }
@@ -602,6 +608,7 @@ bool Engine::checkGovernanceForm(const GovernanceTx& tx, std::string& error) con
     const auto& p = tx.proposal;
     if (tx.version != kVersion1 || p.version != kVersion1) { error = "unsupported governance version"; return false; }
     if (p.network_id != policy_.network_id) { error = "governance: wrong network"; return false; }
+    if (tx.kind == GovernanceTxKind::DoubleVote) return checkDoubleVote(tx, error);
     if (p.kind == GovernanceKind::ParamChange) {
         // D20: a non-empty list in increasing id order; known parameters; new values within the
         // hard bounds and different from the old ones. The old values are checked against the
@@ -635,12 +642,55 @@ bool Engine::checkGovernanceForm(const GovernanceTx& tx, std::string& error) con
     return true;
 }
 
+// A proof stands on its own: both votes are for one step, name different values and verify with the same key.
+bool Engine::checkDoubleVote(const GovernanceTx& tx, std::string& error) const {
+    const DoubleVote& d = tx.proof;
+    if (!tx.signature.empty() || (d.phase != 1 && d.phase != 2) || !(d.first < d.second)) {
+        error = "governance: not a proof of a double vote";
+        return false;
+    }
+    consensus::Vote v{{d.h, d.k}, d.round, static_cast<consensus::Phase>(d.phase), d.first, 0, {}};
+    const bool one = verify(tx.signer_key, consensus::voteSigningPayload(policy_.network_id, d.set_digest, v), d.first_signature);
+    v.value = d.second;
+    if (!one || !verify(tx.signer_key, consensus::voteSigningPayload(policy_.network_id, d.set_digest, v), d.second_signature)) {
+        error = "governance: the two votes are not both signed by this key";
+        return false;
+    }
+    return true;
+}
+
+// The validator leaves the set with the next block (activateScheduled); what it has not been paid is lost. The
+// block that holds the proof has made its payments before (puzzleStep), so pay due in that block is still paid.
+void Engine::applyDoubleVote(const Hash256& key) {
+    banned_.emplace(key, height_ + 1);
+    banks_.payroll.signed_blocks.erase(key);
+    for (const auto& v : validators_)
+        if (sha3(v.consensus_key) == key) {
+            const Hash256 id = validatorPayId(key, v.payout_address);
+            std::erase_if(banks_.payouts, [&](const FedPayout& p) { return p.kind == FedPayoutKind::Pay && p.id == id; });
+        }
+    finance_root_cache_.reset();
+}
+
 bool Engine::submitGovernance(const GovernanceTx& tx, std::string& error) {
     if (pending_governance_.size() >= parameter(Param::TransfersPerBlock)) {  // A3.2 N3: [8] waiting
         error = "busy: the mempool holds the most governance transactions parameter 8 allows";
         return false;
     }
     if (!checkGovernanceForm(tx, error)) return false;
+    if (tx.kind == GovernanceTxKind::DoubleVote) {  // one proof per validator waits; one is enough
+        const Hash256 key = sha3(tx.signer_key);
+        if (banned_.count(key) || std::none_of(validators_.begin(), validators_.end(), [&](const ValidatorRecord& v) { return v.consensus_key == tx.signer_key; })) {
+            error = "governance: the key of this proof is not an active validator's";
+            return false;
+        }
+        if (std::any_of(pending_governance_.begin(), pending_governance_.end(), [&](const GovernanceTx& g) {
+                return g.kind == GovernanceTxKind::DoubleVote && g.signer_key == tx.signer_key;
+            })) {
+            error = "governance: a proof against this validator is waiting already";
+            return false;
+        }
+    }
     if (tx.kind == GovernanceTxKind::Vote) {  // memory audit 2026-12-17: only active validators' votes wait
         const Hash256 voter = sha3(tx.signer_key);
         if (std::none_of(validators_.begin(), validators_.end(), [&](const ValidatorRecord& v) { return sha3(v.consensus_key) == voter; })) {
@@ -678,8 +728,21 @@ bool Engine::readyDead(const Hash256& id, std::uint64_t expiry, std::uint64_t se
 // State checks at inclusion in the block being sealed (height_ + 1).
 bool Engine::applyGovernance(const GovernanceTx& tx, std::string& error) {
     const std::uint64_t h = height_ + 1;
+    if (tx.kind == GovernanceTxKind::DoubleVote) {
+        const Hash256 key = sha3(tx.signer_key);
+        if (banned_.count(key) || std::none_of(validators_.begin(), validators_.end(), [&](const ValidatorRecord& v) { return v.consensus_key == tx.signer_key; })) {
+            error = "governance: the key of this proof is not an active validator's";
+            return false;
+        }
+        applyDoubleVote(key);
+        return true;
+    }
     const Hash256 id = proposalId(tx.proposal);
     const auto& p = tx.proposal;
+    if (p.kind == GovernanceKind::ValidatorAdd && banned_.count(sha3(p.validator.consensus_key))) {
+        error = "governance: this validator key signed two votes for one step and never comes back";
+        return false;
+    }
     if (tx.kind == GovernanceTxKind::Ready) {
         if (ready_.count(id)) { error = "governance: ready already recorded"; return false; }
         if (readyDead(id, p.expiry_height, p.sequence, h)) { error = "governance: ready for a proposal that cannot pass"; return false; }
@@ -754,7 +817,7 @@ void Engine::activateScheduled(std::uint64_t height) {
             const Bytes payload = validatorBindingPayload(policy_.network_id, v);
             const bool duplicate = std::any_of(validators_.begin(), validators_.end(),
                                                [&](const ValidatorRecord& x) { return x.consensus_key == v.consensus_key; });
-            if (ready != ready_.end() && ready->second.height < height && !duplicate && v.version == kVersion1 &&
+            if (ready != ready_.end() && ready->second.height < height && !duplicate && !banned_.count(sha3(v.consensus_key)) && v.version == kVersion1 &&
                 v.payout_address == addressOfKey(v.payout_key) &&
                 verify(v.consensus_key, payload, v.consensus_signature) && verify(v.payout_key, payload, v.payout_signature)) {
                 validators_.push_back(v);
@@ -794,6 +857,14 @@ void Engine::activateScheduled(std::uint64_t height) {
         ready_.erase(id);
     }
     scheduled_ = std::move(later);
+    for (auto it = validators_.begin(); it != validators_.end() && !banned_.empty();) {  // double votes; never the last one
+        if (validators_.size() > 1 && banned_.count(sha3(it->consensus_key))) {
+            it = validators_.erase(it);
+            set_changed = true;
+        } else {
+            ++it;
+        }
+    }
     if (set_changed) {
         std::sort(validators_.begin(), validators_.end(), [](const ValidatorRecord& a, const ValidatorRecord& b) {
             return a.payout_address != b.payout_address ? a.payout_address < b.payout_address
@@ -1623,6 +1694,11 @@ Bytes Engine::encodeState() const {
         w.varint(height);
         w.bytes(encode(proposal));
     }
+    w.varint(banned_.size());
+    for (const auto& [key, height] : banned_) {
+        w.hash(key);
+        w.varint(height);
+    }
     registry_.encode(w);  // ring records and open commits (B3.4)
     w.varint(last_ring_batch_);  // B3.5: one ring batch per main block
     // M2/M3: optional sections, a tag byte each, only when non-empty, in tag order (older snapshots stay readable).
@@ -1700,7 +1776,7 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
         return fail("bad frontier");
     std::string ledger_error;  // the ledger keeps its state view; only its light part is decoded
     if (!ledger_.decode(r, l.max_text, ledger_error)) return fail(ledger_error);
-    tallies_.clear(); ready_.clear(); scheduled_.clear();
+    tallies_.clear(); ready_.clear(); scheduled_.clear(); banned_.clear();
     auto readProposalBytes = [&](GovernanceProposal& out) {
         Bytes raw;
         std::string inner;
@@ -1733,6 +1809,12 @@ bool Engine::decodeState(const Bytes& data, std::string& error) {
         GovernanceProposal p;
         if (!r.varint(height) || !readProposalBytes(p)) return fail("bad scheduled change");
         scheduled_.emplace_back(height, std::move(p));
+    }
+    if (!r.varint(count)) return fail("bad banned keys");
+    for (std::uint64_t i = 0; i < count; ++i) {
+        Hash256 key{};
+        std::uint64_t height = 0;
+        if (!r.hash(key) || !r.varint(height) || !banned_.emplace(key, height).second) return fail("bad banned key");
     }
     std::string registry_error;
     if (!registry_.decode(r, l.max_text, registry_error)) return fail(registry_error);
@@ -2232,6 +2314,7 @@ std::optional<Block> Engine::applyDecidedPrime(const PrimeSubmission& prime, con
     std::erase_if(pending_governance_, [&](const GovernanceTx& g) {
         if (included_gov.count(sha3(encode(g)))) return true;
         const bool stale =
+            (g.kind == GovernanceTxKind::DoubleVote && banned_.count(sha3(g.signer_key))) ||
             (g.kind == GovernanceTxKind::Vote && (g.proposal.expiry_height <= height_ || g.proposal.sequence <= last_sequence_)) ||
             (g.kind == GovernanceTxKind::Ready &&
              (ready_.count(proposalId(g.proposal)) ||

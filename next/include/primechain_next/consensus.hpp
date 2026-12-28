@@ -141,6 +141,10 @@ public:
     const std::set<std::uint64_t>& setChangeHeights() const { return set_change_heights_; }
     Durable durable() const;
 
+    // After a start or a join without the votes this validator signed before: it signs nothing up to this height
+    // (founder, 2026-12-28: a double vote removes a validator, so an honest one must not make one by forgetting).
+    void setSignAfter(std::uint64_t height) { sign_after_ = height; }
+    std::uint64_t signAfter() const { return sign_after_; }
     void setRelay(bool relay) { relay_ = relay; }  // re-broadcast newly accepted votes and proposals
     // A3.2 N2: called with the durable state (Deciding set) just before a decided value is applied to
     // the engine; the program writes and flushes it. It must not call back into the node.
@@ -235,6 +239,10 @@ private:
     Hash256 tip_digest_{};
     Bytes tipSigners(const Certificate& c) const;  // its signers, over the validators in force now
     bool validTip(const Value& value) const;
+    bool maySign() const { return selfIndex().has_value() && id_.h > sign_after_; }
+    void report(const Vote& a, const Vote& b, const Bytes& key, const Hash256& set_digest, std::vector<Outgoing>& out);
+    void reportLate(const Vote& vote, std::vector<Outgoing>& out);  // a precommit for the tip against the one in tip_
+    std::uint64_t sign_after_{0};
     bool addLateSignature(const Vote& vote);  // a precommit for the tip from a validator not in tip_ yet
 
     std::map<InstanceId, Decision> decisions_;

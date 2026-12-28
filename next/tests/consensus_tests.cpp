@@ -864,13 +864,20 @@ void byzantine4Test() {
             }
         }
     };
+    const std::vector<ValidatorRecord> first_set = net.nodes[0]->engine().validators();
     require(net.runUntil([&] { return net.reached(30); }, 100'000'000), "n=4 progresses with one equivocator");
     net.requireConsistent("byzantine4");
+    // Nobody voted on it: the votes themselves removed it (founder, 2026-12-28).
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        const Engine& e = net.nodes[i]->engine();
+        require(e.validators().size() == 3 && e.bannedKeys().size() == 1 && e.bannedKeys().count(sha3(net.vals[byz].record.consensus_key)) == 1,
+                "the equivocator, and nobody else, is out of the set");
+    }
     std::size_t evidence = 0;
     const Bytes& key = net.vals[byz].record.consensus_key;
     for (std::uint32_t i = 0; i < 3; ++i)
         for (const auto& ev : net.nodes[i]->evidence()) {
-            const auto& set = net.nodes[i]->engine().validators();
+            const auto& set = first_set;  // it stopped signing when it was removed
             require(ev.first.signer == ev.second.signer && set[ev.first.signer].consensus_key == key &&
                         ev.first.value != ev.second.value && ev.first.round == ev.second.round &&
                         ev.first.phase == ev.second.phase,
@@ -880,6 +887,59 @@ void byzantine4Test() {
     require(evidence > 0, "equivocation evidence recorded");
     std::cout << "consensus byzantine4: PASS (n=4, 1 equivocator, height " << net.minHeight() << ", no conflicts, "
               << evidence << " evidence records at honest nodes; " << checks << " checks)\n";
+}
+
+// ---------------------------------------------------------------- (e2) a second precommit for the block before
+void lateDoubleTest() {
+    Options o;
+    o.validators = 4;
+    o.mldsa = true;
+    Harness net(o);
+    require(net.runUntil([&] { return net.reached(6); }, 100'000'000), "healthy start");
+    require(net.nodes[0]->engine().bannedKeys().empty(), "nobody is banned");
+    // Validator 2 signed the last block; now it sends node 0 a precommit for nothing in the same round.
+    const Decision* last = nullptr;
+    const std::uint32_t self = net.indexOf(2);
+    for (const auto& [id, d] : net.nodes[0]->decisions())
+        if (d.value.kind == Value::Kind::Prime) last = &d;
+    require(last && last->id.h == net.nodes[0]->engine().height(), "the tip's certificate");
+    std::vector<Outgoing> out;
+    if (!signed_by(last->certificate, self)) {  // outrun: its own late precommit first
+        net.nodes[0]->receive(net.nodes[2]->signVote(last->id, last->certificate.round, Phase::Precommit, last->certificate.value), 2, net.now, out);
+    }
+    net.nodes[0]->receive(net.nodes[2]->signVote(last->id, last->certificate.round, Phase::Precommit, std::nullopt), 2, net.now, out);
+    require(std::any_of(out.begin(), out.end(), [](const Outgoing& m) {
+                const auto* g = std::get_if<GovernanceTx>(&m.message);
+                return g && g->kind == GovernanceTxKind::DoubleVote;
+            }), "the proof is sent to everyone");
+    net.dispatch(0, out);
+    require(net.runUntil([&] { return net.reached(14); }, 100'000'000), "the others go on");
+    net.requireConsistent("late double");
+    require(net.nodes[1]->engine().bannedKeys().count(sha3(net.vals[2].record.consensus_key)) == 1 && net.nodes[1]->engine().validators().size() == 3,
+            "a second vote for a closed block removes its signer too");
+    std::cout << "consensus late double vote: PASS (" << checks << " checks)\n";
+}
+
+// ---------------------------------------------------------------- (e3) a validator that lost its votes
+void holdTest() {
+    Options o;
+    o.validators = 4;
+    Harness net(o);
+    require(net.runUntil([&] { return net.reached(5); }, 100'000'000), "healthy start");
+    const std::uint64_t until = net.nodes[1]->engine().height() + 6;
+    net.nodes[1]->setSignAfter(until);
+    std::uint64_t held = 0, later = 0;
+    net.tamper[1] = [&](Harness& h, const Outgoing& out, std::vector<std::pair<std::uint32_t, Message>>& sends) {
+        std::optional<std::uint64_t> at;
+        if (const auto* v = std::get_if<Vote>(&out.message); v && v->signer == h.indexOf(1)) at = v->id.h;
+        if (const auto* p = std::get_if<Proposal>(&out.message); p && p->proposer == h.indexOf(1)) at = p->id.h;
+        if (at) ++(*at <= until && *at > until - 6 ? held : later);
+        for (const auto to : h.peers(1, out)) sends.emplace_back(to, out.message);
+    };
+    require(net.runUntil([&] { return net.reached(until + 6); }, 100'000'000), "the chain goes on without it");
+    net.requireConsistent("hold");
+    require(held == 0 && later > 0, "it signs nothing up to that height, and everything after");
+    std::cout << "consensus hold: PASS (silent for 6 blocks, then " << later << " signed messages; " << checks << " checks)\n";
 }
 
 // ---------------------------------------------------------------- (f) n = 3 with an equivocator: a fork
@@ -1788,6 +1848,8 @@ int main(int argc, char** argv) {
     try {
         if (mode == "chain") chainTest(arg ? arg : 2000);
         else if (mode == "pay") payTest();
+        else if (mode == "late_double") lateDoubleTest();
+        else if (mode == "hold") holdTest();
         else if (mode == "crash") crashTest();
         else if (mode == "g2") g2Test();
         else if (mode == "partition") partitionTest();

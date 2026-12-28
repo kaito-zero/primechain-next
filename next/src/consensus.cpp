@@ -352,7 +352,7 @@ std::optional<Value> Node::getValue() {
 
 void Node::propose(std::uint64_t now, std::vector<Outgoing>& out) {
     const auto self = selfIndex();
-    if (!self || *self != proposer(round_) || step_ != Step::Propose) return;
+    if (!self || !maySign() || *self != proposer(round_) || step_ != Step::Propose) return;
     for (const auto& p : proposed_)
         if (p.round == round_) return;
     std::optional<Value> value = valid_;
@@ -398,7 +398,7 @@ void Node::castVote(Phase phase, const std::optional<Hash256>& value, std::vecto
             broadcast(v, out);
             return;
         }
-    if (!selfIndex()) return;  // observers follow the chain without voting
+    if (!maySign()) return;  // observers follow the chain without voting
     const Vote v = signVote(id_, round_, phase, value);
     sent_.push_back(v);
     seen_[{v.id.h, v.id.k, v.round, static_cast<std::uint8_t>(phase), v.signer}] = v;
@@ -461,6 +461,31 @@ bool Node::validTip(const Value& value) const {
     if (value.kind != Value::Kind::Prime || !tip_) return !value.tip && value.contents.signers.empty();
     return value.tip && value.tip->id == tip_->id && value.tip->value == tip_->value &&
            verifyCertificate(*value.tip, tip_keys_, tip_digest_) && value.contents.signers == tipSigners(*value.tip);
+}
+
+// The proof against a validator that signed both votes, as a transaction: it removes that validator.
+void Node::report(const Vote& a, const Vote& b, const Bytes& key, const Hash256& set_digest, std::vector<Outgoing>& out) {
+    const bool ordered = a.value < b.value;
+    const Vote &x = ordered ? a : b, &y = ordered ? b : a;
+    GovernanceTx tx;
+    tx.kind = GovernanceTxKind::DoubleVote;
+    tx.proposal.network_id = engine_.policy().network_id;
+    tx.signer_key = key;
+    tx.proof = {set_digest, x.id.h, x.id.k, x.round, static_cast<std::uint8_t>(x.phase), x.value, y.value, x.signature, y.signature};
+    std::string error;
+    if (engine_.submitGovernance(tx, error)) broadcast(tx, out);
+}
+
+void Node::reportLate(const Vote& vote, std::vector<Outgoing>& out) {
+    if (!tip_ || vote.id != tip_->id || vote.phase != Phase::Precommit || vote.round != tip_->round || vote.value == tip_->value ||
+        vote.signer >= tip_keys_.size() || !(tip_->signers[vote.signer / 8] >> (vote.signer % 8) & 1) ||
+        engine_.bannedKeys().count(sha3(tip_keys_[vote.signer])) ||
+        !crypto_.verify(tip_keys_[vote.signer], voteSigningPayload(engine_.policy().network_id, tip_digest_, vote), vote.signature))
+        return;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < vote.signer; ++i) at += tip_->signers[i / 8] >> (i % 8) & 1;
+    const Vote other{tip_->id, tip_->round, Phase::Precommit, tip_->value, vote.signer, tip_->signatures[at]};
+    report(other, vote, tip_keys_[vote.signer], tip_digest_, out);
 }
 
 bool Node::addLateSignature(const Vote& vote) {
@@ -628,6 +653,7 @@ bool Node::acceptVote(const Vote& vote, bool relay, std::vector<Outgoing>& out) 
         if (evidenced_.insert(key).second) {
             evidence_.push_back({existing->second, vote});
             if (relay) broadcast(vote, out);  // let others see the conflict too
+            report(existing->second, vote, keys_[vote.signer], set_digest_, out);
         }
         return false;
     }
@@ -697,6 +723,7 @@ void Node::receive(const Message& message, std::uint32_t from, std::uint64_t now
                     evaluate(now, out);
                 }
             } else if constexpr (std::is_same_v<T, Vote>) {
+                reportLate(m, out);
                 if (addLateSignature(m)) {
                     if (relay_) broadcast(m, out);
                     return;
@@ -836,7 +863,7 @@ bool Node::decide(const Value& value, const Certificate& certificate, std::uint6
 // another precommit of its own in that round.
 void Node::decideAndSign(const Value& value, const Certificate& certificate, std::uint64_t now, std::vector<Outgoing>& out) {
     std::optional<Vote> late;
-    if (value.kind == Value::Kind::Prime && selfIndex() && std::none_of(sent_.begin(), sent_.end(), [&](const Vote& v) {
+    if (value.kind == Value::Kind::Prime && maySign() && std::none_of(sent_.begin(), sent_.end(), [&](const Vote& v) {
             return v.round == certificate.round && v.phase == Phase::Precommit;
         }))
         late = signVote(id_, certificate.round, Phase::Precommit, certificate.value);
