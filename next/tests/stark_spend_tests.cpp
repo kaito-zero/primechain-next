@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <random>
@@ -229,6 +230,24 @@ int everyByte(const std::string& dir, unsigned jobs, std::size_t from) {
 }
 }  // namespace
 
+// Forged spends that break one rule of the circuit each, with everything else made to fit (made by the circuit
+// program, which checks that a circuit without that rule accepts them): both verifiers must refuse every one.
+void forgeries(const std::string& dir) {
+    std::size_t n = 0;
+    for (const auto& f : std::filesystem::directory_iterator(dir)) {
+        if (f.path().extension() != ".proof") continue;
+        ++n;
+        const std::string name = f.path().stem().string();
+        const auto proof = readFile(f.path().string());
+        const auto pub = readPublic(dir + "/" + name + ".public");
+        const VerifyResult ours = verifySpend(proof, pub);
+        // Everything but the rules is in order; a mode other than 0 and 1 is refused before them.
+        check(!ours.accepted && (ours.reason == "the spend rules do not hold at zeta" || name == "mode"), name + ": ours refuses: " + ours.reason);
+        if (havePlonky3()) check(!verifySpendPlonky3(proof, pub).accepted, name + ": Plonky3 refuses");
+    }
+    check(n >= 6, std::to_string(n) + " forgeries");
+}
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "unit";
     const std::string dir = argc > 2 ? argv[2] : "experiments/stark_cash/vectors";
@@ -236,9 +255,10 @@ int main(int argc, char** argv) {
     else if (mode == "vectors") vectors(dir);
     else if (mode == "tamper") tampering(dir, argc > 3 ? static_cast<unsigned>(std::stoul(argv[3])) : 200);
     else if (mode == "both") both(dir, argc > 3 ? static_cast<unsigned>(std::stoul(argv[3])) : 400);
+    else if (mode == "forgeries") forgeries(argc > 3 ? dir : dir + "/forgeries");
     else if (mode == "every-byte") return everyByte(dir, argc > 3 ? static_cast<unsigned>(std::stoul(argv[3])) : 1,
                                                     argc > 4 ? static_cast<std::size_t>(std::stoull(argv[4])) : 0);
-    else { std::fprintf(stderr, "usage: %s unit|vectors|tamper|both [vector dir] [flips] | every-byte DIR [processes] [from byte]\n", argv[0]); return 2; }
+    else { std::fprintf(stderr, "usage: %s unit|vectors|tamper|both|forgeries [vector dir] [flips] | every-byte DIR [processes] [from byte]\n", argv[0]); return 2; }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

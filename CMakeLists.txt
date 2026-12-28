@@ -169,11 +169,12 @@ set(PRIMECHAIN_STARK_VECTORS ${CMAKE_CURRENT_SOURCE_DIR}/experiments/stark_cash/
 add_test(NAME next_stark_unit COMMAND primechain-stark-tests unit)
 add_test(NAME next_stark_vectors COMMAND primechain-stark-tests vectors ${PRIMECHAIN_STARK_VECTORS})
 add_test(NAME next_stark_tamper COMMAND primechain-stark-tests tamper ${PRIMECHAIN_STARK_VECTORS} 200)
+add_test(NAME next_stark_forgeries COMMAND primechain-stark-tests forgeries ${PRIMECHAIN_STARK_VECTORS})
 add_test(NAME next_stark_both COMMAND primechain-stark-tests both ${PRIMECHAIN_STARK_VECTORS} 400)
 if(PRIMECHAIN_WITHOUT_PLONKY3)  # nothing to compare with (outside reviewer 1)
     set_tests_properties(next_stark_both PROPERTIES DISABLED TRUE)
 endif()
-set_tests_properties(next_stark_vectors next_stark_tamper next_stark_both PROPERTIES TIMEOUT 600)
+set_tests_properties(next_stark_vectors next_stark_forgeries next_stark_tamper next_stark_both PROPERTIES TIMEOUT 600)
 # Cash step 3, part 1: the circuit's hashes and a kind's tree (next/include/primechain_next/cash.hpp).
 add_executable(primechain-cash-tests next/tests/cash_tests.cpp)
 set_target_properties(primechain-cash-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

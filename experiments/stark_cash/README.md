@@ -34,6 +34,14 @@ made for a note that is not in the tree is refused (only the spend rules catch i
 circuit program (`GOLDEN`, `GOLDEN_FORGED`) when the circuit changes; the verifier key is the
 same on every run, as the setup uses a published seed.
 
+The circuit program also makes 33 forgeries, one for each rule of the circuit (16 for the value note, 16 for the
+stamp, and the mode): a cheater who knows a real note, breaks that rule and makes everything else fit. For example
+`value-cm-kind`: a note in the tree is claimed to be of another denomination, and `value-key`: a second nullifier for
+the same note. A circuit without the rule must accept the forgery (so nothing else is wrong with it, and the rule is
+needed), and the real circuit must refuse it. `FORGERIES=<dir>` writes them. Six are in `vectors/forgeries/` for
+`ctest -R next_stark_forgeries`; `primechain-stark-tests forgeries <dir> all` checks a whole folder with both
+verifiers (2026-12-28: all 33 refused by both).
+
 `vectors/chain_refresh` and `vectors/chain_redeem` are proofs about real trees: the fixed notes of
 the validator's cash test (`ctest -R next_cash`). The witnesses come from
 `primechain-cash-tests chain-witness <dir> primechain-next-dev pchy2_00112233445566778899aabbccddeeff00112233`;

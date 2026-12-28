@@ -43,7 +43,13 @@ const TAG_NF: u32 = 1; const TAG_CM: u32 = 2;
 const R_NFV: usize = 0; const R_CMV: usize = 1; const R_NFS: usize = R_CMV + DEPTH + 1; const R_CMS: usize = R_NFS + 1;
 const R_END: usize = R_CMS + DEPTH + 1; // the first unused row
 
-struct SpendAir { rows: usize }
+/// `skip` leaves one rule out of the circuit ("" = none): only for the forgeries below, which a circuit without
+/// the rule they break must accept. A rule of one note is named with the note's number, as "0:cm-kind".
+struct SpendAir { rows: usize, skip: String }
+impl SpendAir {
+    fn has(&self, rule: &str) -> bool { self.skip != rule }
+    fn note(&self, n: usize, rule: &str) -> bool { self.skip.is_empty() || self.skip != format!("{n}:{rule}") }
+}
 
 impl BaseAir<F> for SpendAir {
     fn width(&self) -> usize { WIDTH }
@@ -63,10 +69,10 @@ impl BaseAir<F> for SpendAir {
     fn max_constraint_degree(&self) -> Option<usize> { Some(3) }
 }
 
-fn full_round<AB: AirBuilder<F = F>>(st: &mut [AB::Expr; 16], fr: &FullRound<AB::Var, 16, 7, 1>, rc: &[F; 16], b: &mut AB) {
+fn full_round<AB: AirBuilder<F = F>>(st: &mut [AB::Expr; 16], fr: &FullRound<AB::Var, 16, 7, 1>, rc: &[F; 16], check: bool, b: &mut AB) {
     for i in 0..16 { st[i] = st[i].clone() + rc[i]; sbox::<AB>(&fr.sbox[i], &mut st[i], b); }
     LL::external_linear_layer(st);
-    for i in 0..16 { b.assert_eq(st[i].clone(), fr.post[i]); st[i] = fr.post[i].into(); }
+    for i in 0..16 { if check { b.assert_eq(st[i].clone(), fr.post[i]); } st[i] = fr.post[i].into(); }
 }
 fn partial_round<AB: AirBuilder<F = F>>(st: &mut [AB::Expr; 16], pr: &PartialRound<AB::Var, 7, 1>, rc: F, b: &mut AB) {
     st[0] = st[0].clone() + rc; sbox::<AB>(&pr.sbox, &mut st[0], b);
@@ -94,46 +100,46 @@ impl<AB: AirBuilder<F = F>> Air<AB> for SpendAir {
 
         let mut st: [AB::Expr; 16] = local.inputs.map(|x| x.into());
         LL::external_linear_layer(&mut st);
-        for r in 0..4 { full_round::<AB>(&mut st, &local.beginning_full_rounds[r], &RC_I[r], b); }
+        for r in 0..4 { full_round::<AB>(&mut st, &local.beginning_full_rounds[r], &RC_I[r], true, b); }
         for r in 0..13 { partial_round::<AB>(&mut st, &local.partial_rounds[r], RC_P[r], b); }
-        for r in 0..4 { full_round::<AB>(&mut st, &local.ending_full_rounds[r], &RC_F[r], b); }
+        for r in 0..4 { full_round::<AB>(&mut st, &local.ending_full_rounds[r], &RC_F[r], r < 3 || self.has("hash"), b); }
         let out = st; // the permutation output, first 8 lanes are the hash
 
         let one = AB::Expr::ONE;
-        b.assert_zero(bit.clone() * (one.clone() - bit.clone()));
+        if self.has("bit") { b.assert_zero(bit.clone() * (one.clone() - bit.clone())); }
         // the mode is 0 (refresh) or 1 (redeem). The out values (the new note's commitment, or the payee) are
         // bound by the transcript only: the spender need not know what a new note opens to, so a payer can pay
         // straight into a receiver's note (founder, 2026-12-25).
         let mode = p[P_MODE].clone();
-        b.assert_zero(mode.clone() * (one.clone() - mode));
+        if self.has("mode") { b.assert_zero(mode.clone() * (one.clone() - mode)); }
         // nullifier rows: hash of (key, TAG_NF, denomination, series, network, 0...); the key is
         // the same as in the note's commitment row below
-        for (sel, off, den, ser) in [(NFV, 16, P_DV, P_SV), (NFS, 24, P_DS, P_SS)] {
-            for k in 0..8 { b.when(s[sel].clone()).assert_eq(out[k].clone(), p[off + k].clone()); }
-            b.when(s[sel].clone()).assert_eq(inp[4].clone(), AB::Expr::from(F::new(TAG_NF)));
-            b.when(s[sel].clone()).assert_eq(inp[5].clone(), p[den].clone());
-            b.when(s[sel].clone()).assert_eq(inp[6].clone(), p[ser].clone());
-            b.when(s[sel].clone()).assert_eq(inp[7].clone(), p[P_NET].clone());
-            for k in 8..16 { b.when(s[sel].clone()).assert_zero(inp[k].clone()); }
-            for k in 0..4 { b.when(s[sel].clone()).assert_eq(ninp[k].clone(), inp[k].clone()); }
+        for (n, (sel, off, den, ser)) in [(NFV, 16, P_DV, P_SV), (NFS, 24, P_DS, P_SS)].into_iter().enumerate() {
+            for k in 0..8 { if self.note(n, "nf-public") { b.when(s[sel].clone()).assert_eq(out[k].clone(), p[off + k].clone()); } }
+            if self.note(n, "nf-tag") { b.when(s[sel].clone()).assert_eq(inp[4].clone(), AB::Expr::from(F::new(TAG_NF))); }
+            if self.note(n, "nf-kind") { b.when(s[sel].clone()).assert_eq(inp[5].clone(), p[den].clone()); }
+            if self.note(n, "nf-series") { b.when(s[sel].clone()).assert_eq(inp[6].clone(), p[ser].clone()); }
+            if self.note(n, "nf-network") { b.when(s[sel].clone()).assert_eq(inp[7].clone(), p[P_NET].clone()); }
+            for k in 8..16 { if self.note(n, "nf-rest") { b.when(s[sel].clone()).assert_zero(inp[k].clone()); } }
+            for k in 0..4 { if self.note(n, "key") { b.when(s[sel].clone()).assert_eq(ninp[k].clone(), inp[k].clone()); } }
         }
         // commitment rows: (key, randomness, denomination, series, network, TAG_CM, 0...)
-        for (sel, den, ser) in [(CMV, P_DV, P_SV), (CMS, P_DS, P_SS)] {
+        for (n, (sel, den, ser)) in [(CMV, P_DV, P_SV), (CMS, P_DS, P_SS)].into_iter().enumerate() {
             let c = s[sel].clone();
-            b.when(c.clone()).assert_eq(inp[8].clone(), p[den].clone());
-            b.when(c.clone()).assert_eq(inp[9].clone(), p[ser].clone());
-            b.when(c.clone()).assert_eq(inp[10].clone(), p[P_NET].clone());
-            b.when(c.clone()).assert_eq(inp[11].clone(), AB::Expr::from(F::new(TAG_CM)));
-            for k in 12..16 { b.when(c.clone()).assert_zero(inp[k].clone()); }
+            if self.note(n, "cm-kind") { b.when(c.clone()).assert_eq(inp[8].clone(), p[den].clone()); }
+            if self.note(n, "cm-series") { b.when(c.clone()).assert_eq(inp[9].clone(), p[ser].clone()); }
+            if self.note(n, "cm-network") { b.when(c.clone()).assert_eq(inp[10].clone(), p[P_NET].clone()); }
+            if self.note(n, "cm-tag") { b.when(c.clone()).assert_eq(inp[11].clone(), AB::Expr::from(F::new(TAG_CM))); }
+            for k in 12..16 { if self.note(n, "cm-rest") { b.when(c.clone()).assert_zero(inp[k].clone()); } }
         }
         // tree: this row's hash goes left (bit 0) or right (bit 1) of the next row's input
         for k in 0..8 {
             let left = ninp[k].clone() - out[k].clone();
             let right = ninp[8 + k].clone() - out[k].clone();
-            b.when(s[LINK].clone()).assert_zero((one.clone() - nbit.clone()) * left + nbit.clone() * right);
+            if self.has("path") { b.when(s[LINK].clone()).assert_zero((one.clone() - nbit.clone()) * left + nbit.clone() * right); }
         }
-        for k in 0..8 { b.when(s[ROOTV].clone()).assert_eq(out[k].clone(), p[k].clone()); }
-        for k in 0..8 { b.when(s[ROOTS].clone()).assert_eq(out[k].clone(), p[8 + k].clone()); }
+        for k in 0..8 { if self.note(0, "root") { b.when(s[ROOTV].clone()).assert_eq(out[k].clone(), p[k].clone()); } }
+        for k in 0..8 { if self.note(1, "root") { b.when(s[ROOTS].clone()).assert_eq(out[k].clone(), p[8 + k].clone()); } }
     }
 }
 
@@ -253,6 +259,91 @@ fn witness_from_file(rows: usize, path: &str, rng: &mut StdRng) -> (Vec<[F; 16]>
     (inputs, bits, pubv)
 }
 
+/// The forgeries: a cheater who knows a real note and breaks one rule only, with everything else made to fit.
+/// (name, the rule it breaks). "0:" is the value note, "1:" the stamp.
+fn forgeries() -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    for n in 0..2 {
+        // cm-*: the note in the tree is of another kind, series or network than claimed (or is no note at all).
+        // nf-*, key: the claim is true, but the nullifier is another one, so the note could be spent again.
+        for r in ["cm-kind", "cm-series", "cm-network", "cm-tag", "cm-rest", "nf-kind", "nf-series", "nf-network", "nf-tag", "nf-rest", "nf-public", "key", "root"] {
+            v.push((format!("{}-{r}", ["value", "stamp"][n]), format!("{n}:{r}")));
+        }
+        for r in ["path", "bit", "hash"] { v.push((format!("{}-{r}", ["value", "stamp"][n]), r.to_string())); }
+    }
+    v.push(("mode".to_string(), "mode".to_string()));
+    v
+}
+
+/// The witness of one forgery; `hash` also changes the trace (the caller adds 1 to one cell).
+fn cheat(rows: usize, name: &str, rng: &mut StdRng) -> (Vec<[F; 16]>, Vec<F>, Vec<F>) {
+    let perm = default_babybear_poseidon2_16();
+    let h = |x: [F; 16]| -> [F; 8] { let o = perm.permute(x); core::array::from_fn(|i| o[i]) };
+    let (mut x, mut bits, mut p) = witness(rows, rng);
+    if name == "mode" { p[P_MODE] = F::new(2); return (x, bits, p); }
+    let (who, rule) = name.split_once('-').unwrap();
+    let n = if who == "value" { 0 } else { 1 };
+    let nf_row = |n: usize| [R_NFV, R_NFS][n];
+    let (r, den, ser) = (nf_row(n), [P_DV, P_DS][n], [P_SV, P_SS][n]);
+    let other = F::new(1 + rng.random_range(0..1_000_000_000));
+    // The hashes that follow from the rows as they are now: the nullifier, the path and the root of note n.
+    let settle = |n: usize, x: &mut Vec<[F; 16]>, bits: &Vec<F>, p: &mut Vec<F>| {
+        let r = nf_row(n);
+        p[16 + 8 * n..24 + 8 * n].copy_from_slice(&h(x[r]));
+        let mut cur = h(x[r + 1]);
+        for lvl in 0..DEPTH {
+            let at = r + 2 + lvl;
+            let side = if bits[at] == F::ONE { 8 } else { 0 };
+            x[at][side..side + 8].copy_from_slice(&cur);
+            cur = h(x[at]);
+        }
+        p[8 * n..8 * n + 8].copy_from_slice(&cur);
+    };
+    let from = |lvl: usize, x: &mut Vec<[F; 16]>, bits: &Vec<F>, p: &mut Vec<F>| {  // the path above level lvl
+        let mut cur = h(x[r + 2 + lvl]);
+        for l in lvl + 1..DEPTH {
+            let at = r + 2 + l;
+            let side = if bits[at] == F::ONE { 8 } else { 0 };
+            x[at][side..side + 8].copy_from_slice(&cur);
+            cur = h(x[at]);
+        }
+        p[8 * n..8 * n + 8].copy_from_slice(&cur);
+    };
+    match rule {
+        // The claim and the nullifier say `other`; the note in the tree is what it was.
+        "cm-kind" => { p[den] = other; x[r][5] = other; }
+        "cm-series" => { p[ser] = other; x[r][6] = other; }
+        "cm-network" => { p[P_NET] = other; x[r][7] = other; let q = nf_row(1 - n); x[q][7] = other; x[q + 1][10] = other; }
+        "cm-tag" => x[r + 1][11] = other,
+        "cm-rest" => x[r + 1][12 + rng.random_range(0..4)] = other,
+        "nf-tag" => x[r][4] = other,
+        "nf-kind" => x[r][5] = other,
+        "nf-series" => x[r][6] = other,
+        "nf-network" => x[r][7] = other,
+        "nf-rest" => x[r][8 + rng.random_range(0..8)] = other,
+        "key" => x[r][rng.random_range(0..4)] = other,
+        _ => {}
+    }
+    settle(0, &mut x, &bits, &mut p);
+    settle(1, &mut x, &bits, &mut p);
+    match rule {
+        "nf-public" => p[16 + 8 * n + rng.random_range(0..8)] += F::ONE,
+        "root" => p[8 * n + rng.random_range(0..8)] += F::ONE,
+        "hash" => p[16 + 8 * n] += F::ONE,  // and the same in the trace: a hash that is not one
+        "path" => { let lvl = rng.random_range(0..DEPTH); x[r + 2 + lvl] = rng.random(); from(lvl, &mut x, &bits, &mut p); }
+        "bit" => {  // a path bit of 2, with both halves off by amounts that cancel
+            let lvl = rng.random_range(0..DEPTH);
+            let below = h(x[r + 1 + lvl]);
+            let off: [F; 8] = rng.random();
+            for k in 0..8 { x[r + 2 + lvl][k] = below[k] + off[k] + off[k]; x[r + 2 + lvl][8 + k] = below[k] + off[k]; }
+            bits[r + 2 + lvl] = F::new(2);
+            from(lvl, &mut x, &bits, &mut p);
+        }
+        _ => {}
+    }
+    (x, bits, p)
+}
+
 fn main() {
     let rows = env("ROWS", 128);
     let log_blowup = env("BLOWUP", 2);
@@ -280,7 +371,7 @@ fn main() {
         (val_mmcs, fri, pcs_rng)
     };
     let (val_mmcs, fri, pcs_rng) = make(seeded(), seeded());
-    let air = SpendAir { rows };
+    let air = SpendAir { rows, skip: String::new() };
     let degree_bits = rows.trailing_zeros() as usize;
     let params = StarkSecurityParams::from_air::<F, Challenge, _>(fri.security_regime(), &air, AirLayout::from_air::<F>(&air),
         TwoAdicMultiplicativeCoset::new(F::ONE, degree_bits).unwrap(), 124, 128, 2, OpeningShape::hiding(4), fri.grinding_sites());
@@ -357,8 +448,33 @@ fn main() {
     let r = match forged { Err(_) => true, Ok(p) => verify_with_preprocessed(&config, &air, &p, &pub2, Some(&vk)).is_err() };
     refused.push(("note not in the tree", r));
 
+    // One forgery for each rule. A circuit without the rule accepts it, so nothing else is wrong with it; the real
+    // one must refuse it. FORGERIES=<dir> writes them for the two verifiers' tests.
+    let dir = std::env::var("FORGERIES").ok();
+    for (name, rule) in std::iter::once((String::new(), String::new())).chain(forgeries()) {
+        let (inputs, bits, pv) = if name.is_empty() { witness(rows, &mut rng) } else { cheat(rows, &name, &mut rng) };
+        let pt = generate_trace_rows::<F, LL, 16, 7, 1, 4, 13>(inputs, &rc, 0);
+        let mut v = Vec::with_capacity(rows * WIDTH);
+        for r in 0..rows { v.extend_from_slice(&pt.values[r * NP..(r + 1) * NP]); v.push(bits[r]); }
+        if rule == "hash" { v[if name.starts_with("value") { R_NFV } else { R_NFS } * WIDTH + NP - 16] += F::ONE; }
+        let weak = SpendAir { rows, skip: rule.clone() };
+        let proof = prove_with_preprocessed(&config, &weak, RowMajorMatrix::new(v, WIDTH), &pv, Some(&pk)).expect("prove");
+        let without = verify_with_preprocessed(&config, &weak, &proof, &pv, Some(&vk)).is_ok();
+        let real = verify_with_preprocessed(&config, &air, &proof, &pv, Some(&vk)).is_ok();
+        if name.is_empty() { assert!(without && real, "the control is an honest proof"); continue; }
+        println!("   forgery {name:<18} accepted without the rule: {without}; refused with it: {}", !real);
+        assert!(without, "{name}: more than one rule is broken");
+        refused.push(("forgery", !real));
+        if let Some(d) = &dir {
+            use p3_field::PrimeField32;
+            std::fs::write(format!("{d}/{name}.proof"), postcard::to_allocvec(&proof).unwrap()).unwrap();
+            let text: Vec<String> = pv.iter().map(|x| x.as_canonical_u32().to_string()).collect();
+            std::fs::write(format!("{d}/{name}.public"), text.join(" ") + "\n").unwrap();
+        }
+    }
+
     println!("rows={rows} width={WIDTH} blowup=2^{log_blowup} queries={queries} pow={pow} | proof {} bytes | prove {:.2} s | verify median {:.1} ms | conjectured {} bits, proven {:?}",
         bytes.len(), t_prove, ts[2], proof.conjectured_security(&params).security_bits, proof.proven_security(&params));
-    for (n, r) in &refused { println!("   {:<28} refused: {}", n, r); }
+    for (n, r) in refused.iter().filter(|(n, _)| *n != "forgery") { println!("   {:<28} refused: {}", n, r); }
     assert!(refused.iter().all(|(_, r)| *r), "an attack was accepted");
 }
