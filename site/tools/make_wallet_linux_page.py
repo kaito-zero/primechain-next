@@ -5,7 +5,7 @@ import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SITE = ROOT + "/site"
-NETWORK = "pcnext-testnet-6"
+NETWORK = "pcnext-testnet-7"
 LIGHT = "137.184.129.231:9339,134.209.215.17:9339"
 MINE = "192.81.209.230:9339 137.184.129.231:9339 134.209.215.17:9339"
 

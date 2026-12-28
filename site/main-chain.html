@@ -78,13 +78,13 @@ found 1151. The rewards are below.</p>
 finder, half to the composites (parameter 2: 50%). The composite half is paid per composite: each range
 miner gets an equal share for each number it proved. The remainder of the division goes to the finder.
 <span class="tag built">built</span></p>
-<p>A <strong>Fed tax</strong> (parameter 92) has been decided: 5% of all new money, including each main reward, goes to the Fed
+<p>A <strong>Fed tax</strong> (parameter 92) takes 5% of all new money, including each main reward, for the Fed
 fund, a keyless wallet moved only by the protocol's rules, before the 50/50 split. No vote can set it
-above 10%. Total issuance does not change; the tax is part of the reward. While the fund is at its target
-(parameter 93), the tax is zero. <span class="tag designed">designed</span> See
+above 10%. Total issuance does not change; the tax is part of the reward. <span class="tag built">built</span> (since testnet 7) Later the tax is to
+pause while the fund is at its target (parameter 93). <span class="tag designed">designed</span> See
 <a href="fed.html">Money &amp; Fed</a>.</p>
 <table>
-  <tr><th>Block 190</th><th>Today, 50/50</th><th>With a 5% Fed tax</th></tr>
+  <tr><th>Block 190</th><th>Without the tax</th><th>With the 5% Fed tax</th></tr>
   <tr><td>Fed fund</td><td>0</td><td>50,000</td></tr>
   <tr><td>Per composite</td><td>500,000 ÷ 21 = 23,809</td><td>475,000 ÷ 21 = 22,619</td></tr>
   <tr><td>Y (11 composites)</td><td>261,899</td><td>248,809</td></tr>
@@ -111,14 +111,15 @@ fixes the next one. <span class="tag built">built</span></p>
 
 <h2>Transfers, fees and memos</h2>
 <p>Coins move by signed transfers. One transfer can pay up to 1,000 receivers (parameter 6) with one
-nonce, so a bulk payment is a single transaction. Inputs must equal outputs plus the fee. The minimum fee
-is 1 micro-unit (parameter 5). A transfer may carry a memo of up to 64 bytes (parameter 80), such as an
+nonce, so a bulk payment is a single transaction. Inputs must equal outputs plus the fee. The least fee
+is 10 micro-units (0.00001 P) for each prime sent to each receiver (parameter 5): a payment made of three
+primes to one person costs 30. When blocks are full, the better fee per prime goes first. A transfer may carry a memo of up to 64 bytes (parameter 80), such as an
 invoice number, so an exchange can use one deposit address for everyone. Memos are public and permanent.
 Transfers ride in the block's closing-prime decision, so a transfer is final when its block closes.
 <span class="tag built">built</span></p>
-<p>Today fees collect in a pool that is paid out to the validators every 100 blocks.
-<span class="tag built">built</span> The agreed change sends fees to the Fed fund instead, and pays
-validators a fixed salary from it for work they can be shown to have done.
+<p>Fees collect in a pool that goes to the Fed fund every 100 blocks.
+<span class="tag built">built</span> Validators are to be paid a fixed salary
+from that fund, for work they can be shown to have done.
 <span class="tag designed">designed</span></p>
 
 <h2>Consensus: a fixed set of validators</h2>

@@ -29,9 +29,9 @@ META = [
     (2, "d4830b30d1435d6ca70c05bb3d333cb8f320416776d60369f64e0c6dfff2463c", "dl-02-safe.txt", "safe prime", CORRECTION),
     (3, "9dc3ac0fcd77fc624f8b45d3edfb3a63a001a8c8ee8bbc6fbf1ed95a52c02d9b", "dl-03-safe96.txt", "safe prime", ""),
     (4, "b36bd4bf60ad66383fccd0a8a2fd6f84f7a1ca91e348b74c56e6b88e031081d2", "dl-04-safe128.txt", "safe prime", ""),
-    (5, "367866cd2b6983d56d4619e21ceb02468ac5b81be0b7b211cfa9b8cd278c8321", "dl-05-safe160.txt", "safe prime", ""),
-    (6, "51581462bc04d4b4598b65252b3422e60e7dc45aae18af01f57347d6f742af26", "dl-06-safe192.txt", "safe prime", ""),
-    (7, "adc690c534791250381b0cb7cefff70a71eb46b3da1fc5415c3e9a27631fb17f", "dl-07-safe256.txt", "safe prime", ""),
+    (5, "9288cb095f75ab5aa9b17ea52c576a81f4ef94e1fbafcb85d122852b1dd8a986", "dl-05-safe160.txt", "safe prime", ""),
+    (6, "1b4e9bc458edccb2fc44a66a080c93c2fbf69304cb47e11fd0af196cc021ecd5", "dl-06-safe192.txt", "safe prime", ""),
+    (7, "55fc07da87d6ecd0f20a0f9fdda79a03a4464a03ad8f0a307e1c4ee2f004ba01", "dl-07-safe256.txt", "safe prime", ""),
 ]
 byid = {z["id"]: z for z in data["puzzles"]}
 EARLIER = {}  # puzzles solved on the earlier testnet: shown as they ended there
@@ -110,7 +110,7 @@ def ladder():
     return """
 <h3 id="ladder">All puzzles</h3>
 <p>Puzzles 3 to 7 are a ladder: the same problem with p growing from 96 to 256 bits, so each rung shows how the work grows. Measured with PARI/GP's <code>znlog</code> on one core: 64 bits 0.4 s, 80 bits 2 s, 96 bits 11 s, 112 bits 52 s, about 4.5 times more for every 16 bits.</p>
-<p>Testnet 6 (25 December 2026) reopened the puzzles still open on testnet 5, with the same prizes and texts but new targets h, so they have new puzzle IDs. Puzzles 1 to 4 were solved on testnet 5 and stay here as they ended.</p>
+<p>Testnet 7 (28 December 2026) reopened the puzzles still open on testnet 6, with the same prizes and texts but new targets h, so they have new puzzle IDs. Puzzles 1 to 4 were solved on testnet 5 and stay here as they ended.</p>
 <div style="overflow-x: auto"><table class="ladder">
 <tr><th>Puzzle</th><th>Size</th><th>Prize</th><th>Status</th><th>Winner</th></tr>
 """ + "\n".join(rows) + "\n</table></div>\n"

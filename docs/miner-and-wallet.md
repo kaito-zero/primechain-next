@@ -63,7 +63,7 @@ that asks a validator, through `--connect` or `connect` in `wallet.conf`, now wa
 List several validators to have the next one asked after a stall: `--connect A:9339,B:9339,C:9339`, or once
 in `wallet.conf`:
 
-    network = pcnext-testnet-6
+    network = pcnext-testnet-7
     connect = 137.184.129.231:9339,192.81.209.230:9339,134.209.215.17:9339
 
 A submission sent again is the same signed transaction, so it cannot pay twice: if the first copy arrived,

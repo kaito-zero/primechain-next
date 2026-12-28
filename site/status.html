@@ -28,14 +28,14 @@
 <main>
 <h1>Status and roadmap</h1>
 <p class="lead">What is built, what is running, what was measured, and what comes next.
-Updated 27 December 2026.</p>
+Updated 28 December 2026.</p>
 
 <h2>The testnet</h2>
 <table>
-<tr><th>Network</th><td><code>pcnext-testnet-6</code>, running since 25 December 2026</td></tr>
+<tr><th>Network</th><td><code>pcnext-testnet-7</code>, running since 28 December 2026</td></tr>
 <tr><th>Validators</th><td>3, run by the founder (a fixed, invited set; independent validators come later)</td></tr>
 <tr><th>Pace</th><td>about 28,000 blocks a day with our own miners; about 55,000 with an outside miner (testnet 4)</td></tr>
-<tr><th>Safety faults</th><td>none, in this or the five earlier testnets</td></tr>
+<tr><th>Safety faults</th><td>none, in this or the six earlier testnets</td></tr>
 </table>
 
 <h3>Live now</h3>
@@ -52,8 +52,9 @@ carry over. Testnet 1 ran about three days (over 200,000 blocks); testnet 2 abou
 blocks); testnet 3 moved the validator state to disk, ran five days (299,432 blocks) and carried the
 first rings, ring mortgages and banks; testnet 4 ran about 20 hours (45,045 blocks), drilled the ring
 auction and two banks, and saw the first outside miner; testnet 5 ran eight days (364,861 blocks) with
-the Fed loan rules those drills led to, the reference bank and the first puzzles; testnet 6 starts
-with cash.</p>
+the Fed loan rules those drills led to, the reference bank and the first puzzles; testnet 6 ran two
+days (about 180,000 blocks) and carried the first private cash; testnet 7 starts with the Fed tax, limits on
+what one block moves, and a fee for each prime sent.</p>
 
 <h2>Built</h2>
 <table>
@@ -67,9 +68,11 @@ with cash.</p>
 <tr><td>Promissory notes, part 1: issue, endorse, pay, overdue</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Banks, parts 1 and 2: founding, deposits, redemption, reserves, freezes, interest</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Puzzles with prizes: opened by a validator vote, claimed by commit then reveal, paid from the Fed fund (<a href="puzzles.html">puzzles</a>)</td><td><span class="tag built">built</span></td></tr>
+<tr><td>Fed tax: 5% of all new money to the Fed fund, by vote, never above 10% (<a href="fed.html">Money and the Fed</a>)</td><td><span class="tag built">built</span></td></tr>
+<tr><td>Block limits and fees: a least fee for each prime sent to each receiver, a cap on what one block moves, better fees first</td><td><span class="tag built">built</span></td></tr>
 <tr><td>State store: validator state on disk, Merkle state root, <code>verify</code></td><td><span class="tag built">built</span></td></tr>
 <tr><td>FX trades at banks: locked trades, fills, refunds, disputes recorded, a reference price (<a href="cash-fx.html">cash and FX</a>)</td><td><span class="tag built">built</span></td></tr>
-<tr><td>Private cash on STARK proofs: series by vote, buy, pay, refresh, redeem, stamps, two verifiers, freeze, close and claims (<a href="cash-fx.html">cash and FX</a>)</td><td><span class="tag built">built</span> (on testnet 6; one outside review so far)</td></tr>
+<tr><td>Private cash on STARK proofs: series by vote, buy, pay, refresh, redeem, stamps, two verifiers, freeze, close and claims (<a href="cash-fx.html">cash and FX</a>)</td><td><span class="tag built">built</span> (since testnet 6; one outside review so far)</td></tr>
 </table>
 
 <h2>Measured</h2>

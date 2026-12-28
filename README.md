@@ -122,7 +122,13 @@ admit to their waiting lists only what the sender can pay, with limits per sende
 the reference bank with real test-network Bitcoin and USDT, and the first puzzles with prizes. Testnet 6
 (`pcnext-testnet-6`) adds cash: private notes of 0.001, 0.01, 0.1 and 1 P, bought by banks and spent
 with a STARK proof that two separate verifiers must accept. All cash is limited to 500 P and each kind
-to 100 P. The genesis file is in [testnets/](testnets/README.md).
+to 100 P.
+
+**Testnet 7 (2026-12-28).** Testnet 6 ran two days (about 180,000 blocks) with no safety fault; its cash
+was bought, paid, redeemed, frozen and claimed in drills. Testnet 7 (`pcnext-testnet-7`) adds the Fed
+tax (5% of all new money goes to the Fed fund, by vote, never above 10%), limits on what one block
+moves, a waiting list ordered by fee, and a least fee of 0.00001 P for each prime sent to each
+receiver. The genesis file is in [testnets/](testnets/README.md).
 
 If Next becomes the public chain, v1 holder balances are meant to carry over through a published
 snapshot or swap; the details (height, eligible balances, reserves, procedure) will be published before
