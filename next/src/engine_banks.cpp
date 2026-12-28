@@ -538,7 +538,7 @@ bool Engine::applyBank(const BankTx& b, std::string& error) {
         banks_.loans.emplace(fedLoanId(b), FedLoan{b.bank, b.signer, b.amount, Amount{}, rate, h, h + least, h + term, b.notes});
         const auto most = static_cast<std::size_t>(parameter(Param::PaymentPieces));
         if (piecesFor({fedFundAddress()}, b.amount, most) > most) {
-            banks_.payouts.push_back({FedPayoutKind::Loan, fedLoanId(b), b.amount});
+            banks_.payouts.push_back({FedPayoutKind::Loan, fedLoanId(b), b.amount, {}});
             break;
         }
         if (moveMain(fedFundAddress(), b.signer, b.amount, item, tx_pieces_).amount != b.amount)
@@ -905,6 +905,30 @@ Amount Engine::fedFree() const {
     return free;
 }
 
+// Validator pay (founder, 2026-12-28): a fixed voted amount per epoch for each validator that signed at least the
+// voted share of the epoch's blocks. All pay together is at most half of the epoch's income and never touches
+// what the fund has promised; if that is less than the pay, everyone gets the same smaller part. What was not
+// earned or did not fit is not owed later.
+void Engine::payValidators() {
+    if (banks_.payroll.empty()) return;
+    const FedPayroll roll = std::exchange(banks_.payroll, {});
+    finance_root_cache_.reset();
+    std::vector<std::pair<Hash256, Address>> paid;
+    for (const auto& v : validators_) {
+        const auto it = roll.signed_blocks.find(sha3(v.consensus_key));
+        if (it != roll.signed_blocks.end() && u128(it->second) * 10000 >= parameter(Param::ValidatorWorkBp) * roll.blocks)
+            paid.emplace_back(it->first, v.payout_address);
+    }
+    const Amount each = validatorPayEach(Amount::fromRaw(parameter(Param::ValidatorPay)), paid.size(), roll.income, fedFree());
+    if (each == Amount{}) return;
+    for (const auto& [key, to] : paid) {
+        const Hash256 id = validatorPayId(key, to);
+        const auto open = std::find_if(banks_.payouts.begin(), banks_.payouts.end(), [&](const FedPayout& p) { return p.id == id; });
+        if (open != banks_.payouts.end()) open->left = *open->left.add(each);  // the last epoch's is still being paid
+        else banks_.payouts.push_back({FedPayoutKind::Pay, id, each, to});
+    }
+}
+
 // The Fed fund's promises (founder, 2026-12-28), with the pieces the chain's other steps left in this block. A
 // loan's interest and deadline run from its last part; a puzzle opens, and its target is drawn, with its last part.
 void Engine::payFedPromises() {
@@ -913,11 +937,13 @@ void Engine::payFedPromises() {
     finance_root_cache_.reset();
     for (auto& p : banks_.payouts) {
         const bool loan = p.kind == FedPayoutKind::Loan;
-        const Cause cause(*this, loan ? MoneyCause::BankBorrow : MoneyCause::PuzzleFund);
-        const Address to = loan ? banks_.loans.at(p.id).borrower : puzzleVaultAddress(p.id);
+        const bool pay = p.kind == FedPayoutKind::Pay;
+        const Cause cause(*this, loan ? MoneyCause::BankBorrow : pay ? MoneyCause::ValidatorPay : MoneyCause::PuzzleFund);
+        const Address to = loan ? banks_.loans.at(p.id).borrower : pay ? p.to : puzzleVaultAddress(p.id);
         const Moved m = moveMain(fedFundAddress(), to, p.left, p.id, step_pieces_);
         p.left = *p.left.sub(m.amount);
         if (p.left != Amount{} && !m.cut) throw std::logic_error("the Fed fund holds less than it promised");
+        if (pay) continue;
         if (loan) {
             FedLoan& l = banks_.loans.at(p.id);
             const std::uint64_t later = h - l.since;

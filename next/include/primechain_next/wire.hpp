@@ -179,7 +179,7 @@ Context makeContext(const std::string& network_id, std::uint8_t side, const Para
 // A3.2 N4: the largest encoding of one valid height in a BLOCKS_CHUNK (its block, ring batch and seal),
 // from the parameters in force: [73] ranges of [3] divisors of [4]-byte integers, one new key per range
 // and the prime, the prime's contents (at most [72], as every valid value), a ring batch of [35], a
-// closing prime of [15] and two certificates of at most kMaxCertificateBytes. On the block-file side a
+// closing prime of [15] and three certificates of at most kMaxCertificateBytes. On the block-file side a
 // chunk may be this large, so any single valid height always fits one frame (the open item from N2);
 // validator links keep [72].
 constexpr std::uint64_t kMaxCertificateBytes = 1u << 20;  // 128 signatures of 8 KB (Limits::max_signature_bytes)

@@ -223,8 +223,8 @@ replay. v1's distribution transactions and ops scripts are no longer
 needed. Participation-weighted shares (as in v1) may be added later.
 
 **Changed (decided 2026-12-12, built 2026-12-27):** at the end of an epoch the whole fee pool goes to
-the Fed fund instead. Validators receive no fees; they will be paid a salary from the fund for work
-done (`monetary-layer.md`, "The Fed tax and infrastructure pay"; the salary is not built yet).
+the Fed fund instead. Validators receive no fees; they are paid a salary from the fund for work
+done (built 2026-12-28; `monetary-layer.md`, "The Fed tax and infrastructure pay").
 
 ### D18. Validator records (2026-11-24)
 

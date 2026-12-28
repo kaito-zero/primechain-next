@@ -25,6 +25,7 @@ struct PrimeContents {
     std::vector<PuzzleTx> puzzles;             // puzzles part 1
     std::vector<CashTx> cash;                  // cash step 3
     std::vector<Bytes> cash_proofs;            // the cash sidecar: the proof of each spend in `cash`, in order (not in the block)
+    Bytes signers;                             // Block::signers
     Hash256 header_hash{};
 };
 
@@ -77,6 +78,9 @@ struct Value {
     bool ring_works_dropped{false};
     std::vector<Hash256> ring_work_hashes;  // only when ring_works_dropped
     std::optional<Certificate> previous;
+    // Kind::Prime (2026-12-28, validator pay): the certificate of the block before (its prime decision), with the
+    // signatures that came in after it was decided. contents.signers names its signers. Absent only for the first block.
+    std::optional<Certificate> tip;
 };
 std::vector<Hash256> attachedWorkHashes(const Value& value);  // B3.8: of ring.works, or the kept hashes
 Value withoutWorks(const Value& value);                       // B3.8: the form kept in the decision log
@@ -135,13 +139,14 @@ bool verifyCertificate(const Certificate& certificate, const std::vector<Bytes>&
 
 // A3.2 N4: what binds a sealed block to the certificate of its prime decision (catch-up by block files).
 // The certificate signs the hash of the prime value (A3.1 note 3), and the value is the block's contents
-// plus two things a block does not keep: the signed closing prime (journal data, D15; the block keeps
-// its hash) and the certificate of the previous instance that the decided value embedded. With them a
+// plus three things a block does not keep: the signed closing prime (journal data, D15; the block keeps
+// its hash) and the certificates of the previous instance and of the block before that the value embedded. With them a
 // block fetched from anyone is checked against its certificate without re-executing anything.
 struct Seal {
     Certificate certificate;            // of the prime decision (h, k) that sealed the block
     PrimeSubmission prime;              // the signed closing prime
     std::optional<Certificate> previous;  // as embedded in the decided value (always present after genesis)
+    std::optional<Certificate> tip;       // Value::tip
 };
 // The prime value the certificate signed, rebuilt from the block and the seal.
 Value sealedValue(const Block& block, const Seal& seal);

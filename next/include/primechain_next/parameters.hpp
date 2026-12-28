@@ -109,13 +109,16 @@ enum class Param : std::uint32_t {
     // in pieces". Each is a record written and hashed by every validator, about 0.1 to 0.4 ms.
     PaymentPieces = 82,            // [97] moved by the chain for bank transactions, and as many again by its own steps
     TransactionPieces = 83,        // [98] listed by a block's transfers; half as many by each other kind of transaction
+    // Validator pay (monetary-layer.md, "Pay, like a salary"; built 2026-12-28)
+    ValidatorPay = 84,             // [94] per validator per epoch, from the Fed fund; all pay together at most half its income
+    ValidatorWorkBp = 85,          // [95] share of the epoch's blocks a validator must have signed to be paid
 };
 
 // A3.2 N2: room kept in a validator message ([72]) for a proposal's or decision's own fields around
-// its value (instance, round, signature, the previous certificate, the decision's certificate, the
+// its value (instance, round, signature, the previous and tip certificates, the decision's certificate, the
 // works flag). Builders stop, and validity refuses, a value whose encoding (works included) is above
 // [72] minus this, so every valid value can be sent.
-constexpr std::size_t kValueMessageOverhead = 64u << 10;
+constexpr std::size_t kValueMessageOverhead = 96u << 10;
 
 struct ParamSpec {
     Param id;

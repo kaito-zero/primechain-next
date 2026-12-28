@@ -66,6 +66,9 @@ struct Durable {
     std::vector<std::uint32_t> previous_candidates;
     std::set<std::uint64_t> set_change_heights;
     bool previous_ring_batch{false};  // B3.6: the previous decision was a ring batch
+    std::optional<Certificate> tip;   // of the block before, with the late signatures (validator pay)
+    std::vector<Bytes> tip_keys;      // the set that signed it
+    Hash256 tip_digest{};
     InstanceId id;
     std::uint64_t round{0};
     std::optional<Value> locked;
@@ -173,6 +176,7 @@ private:
     bool validCertified(const Value& value);  // B3.8: a decided value from catch-up
     bool verifyCertificate(const Certificate& c, const std::vector<Bytes>& keys, const Hash256& set_digest) const;
     bool decide(const Value& value, const Certificate& certificate, std::uint64_t now, std::vector<Outgoing>& out);
+    void decideAndSign(const Value& value, const Certificate& certificate, std::uint64_t now, std::vector<Outgoing>& out);
     void finishDecision(const Value& value, const Certificate& certificate);  // after the value is applied
     bool applyValue(const Value& value, std::string& error);
     void updateMissed(const Certificate& previous);
@@ -224,6 +228,14 @@ private:
     Hash256 previous_digest_{};
     std::vector<std::uint32_t> previous_candidates_;
     bool previous_ring_batch_{false};  // B3.6: no ring batch directly after a ring batch
+
+    // Validator pay: the certificate that sealed the tip and the signatures for it that came later, and its set.
+    std::optional<Certificate> tip_;
+    std::vector<Bytes> tip_keys_;
+    Hash256 tip_digest_{};
+    Bytes tipSigners(const Certificate& c) const;  // its signers, over the validators in force now
+    bool validTip(const Value& value) const;
+    bool addLateSignature(const Vote& vote);  // a precommit for the tip from a validator not in tip_ yet
 
     std::map<InstanceId, Decision> decisions_;
     std::map<InstanceId, Certificate> certificates_;

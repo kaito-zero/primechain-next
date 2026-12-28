@@ -277,8 +277,9 @@ Certificate: generators and relations (Minkowski generation, genus theory
 for the 2-part) are cheap to check; an unconditional class number is the
 costly part (counting reduced forms; GRH methods are fast but conditional).
 
-**The block's class group and forward links (sketch, 2026-12-19).** A
-duty for every block and a reward rule built on it; discussed with the
+**The block's class group and forward links (sketch, 2026-12-19; NOT PURSUED,
+founder, 2026-12-28: awkward alone, and a flood of new issuance. If forward primes come back,
+then together with the other non-PID extensions, such as those of positive D).** A duty for every block and a reward rule built on it; discussed with the
 founder, not decided except where marked.
 
 - **Duty:** the block that closes at prime p carries the class group of
@@ -2945,6 +2946,31 @@ larger payments have to be split.
    take the fund below the lending core, pay waits. Payroll can never empty the lender of last resort.
 5. **Fees go to the Fed fund**, not to validators. This replaces D17's fee-pool payout (built; to be
    changed in code, fine on a testnet).
+
+**Built 2026-12-28 (agreed with the founder the same day):**
+- **Pay:** parameter 94, 0.5 P per validator per epoch (an epoch is 100 blocks, parameter 10). It goes to
+  the payout address in the validator's record, so its key need not be on the server.
+- **Ceiling:** all pay together is at most half of the epoch's income. This is a rule in the code, not a
+  parameter, because validators vote on their own pay. If the voted pay does not fit, every paid
+  validator gets the same smaller part. Income is the Fed tax on main rewards and the fees paid into
+  the fund, in main-chain money; the fund's share of ring primes is not counted, as pay is not made in
+  ring primes. Pay also never touches what the fund has promised (loans, prizes).
+- **Work:** parameter 95, a validator must have signed at least 50% of the epoch's blocks. A block is
+  final with the signatures of a quorum, so its certificate may lack an honest validator that was a
+  little slower. So a validator that was outrun signs the block after it is decided (also when a peer sent
+  it the decision), the others add
+  that signature to the certificate, and the next block carries the completed certificate and
+  records who signed, one bit per validator. Every validator checks the signatures
+  before it votes for that block. The bits are in the block, so a replay counts the same.
+- **Limits of the count:** the proposer of the next block chooses which late signatures it includes, so
+  it can leave out a slow rival (never one that the quorum needed). Proposers take turns, and half of
+  the blocks is enough to be paid, so one unfair proposer cannot cost anyone the pay. A quorum
+  that works together could.
+- **Payment:** promised at the end of the epoch and paid from the next block on, with the Fed fund's other
+  promises (below), oldest first. Pay that was not earned or did not fit under the ceiling is not
+  owed later.
+- **Not built:** the fund target (93) and the lending core. Until the core has a size, the ceiling is what
+  protects it: at least half of the income stays in the fund.
 
 ### The order of payments (agreed 2026-12-12)
 

@@ -55,6 +55,9 @@ Durable Node::durable() const {
     d.previous_candidates = previous_candidates_;
     d.set_change_heights = set_change_heights_;
     d.previous_ring_batch = previous_ring_batch_;
+    d.tip = tip_;
+    d.tip_keys = tip_keys_;
+    d.tip_digest = tip_digest_;
     d.id = id_;
     d.round = round_;
     d.locked = locked_;
@@ -110,6 +113,9 @@ Node Node::restore(Bytes consensus_public, Bytes consensus_secret, Engine engine
     n.previous_candidates_ = d.previous_candidates;
     n.set_change_heights_ = d.set_change_heights;
     n.previous_ring_batch_ = d.previous_ring_batch;
+    n.tip_ = d.tip;
+    n.tip_keys_ = d.tip_keys;
+    n.tip_digest_ = d.tip_digest;
     n.id_ = d.id;
     if (d.deciding) {
         // A3.2 N2: finish a decision that was being applied when the process stopped. The Store holds
@@ -163,6 +169,9 @@ Node Node::join(Bytes consensus_public, Bytes consensus_secret, Engine engine, c
         n.previous_value_ = j.tip->value;
         n.previous_keys_ = j.tip_keys;
         n.previous_digest_ = j.tip_digest;
+        n.tip_ = j.tip;
+        n.tip_keys_ = j.tip_keys;
+        n.tip_digest_ = j.tip_digest;
         n.previous_candidates_.clear();
         for (std::uint32_t i = 0; i < j.tip_keys.size(); ++i) n.previous_candidates_.push_back(i);
         n.certificates_[j.tip->id] = *j.tip;
@@ -306,8 +315,9 @@ std::optional<Value> Node::getValue() {
     }
     std::string error;
     if (auto prime = engine_.bestPendingPrime()) {  // a valid prime means the gap is covered: close the block
-        auto contents = engine_.buildPrimeContents(*prime, error);
+        auto contents = engine_.buildPrimeContents(*prime, error, tip_ ? tipSigners(*tip_) : Bytes{});
         if (contents) {
+            v.tip = tip_;
             v.kind = Value::Kind::Prime;
             v.prime = *prime;
             v.contents = std::move(*contents);
@@ -421,6 +431,7 @@ bool Node::valid(const Value& value) {
     } else {
         ok = !value.previous;
     }
+    ok = ok && validTip(value);
     if (ok) {
         switch (value.kind) {
         case Value::Kind::Range: ok = engine_.validateRange(value.range, error); break;
@@ -435,6 +446,35 @@ bool Node::valid(const Value& value) {
     return ok;
 }
 
+// Validator pay: a prime value carries the tip's certificate and names its signers; no other value does.
+Bytes Node::tipSigners(const Certificate& c) const {
+    Bytes out((keys_.size() + 7) / 8, 0);
+    for (std::size_t i = 0; i < tip_keys_.size(); ++i) {
+        if (!(c.signers[i / 8] >> (i % 8) & 1)) continue;
+        const auto at = static_cast<std::size_t>(std::find(keys_.begin(), keys_.end(), tip_keys_[i]) - keys_.begin());
+        if (at < keys_.size()) out[at / 8] |= static_cast<std::uint8_t>(1u << (at % 8));  // removed since: not counted
+    }
+    return out;
+}
+
+bool Node::validTip(const Value& value) const {
+    if (value.kind != Value::Kind::Prime || !tip_) return !value.tip && value.contents.signers.empty();
+    return value.tip && value.tip->id == tip_->id && value.tip->value == tip_->value &&
+           verifyCertificate(*value.tip, tip_keys_, tip_digest_) && value.contents.signers == tipSigners(*value.tip);
+}
+
+bool Node::addLateSignature(const Vote& vote) {
+    if (!tip_ || vote.id != tip_->id || vote.phase != Phase::Precommit || vote.round != tip_->round ||
+        vote.value != tip_->value || vote.signer >= tip_keys_.size() || (tip_->signers[vote.signer / 8] >> (vote.signer % 8) & 1) ||
+        !crypto_.verify(tip_keys_[vote.signer], voteSigningPayload(engine_.policy().network_id, tip_digest_, vote), vote.signature))
+        return false;
+    std::size_t before = 0;
+    for (std::size_t i = 0; i < vote.signer; ++i) before += tip_->signers[i / 8] >> (i % 8) & 1;
+    tip_->signers[vote.signer / 8] |= static_cast<std::uint8_t>(1u << (vote.signer % 8));
+    tip_->signatures.insert(tip_->signatures.begin() + static_cast<std::ptrdiff_t>(before), vote.signature);
+    return true;
+}
+
 // B3.8: a decided value received with its certificate (catch-up). A ring batch whose works were
 // dropped is checked as a certified batch; everything else as a proposal.
 bool Node::validCertified(const Value& value) {
@@ -443,7 +483,7 @@ bool Node::validCertified(const Value& value) {
                                      verifyCertificate(*value.previous, previous_keys_, previous_digest_)
                                : !value.previous;
         std::string error;
-        return ok && engine_.checkPrimeValue(value.prime, value.contents, error, /*trust_cash_proofs=*/true);
+        return ok && validTip(value) && engine_.checkPrimeValue(value.prime, value.contents, error, /*trust_cash_proofs=*/true);
     }
     if (value.kind != Value::Kind::RingBatch || !value.ring_works_dropped) return valid(value);
     bool ok = previous_id_ ? value.previous && value.previous->id == *previous_id_ && value.previous->value == previous_value_ &&
@@ -520,7 +560,7 @@ void Node::evaluate(std::uint64_t now, std::vector<Outgoing>& out) {
                 const auto certificate = buildCertificate(round, h);
                 if (certificate) {
                     const Value decided = value->second;
-                    decide(decided, *certificate, now, out);
+                    decideAndSign(decided, *certificate, now, out);
                     return;
                 }
             }
@@ -657,6 +697,10 @@ void Node::receive(const Message& message, std::uint32_t from, std::uint64_t now
                     evaluate(now, out);
                 }
             } else if constexpr (std::is_same_v<T, Vote>) {
+                if (addLateSignature(m)) {
+                    if (relay_) broadcast(m, out);
+                    return;
+                }
                 if (route(m.id)) return;
                 if (acceptVote(m, relay_, out)) evaluate(now, out);
             } else if constexpr (std::is_same_v<T, Decision>) {
@@ -669,8 +713,11 @@ void Node::receive(const Message& message, std::uint32_t from, std::uint64_t now
                 if (m.certificate.id != id_ || m.certificate.value != h ||
                     !verifyCertificate(m.certificate, keys_, set_digest_) || !validCertified(m.value))
                     return;
+                // Catching up on old decisions signs nothing: only a validator that was taking part in this one does.
+                const bool live = !sent_.empty() || values_.count(h);
                 values_.emplace(h, m.value);
-                decide(m.value, m.certificate, now, out);
+                if (live) decideAndSign(m.value, m.certificate, now, out);
+                else decide(m.value, m.certificate, now, out);
             } else if constexpr (std::is_same_v<T, SyncRequest>) {
                 serve(from, m.from, now, out);
             } else {  // submissions: ranges, primes, transfers, governance, ring traffic (B3.4/B3.6)
@@ -784,6 +831,21 @@ bool Node::decide(const Value& value, const Certificate& certificate, std::uint6
     return true;
 }
 
+// Validator pay: a validator that the others outran signs the block too, once it is decided, so that the next
+// block can count it. It may decide by the others' precommits or by the decision a peer sent it. Never beside
+// another precommit of its own in that round.
+void Node::decideAndSign(const Value& value, const Certificate& certificate, std::uint64_t now, std::vector<Outgoing>& out) {
+    std::optional<Vote> late;
+    if (value.kind == Value::Kind::Prime && selfIndex() && std::none_of(sent_.begin(), sent_.end(), [&](const Vote& v) {
+            return v.round == certificate.round && v.phase == Phase::Precommit;
+        }))
+        late = signVote(id_, certificate.round, Phase::Precommit, certificate.value);
+    decide(value, certificate, now, out);
+    if (!late) return;
+    addLateSignature(*late);
+    broadcast(*late, out);
+}
+
 void Node::finishDecision(const Value& value, const Certificate& certificate) {
     if (value.previous) updateMissed(*value.previous);
     decisions_[id_] = Decision{id_, withoutWorks(value), certificate};  // B3.8: works dropped once applied
@@ -795,6 +857,9 @@ void Node::finishDecision(const Value& value, const Certificate& certificate) {
     previous_candidates_ = candidates_;
     previous_ring_batch_ = value.kind == Value::Kind::RingBatch;
     if (value.kind == Value::Kind::Prime) {
+        tip_ = certificate;
+        tip_keys_ = keys_;
+        tip_digest_ = set_digest_;
         if (engine_.validatorSetDigest() != set_digest_) set_change_heights_.insert(id_.h);  // last block of the old set
         id_ = {id_.h + 1, 0};
     } else {

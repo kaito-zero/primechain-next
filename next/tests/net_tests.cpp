@@ -2437,7 +2437,7 @@ void buildChain(const Net& net, std::uint64_t height, std::size_t chunk = 1000,
             sealed[i] = it->first;
             if (it->second.value.kind != Value::Kind::Prime) continue;
             if (seals[i].last() && it->first.h <= *seals[i].last()) continue;
-            require(seals[i].append(it->first.h, Seal{it->second.certificate, it->second.value.prime, it->second.value.previous}, error),
+            require(seals[i].append(it->first.h, Seal{it->second.certificate, it->second.value.prime, it->second.value.previous, it->second.value.tip}, error),
                     "seal: " + error);
         }
     };

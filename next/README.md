@@ -135,7 +135,10 @@ a higher round on n − q + 1 messages from it. q = ceil(2n/3).
   in validator order}, verified against the set active at that instance
   (`consensus::verifyCertificate`). Retention: permanent at every K-th block
   and on both sides of a validator-set change; all certificates in a window
-  of the last W blocks; decided values only in the window.
+  of the last W blocks; decided values only in the window. A closing-prime
+  value also carries the certificate of the block before, completed with
+  signatures that came late, and the block names its signers (validator pay,
+  docs/monetary-layer.md, "Pay, like a salary").
 - **Proposer:** (h + k + r) mod |candidates| over the active set minus
   validators with ≥ M missed proposer turns (M = `Policy::proposer_skip_after`,
   3); nobody is skipped if everybody would be.

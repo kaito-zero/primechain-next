@@ -168,7 +168,7 @@ void Engine::fundPuzzles() {
             it = puzzles_.erase(it);  // never opened: nothing moved
             continue;
         }
-        banks_.payouts.push_back({FedPayoutKind::Prize, it->first, z.spec.prize});
+        banks_.payouts.push_back({FedPayoutKind::Prize, it->first, z.spec.prize, {}});
         ++it;
     }
     payFedPromises();

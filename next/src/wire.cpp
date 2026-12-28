@@ -731,7 +731,7 @@ std::uint64_t maxHeightBytes(const ParameterValues& values) {
     const std::uint64_t keys = (p(Param::RangesPerBlock) + 1) * (kMaxNetworkId + kMaxKey + 64);
     const std::uint64_t contents = p(Param::ValidatorMessageBytes);  // a valid prime value fits [72] - 64 KB
     const std::uint64_t ring = p(Param::RingBatchBytes) + kVarint + 1;
-    const std::uint64_t seal = 1 + 3 * kVarint + 64 + p(Param::MessageBytes) + 2 * (kMaxCertificateBytes + kVarint);
+    const std::uint64_t seal = 1 + 3 * kVarint + 64 + p(Param::MessageBytes) + 3 * (kMaxCertificateBytes + kVarint);
     return ranges + keys + contents + ring + seal + (64u << 10);  // header, prime, list counts, framing
 }
 

@@ -47,6 +47,20 @@ Amount fedPayoutLeft(const BankTable& t, const Hash256& id) {
     return Amount{};
 }
 
+Amount validatorPayEach(const Amount& pay, std::size_t validators, const Amount& income, const Amount& free) {
+    if (validators == 0) return Amount{};
+    const u128 x = income.raw(), most = std::min<u128>(x / 10000 * kPayShareBp + x % 10000 * kPayShareBp / 10000, free.raw());
+    return Amount::fromRaw(std::min<u128>(pay.raw(), most / validators));
+}
+
+Hash256 validatorPayId(const Hash256& key_hash, const Address& to) {
+    Writer w;
+    w.text("primechain-next/validator-pay");
+    w.hash(key_hash);
+    w.text(to);
+    return sha3(w.data());
+}
+
 void fedLoanPay(FedLoan& l, const Amount& paid, std::uint64_t height) {
     if (paid == Amount{}) return;
     const Amount interest = *fedLoanOwed(l, height).sub(l.principal);
@@ -223,13 +237,23 @@ void encode(Writer& w, const BankTable& t) {
         w.varint(l.notes.size());
         for (const auto& n : l.notes) w.hash(n);
     }
-    w.u8((t.behind ? 1 : 0) | (t.payouts.empty() ? 0 : 2));
+    w.u8((t.behind ? 1 : 0) | (t.payouts.empty() ? 0 : 2) | (t.payroll.empty() ? 0 : 4));
     if (!t.payouts.empty()) {
         w.varint(t.payouts.size());
         for (const auto& p : t.payouts) {
             w.u8(static_cast<std::uint8_t>(p.kind));
             w.hash(p.id);
             w.amount(p.left);
+            if (p.kind == FedPayoutKind::Pay) w.text(p.to);
+        }
+    }
+    if (!t.payroll.empty()) {
+        w.varint(t.payroll.blocks);
+        w.amount(t.payroll.income);
+        w.varint(t.payroll.signed_blocks.size());
+        for (const auto& [key, n] : t.payroll.signed_blocks) {
+            w.hash(key);
+            w.varint(n);
         }
     }
     w.varint(t.interbank.size());
@@ -349,19 +373,31 @@ bool decode(Reader& r, BankTable& t, std::size_t max_text) {
         if (!t.loans.emplace(id, std::move(l)).second) return false;
     }
     std::uint8_t marks = 0;
-    if (!r.u8(marks) || marks > 3) return false;
+    if (!r.u8(marks) || marks > 7) return false;
     t.behind = (marks & 1) != 0;
     if ((marks & 2) != 0) {
         if (!r.varint(n) || n == 0 || n > r.remaining()) return false;
         for (std::uint64_t i = 0; i < n; ++i) {
             FedPayout p;
             std::uint8_t kind = 0;
-            if (!r.u8(kind) || kind < 1 || kind > 2 || !r.hash(p.id) || !r.amount(p.left) || p.left == Amount{}) return false;
+            if (!r.u8(kind) || kind < 1 || kind > 3 || !r.hash(p.id) || !r.amount(p.left) || p.left == Amount{}) return false;
             p.kind = static_cast<FedPayoutKind>(kind);
             if (p.kind == FedPayoutKind::Loan && !t.loans.count(p.id)) return false;
+            if (p.kind == FedPayoutKind::Pay && (!r.text(p.to, max_text) || p.to.empty())) return false;
             if (fedPayoutLeft(t, p.id) != Amount{}) return false;  // one promise each
             t.payouts.push_back(std::move(p));
         }
+    }
+    if ((marks & 4) != 0) {
+        if (!r.varint(t.payroll.blocks) || !r.amount(t.payroll.income) || !r.varint(n) || n > r.remaining()) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            Hash256 key{};
+            std::uint64_t blocks = 0;
+            if (!r.hash(key) || !r.varint(blocks) || blocks == 0 || blocks > t.payroll.blocks) return false;
+            if (!t.payroll.signed_blocks.empty() && !(t.payroll.signed_blocks.rbegin()->first < key)) return false;
+            t.payroll.signed_blocks.emplace(key, blocks);
+        }
+        if (t.payroll.empty()) return false;
     }
     if (!r.varint(n) || n > kInterbankSamples) return false;
     t.interbank.assign(n, 0);

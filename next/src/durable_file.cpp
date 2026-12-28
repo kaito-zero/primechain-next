@@ -161,6 +161,13 @@ Bytes encodeDurable(const Durable& d) {
     w.varint(d.set_change_heights.size());
     for (const auto h : d.set_change_heights) w.varint(h);
     w.u8(d.previous_ring_batch ? 1 : 0);
+    w.u8(d.tip ? 1 : 0);
+    if (d.tip) {
+        w.bytes(encode(*d.tip));
+        w.varint(d.tip_keys.size());
+        for (const auto& k : d.tip_keys) w.bytes(k);
+        w.hash(d.tip_digest);
+    }
     w.varint(d.id.h);
     w.varint(d.id.k);
     w.varint(d.round);
@@ -259,6 +266,18 @@ bool decodeDurable(const Bytes& data, Durable& out, const std::string& network_i
     }
     if (!r.u8(flag) || flag > 1) return fail("bad ring-batch flag");
     out.previous_ring_batch = flag == 1;
+    if (!r.u8(flag) || flag > 1) return fail("bad tip flag");
+    if (flag == 1) {
+        Certificate c;
+        if (!r.bytes(raw, data.size()) || !decode(raw, c, limits, inner) || !count(n)) return fail("bad tip certificate: " + inner);
+        out.tip = std::move(c);
+        for (std::uint64_t i = 0; i < n; ++i) {
+            if (!r.bytes(raw, limits.max_key_bytes)) return fail("bad tip key");
+            out.tip_keys.push_back(raw);
+        }
+        if (!r.hash(out.tip_digest)) return fail("bad tip digest");
+        if (out.tip->signers.size() != (out.tip_keys.size() + 7) / 8) return fail("the tip's signers do not fit its set");
+    }
     if (!r.varint(out.id.h) || !r.varint(out.id.k) || !r.varint(out.round)) return fail("bad instance");
     if (!optionalValue(out.locked) || !signedRound(out.locked_round)) return fail("bad locked value: " + inner);
     if (!optionalValue(out.valid) || !signedRound(out.valid_round)) return fail("bad valid value: " + inner);

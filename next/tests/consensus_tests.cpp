@@ -668,6 +668,52 @@ void chainTest(std::uint64_t target) {
               << " checks)\n";
 }
 
+// ---------------------------------------------------------------- validator pay: who signed is counted fairly
+// Validator 2 never sees a prevote, so the others always decide without its signature: it signs afterwards and the
+// next block still counts it. A validator that is away is not counted, and is not paid.
+void payTest() {
+    Options o;
+    o.policy.epoch_length = 20;
+    for (const bool away : {false, true}) {
+        Harness net(o);
+        net.dmin = 2;
+        net.dmax = 20;
+        net.filter = [&](std::uint32_t, std::uint32_t to, const Message& m) {
+            const auto* v = std::get_if<Vote>(&m);
+            return !(to == 2 && v && v->phase == Phase::Prevote);
+        };
+        if (away) net.crash(2, false);
+        const auto reached = [&] { return net.nodes[0]->engine().height() >= 45 && net.nodes[1]->engine().height() >= 45; };
+        require(net.runUntil(reached, 10'000'000'000ull), "the chain runs");
+        if (!away) net.requireConsistent("pay");
+        const Engine& e = net.nodes[0]->engine();
+        std::map<Bytes, std::size_t> counted;
+        std::size_t blocks = 0, outrun = 0;
+        for (const auto& b : e.blocks()) {
+            if (b.header.height <= 3) {
+                require(b.signers.empty(), "the first decided block has no block of the validators before it");
+                continue;
+            }
+            ++blocks;
+            require(b.signers.size() == 1 && __builtin_popcount(b.signers[0]) >= 2, "a quorum at least");
+            for (std::size_t i = 0; i < 3; ++i)
+                if (b.signers[0] >> i & 1) ++counted[e.validators()[i].consensus_key];
+        }
+        std::size_t slot = 0;
+        while (e.validators()[slot].consensus_key != net.vals[2].consensus.pair.public_key) ++slot;
+        for (const auto& [id, c] : net.nodes[0]->certificates())
+            if (net.nodes[0]->decisions().count(id) && net.nodes[0]->decisions().at(id).value.kind == Value::Kind::Prime) outrun += !signed_by(c, slot);
+        const std::size_t two = counted[net.vals[2].consensus.pair.public_key];
+        const Amount paid = e.mainBalance(net.vals[2].payout.address), other = e.mainBalance(net.vals[0].payout.address);
+        std::cout << "  validator 2 " << (away ? "away" : "outrun") << ": in " << two << " of " << blocks << " blocks, missing from " << outrun
+                  << " certificates; paid " << static_cast<std::uint64_t>(paid.raw()) << ", another " << static_cast<std::uint64_t>(other.raw()) << "\n";
+        require(other != Amount{}, "a validator at work is paid");
+        if (away) require(two == 0 && paid == Amount{}, "an absent validator is neither counted nor paid");
+        else require(outrun * 2 > blocks && two + 1 >= blocks && paid == other, "an outrun validator is counted and paid like the others");
+    }
+    std::cout << "consensus pay: PASS (" << checks << " checks)\n";
+}
+
 // ---------------------------------------------------------------- (b) one validator crashed permanently
 struct CrashResult {
     std::uint64_t time, timeouts, late_timeouts;  // late: timeouts in the second half of the run
@@ -1741,6 +1787,7 @@ int main(int argc, char** argv) {
     const std::uint64_t arg = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 0;
     try {
         if (mode == "chain") chainTest(arg ? arg : 2000);
+        else if (mode == "pay") payTest();
         else if (mode == "crash") crashTest();
         else if (mode == "g2") g2Test();
         else if (mode == "partition") partitionTest();

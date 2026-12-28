@@ -834,7 +834,7 @@ bool Engine::registerKey(const Address& address, const Bytes& key, std::string& 
 }
 
 // D17, revised 2026-12-27 (one purse): at the end of an epoch the fee pool goes to the Fed fund.
-// Validators will be paid from the fund, a salary for work done (monetary-layer.md; not built yet).
+// Validators are paid from the fund, a salary for work done (payValidators).
 // At most [97] assets at a time: the rest stays in the pool for the next epoch.
 void Engine::distributePools() {
     const std::vector<Address> payouts{fedFundAddress()};
@@ -842,6 +842,9 @@ void Engine::distributePools() {
     if (policy_.report_changes)  // T1a
         for (const auto& c : ledger_.poolPayouts(payouts, most))
             noteChange(BalanceChange::Kind::Distribution, c.receiver, c.asset, false, c.amount);
+    if (banks_.payroll.blocks != 0)
+        for (const auto& c : ledger_.poolPayouts(payouts, most))
+            if (c.asset.isMain()) banks_.payroll.income = *banks_.payroll.income.add(c.amount);
     ledger_.distributePool(payouts, height_ + 1, most);
 }
 
@@ -916,6 +919,19 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     again_ = banks_.behind;
     if (again_) {
         banks_.behind = false;
+        finance_root_cache_.reset();
+    }
+    // Validator pay: who signed the block before, one bit per validator in force, no other bit.
+    if (!contents.signers.empty()) {
+        const std::size_t n = validators_.size();
+        if (contents.signers.size() != (n + 7) / 8 || (n % 8 != 0 && contents.signers.back() >> (n % 8) != 0)) {
+            error = "the block's signers do not fit the validator set";
+            return std::nullopt;
+        }
+        FedPayroll& roll = banks_.payroll;
+        ++roll.blocks;
+        for (std::size_t i = 0; i < n; ++i)
+            if (contents.signers[i / 8] >> (i % 8) & 1) ++roll.signed_blocks[sha3(validators_[i].consensus_key)];
         finance_root_cache_.reset();
     }
     std::size_t listed = 0;  // by the current list, of what is included (what is left out uses up nothing)
@@ -1206,6 +1222,7 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     if (tax != 0) {
         noteChange(BalanceChange::Kind::FedTax, fedFundAddress(), asset, false, Amount(tax));
         ledger_.credit(asset, fedFundAddress(), Amount(tax), height_ + 1);
+        if (!contents.signers.empty()) banks_.payroll.income = *banks_.payroll.income.add(Amount(tax));  // the root cache is reset above
     }
     for (const auto& range : open_ranges_) {
         const auto amount = Amount(share).mul(Integer(range.end - range.accepted_start + 1).get_ui());
@@ -1221,15 +1238,18 @@ std::optional<Block> Engine::closeAccepted(const AcceptedPrime& accepted, const 
     pending_.clear();  // every queued batch was anchored to the previous tip
     pending_primes_.clear();
     // 3. D17: epoch distribution when the block being sealed ends an epoch.
-    if ((height_ + 1) % parameter(Param::EpochLength) == 0) distributePools();
+    if ((height_ + 1) % parameter(Param::EpochLength) == 0) {
+        distributePools();
+        payValidators();
+    }
     // 4. Ring auctions ending in this block close; then account liens: an arrested address's balances go to its
     // creditors, after every credit of the block.
     auctionStep();
     accountLienStep();
-    return sealBlock(p, accepted);
+    return sealBlock(p, accepted, contents.signers);
 }
 
-Block Engine::sealBlock(const Integer& prime, const std::optional<AcceptedPrime>& accepted) {
+Block Engine::sealBlock(const Integer& prime, const std::optional<AcceptedPrime>& accepted, const Bytes& signers) {
     Block block;
     block.ranges = std::move(open_ranges_);
     open_ranges_.clear();
@@ -1253,6 +1273,7 @@ Block Engine::sealBlock(const Integer& prime, const std::optional<AcceptedPrime>
     included_cash_.clear();
     block.refused = std::move(included_refused_);  // in section order, then position: increasing
     included_refused_.clear();
+    block.signers = signers;
     block.prime = accepted;
     ++height_;
     accepted_frontier_ = prime;
@@ -1274,6 +1295,7 @@ Block Engine::sealBlock(const Integer& prime, const std::optional<AcceptedPrime>
     for (const auto& z : block.puzzles) tx_leaves.push_back(encode(z));
     for (const auto& c : block.cash) tx_leaves.push_back(encode(c));  // a spend's leaf commits to its proof's hash
     if (!block.refused.empty()) tx_leaves.push_back(encodeRefusals(block.refused));  // fix 1: the marks are committed
+    if (!block.signers.empty()) tx_leaves.push_back(signersLeaf(block.signers));
     h.transactions_root = merkleRoot(tx_leaves);
     h.state_root = stateRoot();
     h.privacy_root = cashRoot();  // cash step 3: zero until a cash series is open
@@ -1486,6 +1508,7 @@ bool Engine::applyBlock(const Block& b, std::string& error) {
     contents.refused = b.refused;
     contents.puzzles = b.puzzles;
     contents.cash = b.cash;
+    contents.signers = b.signers;
     // Cash step 3: a replayed block is certified; its spends' proofs were checked when it was decided and
     // are pruned after 1,000 blocks (memory audit finding 3), so the replay does not need them.
     cash_trust_proofs_ = true;
@@ -2109,7 +2132,8 @@ std::optional<PrimeSubmission> Engine::bestPendingPrime() const {
     return std::nullopt;
 }
 
-std::optional<Engine::PrimeContents> Engine::buildPrimeContents(const PrimeSubmission& prime, std::string& error) const {
+std::optional<Engine::PrimeContents> Engine::buildPrimeContents(const PrimeSubmission& prime, std::string& error,
+                                                                const Bytes& signers) const {
     PrimeContents candidates;
     candidates.transfers = byFee(pending_transfers_);
     candidates.governance = pending_governance_;
@@ -2119,7 +2143,9 @@ std::optional<Engine::PrimeContents> Engine::buildPrimeContents(const PrimeSubmi
     candidates.banks = byFee(pending_banks_);
     candidates.puzzles = pending_puzzles_;
     candidates.cash = pending_cash_;
+    candidates.signers = signers;
     PrimeContents out;
+    out.signers = signers;
     const bool ok = dryRun([&](Engine& sim) {
         if (!sim.validatePrime(prime, error)) return false;
         if (!prime.public_key.empty() && !sim.registerKey(prime.provider, prime.public_key, error)) return false;

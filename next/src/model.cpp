@@ -16,7 +16,7 @@ enum Tag : std::uint64_t {
 
 // Optional sections after a block's ring payees (and after a consensus value's header hash, and in a
 // snapshot): a tag byte, then a non-empty list; present only when non-empty, in increasing tag order.
-constexpr std::uint8_t kSectionNotes = 1, kSectionBanks = 2, kSectionRefused = 3, kSectionPuzzles = 4, kSectionCash = 5;
+constexpr std::uint8_t kSectionNotes = 1, kSectionBanks = 2, kSectionRefused = 3, kSectionPuzzles = 4, kSectionCash = 5, kSectionSigners = 6;
 
 void writeRangeFields(Writer& w, const RangeSubmission& r) {
     w.varint(kRangeTag);
@@ -894,6 +894,17 @@ Bytes encode(const Block& block) {
         w.varint(block.cash.size());
         for (const auto& c : block.cash) w.bytes(encode(c));
     }
+    if (!block.signers.empty()) {
+        w.u8(kSectionSigners);
+        w.bytes(block.signers);
+    }
+    return w.data();
+}
+
+Bytes signersLeaf(const Bytes& signers) {
+    Writer w;
+    w.text("primechain-next/signers");
+    w.bytes(signers);
     return w.data();
 }
 
@@ -980,6 +991,7 @@ bool decode(const Bytes& data, Block& out, const Limits& limits, std::string& er
         b.refused.clear();
         b.puzzles.clear();
         b.cash.clear();
+        b.signers.clear();
         // M2/M3: optional sections, each present only when non-empty, in tag order (one encoding per block).
         const std::size_t note_bytes = 2 * limits.max_text + 2 * limits.max_key_bytes + 2 * limits.max_signature_bytes +
                                        kMaxNoteSchedule * 24 + kMaxNoteMoney * (limits.max_integer_bytes + 24) + 512;
@@ -1011,6 +1023,8 @@ bool decode(const Bytes& data, Block& out, const Limits& limits, std::string& er
             } else if (tag == kSectionCash) {
                 const std::size_t cash_bytes = kMaxCashLeavesPerBlock * 40 + kMaxNoteMoney * (limits.max_integer_bytes + 24) + tx_bytes;
                 if (!readList(b.cash, cash_bytes, kMaxCashTxPerBlock) || b.cash.empty()) return false;
+            } else if (tag == kSectionSigners) {
+                if (!r.bytes(b.signers, limits.max_list) || b.signers.empty()) return false;
             } else {
                 return false;
             }
@@ -1378,6 +1392,7 @@ const char* moneyCauseName(MoneyCause c) {
     case MoneyCause::CashStamp: return "cash-stamp";
     case MoneyCause::CashClaimPaid: return "cash-claim-paid";
     case MoneyCause::CashRest: return "cash-rest";
+    case MoneyCause::ValidatorPay: return "validator-pay";
     case MoneyCause::RingIncome: return "ring-income";
     }
     return nullptr;

@@ -5456,6 +5456,115 @@ void promiseTests() {
     std::cout << "promises: a loan and a prize over blocks, nothing promised twice, restart, close, replay ok\n";
 }
 
+// Validator pay (founder, 2026-12-28): a fixed voted pay for each validator that signed its share of the epoch,
+// all together at most half of the fund's income, never from promised money, and the same after a restart.
+void payTests() {
+    namespace fs = std::filesystem;
+    std::string tmpl = (fs::temp_directory_path() / "pcnext-pay-XXXXXX").string();
+    require(mkdtemp(tmpl.data()) != nullptr, "temp dir");
+    const std::string dir = tmpl + "/chain";
+    // The rule itself.
+    require(validatorPayEach(Amount(500000), 3, Amount(5000000), Amount(9000000)) == Amount(500000), "0.5 P each from 5 P");
+    require(validatorPayEach(Amount(500000), 6, Amount(5000000), Amount(9000000)) == Amount(416666), "six share half of the income");
+    require(validatorPayEach(Amount(500000), 3, Amount(5000000), Amount(300)) == Amount(100), "never more than the fund has free");
+    require(validatorPayEach(Amount(500000), 0, Amount(5000000), Amount(300)) == Amount{}, "nobody to pay");
+    TestPolicy policy;
+    policy.epoch_length = 10;
+    policy.snapshot_interval = 1;
+    policy.governance_notice = 3;
+    policy.parameters[pid(Param::ValidatorPay)] = 40000;
+    std::vector<Val> vals;
+    Genesis genesis;
+    for (int i = 0; i < 3; ++i) {
+        vals.push_back(newVal(policy.network_id));
+        genesis.validators.push_back(vals.back().record);
+    }
+    const std::vector<Miner> miners{newMiner(), newMiner()};
+    std::string error;
+    auto e = Engine::open(dir, policy, genesis, error);
+    require(e.has_value(), "store: " + error);
+    auto primeNow = [&] {
+        const auto p = nextPrime(e->chainFrontier().get_ui());
+        submit(*e, makeRange(*e, miners[0], e->chainFrontier().get_ui() + 1, p - 1));
+        while (e->decideNextRange()) {}
+        return makePrime(*e, miners[1], e->acceptedFrontier().get_ui() + 1);
+    };
+    auto block = [&](std::uint8_t signers) {
+        const PrimeSubmission prime = primeNow();
+        const auto contents = e->buildPrimeContents(prime, error, signers ? Bytes{signers} : Bytes{});
+        require(contents && e->checkPrimeValue(prime, *contents, error) && e->applyDecidedPrime(prime, *contents, error), "block: " + error);
+    };
+    auto paid = [&](std::size_t i) { return e->mainBalance(e->validators()[i].payout_address); };
+    auto reopen = [&] {
+        const Hash256 root = e->stateRoot();
+        const BankTable table = e->banks();
+        e.reset();
+        e = Engine::open(dir, policy, genesis, error);
+        require(e && e->stateRoot() == root && e->banks() == table, "the same after a restart: " + error);
+    };
+    while (e->height() % 10 != 0) block(0);
+    require(e->banks().payroll.empty() && e->banks().payouts.empty(), "blocks that name no signers count for nothing");
+    block(7);
+    const FedPayroll one = e->banks().payroll;
+    block(0);
+    require(e->banks().payroll == one, "nor in the middle of an epoch");
+    reopen();  // the state on disk is the one its block names (found by next_net_catchup_rollback, 2026-12-28)
+    while (e->height() % 10 != 0) block(0);
+    block(0);
+    while (e->height() % 10 != 0) block(0);
+    require(e->banks().payroll.empty() && e->banks().payouts.empty(), "that epoch is paid and over");
+    const Amount base = paid(0);
+    require(base != Amount{} && paid(1) == base && paid(2) == base, "half of one block's tax, in three parts");
+    // Validator 0 signs all ten, 1 exactly half, 2 four.
+    for (int i = 0; i < 9; ++i) {
+        block(static_cast<std::uint8_t>(1 | (i < 5 ? 2 : 0) | (i < 4 ? 4 : 0)));
+        if (i == 4) reopen();
+    }
+    require(e->banks().payroll.blocks == 9 && e->banks().payroll.income == Amount(9 * 50000), "nine blocks and their tax");
+    {   // Forged lists: a bit for a validator there is not, a wrong length, and another list than the header's.
+        const PrimeSubmission prime = primeNow();
+        auto contents = e->buildPrimeContents(prime, error, Bytes{1});
+        require(contents.has_value(), "contents: " + error);
+        require(!e->buildPrimeContents(prime, error, Bytes{9}) && !e->buildPrimeContents(prime, error, Bytes{1, 0}), "a list that does not fit is refused");
+        contents->signers = Bytes{3};
+        require(!e->checkPrimeValue(prime, *contents, error), "the header covers the signers");
+        contents->signers.clear();
+        require(!e->checkPrimeValue(prime, *contents, error), "and their absence");
+        contents->signers = Bytes{1};
+        require(e->applyDecidedPrime(prime, *contents, error).has_value(), "the tenth: " + error);
+    }
+    require(e->banks().payroll.empty() && e->banks().payouts.size() == 2 && paid(0) == base, "two are promised their pay");
+    reopen();
+    const Amount before = e->mainBalance(fedFundAddress());
+    block(7);
+    require(paid(0) == *base.add(Amount(40000)) && paid(1) == paid(0) && paid(2) == base, "paid in the next block, the third not");
+    require(e->banks().payouts.empty() && e->mainBalance(fedFundAddress()) == *before.sub(Amount(80000 - 50000)), "from the Fed fund");
+    // All three sign, and a vote raises the pay far above the income: together they get half of it.
+    GovernanceProposal raise;
+    raise.network_id = policy.network_id;
+    raise.kind = GovernanceKind::ParamChange;
+    raise.changes = {{pid(Param::ValidatorPay), 40000, 100000000}};
+    raise.expiry_height = e->height() + 50;
+    raise.sequence = 1;
+    raise.validator_set_digest = e->validatorSetDigest();
+    for (const auto& v : vals) {
+        GovernanceTx g;
+        g.kind = GovernanceTxKind::Vote;
+        g.proposal = raise;
+        g.signer_key = v.consensus.key.public_key;
+        g.signature = sign(v.consensus, governanceSigningPayload(g));
+        require(e->submitGovernance(g, error), "pay vote: " + error);
+    }
+    while (e->height() % 10 != 0) block(7);
+    block(7);
+    while (e->height() % 10 != 0) block(7);
+    const Amount first = paid(0), third = paid(2);
+    block(7);
+    require(paid(0) == *first.add(Amount(83333)) && paid(2) == *third.add(Amount(83333)), "half of 500,000 in three parts");
+    fs::remove_all(tmpl);
+    std::cout << "validator pay: PASS\n";
+}
+
 int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "engine";
@@ -5476,6 +5585,7 @@ int main(int argc, char** argv) {
         else if (mode == "account_liens") accountLienTests();
         else if (mode == "banks") banksTests();
         else if (mode == "banks_real") banksRealTests();
+        else if (mode == "pay") payTests();
         else if (mode == "pieces") { pieceTests(); promiseTests(); }
         else if (mode == "certificates") certificateTests();
         else if (mode == "puzzles") puzzleTests();

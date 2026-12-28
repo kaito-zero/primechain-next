@@ -117,13 +117,29 @@ struct FedLoan {
 
 // What the Fed fund has promised and not yet paid (founder, 2026-12-28): a loan or a puzzle prize in more pieces
 // than a block moves (parameter 97) is paid over blocks, the oldest promise first. Promised money is not free.
-enum class FedPayoutKind : std::uint8_t { Loan = 1, Prize = 2 };
+// Validator pay is promised at the end of an epoch and paid the same way, from the next block on.
+enum class FedPayoutKind : std::uint8_t { Loan = 1, Prize = 2, Pay = 3 };
 struct FedPayout {
     FedPayoutKind kind{FedPayoutKind::Loan};
-    Hash256 id{};                   // the loan, or the puzzle
+    Hash256 id{};                   // the loan, the puzzle, or validatorPayId
     Amount left;
+    Address to;                     // Pay only: the payout address
     bool operator==(const FedPayout&) const = default;
 };
+
+// The running epoch, for validator pay (founder, 2026-12-28). It counts only blocks that name the signers of the
+// block before them (every block consensus decides).
+struct FedPayroll {
+    std::uint64_t blocks{0};
+    Amount income;                            // main-chain money: the Fed tax and the fees paid in
+    std::map<Hash256, std::uint64_t> signed_blocks;  // consensus-key hash -> blocks signed
+    bool empty() const { return blocks == 0 && income == Amount{} && signed_blocks.empty(); }
+    bool operator==(const FedPayroll&) const = default;
+};
+constexpr std::uint64_t kPayShareBp = 5000;  // all pay together, at most, of the epoch's income: a rule, not a parameter
+// What each of `validators` paid ones gets: the voted pay, or an equal part of the ceiling if that is less.
+Amount validatorPayEach(const Amount& pay, std::size_t validators, const Amount& income, const Amount& free);
+Hash256 validatorPayId(const Hash256& key_hash, const Address& to);
 
 constexpr std::size_t kInterbankSamples = 16;
 constexpr std::size_t kMaxFedLoans = 16;                       // open Fed loans per bank, at most (bounds the per-block work)
@@ -138,6 +154,7 @@ struct BankTable {
     std::map<Hash256, FedLoan> loans;           // open Fed loans, by loan ID
     bool behind{false};                         // a step stopped at its pieces per block: it goes on in the next one
     std::vector<FedPayout> payouts;             // oldest first (encoded only when there are any)
+    FedPayroll payroll;                         // encoded only when not empty
     std::vector<std::uint64_t> interbank;       // yearly rates (basis points) of the latest priced bank-to-bank notes
     std::map<Hash256, FxLock> fx_locks;         // open locked FX trades, by trade ID
     std::map<std::uint64_t, std::vector<FxSample>> fx_prices;  // per currency, the latest settled trades, oldest first
@@ -148,7 +165,7 @@ struct BankTable {
     std::map<std::pair<Hash256, Address>, std::size_t> fx_open_by;
     bool empty() const {
         return banks.empty() && redemptions.empty() && loans.empty() && interbank.empty() && fx_locks.empty() && fx_prices.empty() &&
-               payouts.empty();
+               payouts.empty() && payroll.empty();
     }
     bool operator==(const BankTable&) const = default;
 };

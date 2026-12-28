@@ -108,9 +108,17 @@ Bytes encode(const Value& v) {
             w.varint(v.contents.cash.size());
             for (const auto& c : v.contents.cash) w.bytes(primechain::next::encode(c));
         }
+        if (!v.contents.signers.empty()) {  // validator pay: marker byte 7
+            w.u8(7);
+            w.bytes(v.contents.signers);
+        }
     }
     w.u8(v.previous ? 1 : 0);
     if (v.previous) w.bytes(encode(*v.previous));
+    if (v.kind == Value::Kind::Prime) {
+        w.u8(v.tip ? 1 : 0);
+        if (v.tip) w.bytes(encode(*v.tip));
+    }
     return w.data();
 }
 
@@ -286,6 +294,11 @@ bool decode(const Bytes& data, Value& out, const Limits& limits, std::string& er
                 out.contents.cash.size() > kMaxCashTxPerBlock)
                 return fail("bad cash list");
         }
+        if (r.remaining() > 0 && data[data.size() - r.remaining()] == 7) {
+            std::uint8_t marker = 0;
+            r.u8(marker);
+            if (!r.bytes(out.contents.signers, data.size()) || out.contents.signers.empty()) return fail("bad signers");
+        }
     } else {
         return fail("unknown value kind");
     }
@@ -294,6 +307,15 @@ bool decode(const Bytes& data, Value& out, const Limits& limits, std::string& er
         Certificate c;
         if (!r.bytes(raw, data.size()) || !decode(raw, c, limits, inner)) return fail("bad previous certificate: " + inner);
         out.previous = std::move(c);
+    }
+    if (out.kind == Value::Kind::Prime) {
+        std::uint8_t has_tip = 0;
+        if (!r.u8(has_tip) || has_tip > 1) return fail("bad tip-certificate flag");
+        if (has_tip) {
+            Certificate c;
+            if (!r.bytes(raw, data.size()) || !decode(raw, c, limits, inner)) return fail("bad tip certificate: " + inner);
+            out.tip = std::move(c);
+        }
     }
     if (!r.done()) return fail("trailing bytes after value");
     return true;
@@ -318,8 +340,10 @@ Value sealedValue(const Block& block, const Seal& seal) {
     v.contents.refused = block.refused;
     v.contents.puzzles = block.puzzles;
     v.contents.cash = block.cash;  // without the proofs: the value hash does not cover them
+    v.contents.signers = block.signers;
     v.contents.header_hash = blockHash(block.header);
     v.previous = seal.previous;
+    v.tip = seal.tip;
     return v;
 }
 
@@ -354,6 +378,8 @@ Bytes encode(const Seal& s) {
     w.bytes(primechain::next::encode(s.prime));
     w.u8(s.previous ? 1 : 0);
     if (s.previous) w.bytes(encode(*s.previous));
+    w.u8(s.tip ? 1 : 0);
+    if (s.tip) w.bytes(encode(*s.tip));
     return w.data();
 }
 
@@ -375,6 +401,13 @@ bool decode(const Bytes& data, Seal& out, const Limits& limits, std::string& err
         Certificate c;
         if (!r.bytes(raw, data.size()) || !decode(raw, c, limits, inner)) return fail("bad seal previous certificate: " + inner);
         out.previous = std::move(c);
+    }
+    std::uint8_t has_tip = 0;
+    if (!r.u8(has_tip) || has_tip > 1) return fail("bad tip-certificate flag");
+    if (has_tip) {
+        Certificate c;
+        if (!r.bytes(raw, data.size()) || !decode(raw, c, limits, inner)) return fail("bad tip certificate: " + inner);
+        out.tip = std::move(c);
     }
     if (!r.done()) return fail("trailing bytes after seal");
     return true;

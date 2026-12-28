@@ -465,6 +465,8 @@ Value cashValue(const World& w) {
     Value v = primeValue(w);
     v.contents.cash = {makeCashBuy(w), makeCashRefresh(cashProof())};
     v.contents.cash_proofs = {cashProof()};
+    v.contents.signers = {5};
+    v.tip = makeCertificate(w, {6, 0}, 0, hashOf(64));
     return v;
 }
 
@@ -541,7 +543,8 @@ BlocksChunk makeChunk(const World& w) {
         if (h == 41) item.ring_batch = makeBatch(makeWork(w));
         // A3.2 N4: the seal of the prime decision (h, 2); height 40 is served without one.
         if (h == 41) item.seal = consensus::Seal{makeCertificate(w, {h, 2}, 0, hashOf(200 + static_cast<int>(h))), makePrime(w),
-                                                 makeCertificate(w, {h, 1}, 0, hashOf(100 + static_cast<int>(h)))};
+                                                 makeCertificate(w, {h, 1}, 0, hashOf(100 + static_cast<int>(h))),
+                                                 makeCertificate(w, {h - 1, 1}, 0, hashOf(150 + static_cast<int>(h)))};
         c.items.push_back(std::move(item));
     }
     return c;

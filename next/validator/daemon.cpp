@@ -1545,7 +1545,7 @@ void Daemon::logDecisions() {
 // for the heights whose certificates the node keeps (A3-3).
 void Daemon::writeSeal(const consensus::Decision& d) {
     if (const auto last = seals_.last(); last && d.id.h <= *last) return;
-    consensus::Seal seal{d.certificate, d.value.prime, d.value.previous};
+    consensus::Seal seal{d.certificate, d.value.prime, d.value.previous, d.value.tip};
     std::string error;
     if (!seals_.append(d.id.h, seal, error)) throw std::runtime_error("cannot write the seal file: " + error);
     ++seal_writes_;

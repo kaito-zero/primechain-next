@@ -661,6 +661,7 @@ enum class MoneyCause : std::uint8_t {
     CashStamp = 56,          // a redemption's stamp: its value to the Fed fund
     CashClaimPaid = 57,      // a claim on a closed kind paid
     CashRest = 58,           // what a closed kind's vault holds after the claims, to the Fed fund
+    ValidatorPay = 59,       // a validator's pay for an epoch
     RingIncome = 60          // ring income past the founder's debt, back to the owner
 };
 const char* moneyCauseName(MoneyCause cause);  // "fx-trade", ...; "" for None
@@ -676,6 +677,7 @@ struct RefusalMark {
     bool operator==(const RefusalMark&) const = default;
     auto operator<=>(const RefusalMark&) const = default;
 };
+Bytes signersLeaf(const Bytes& signers);  // the transactions_root leaf of Block::signers (only when any)
 Bytes encodeRefusals(const std::vector<RefusalMark>& refused);  // the transactions_root leaf (only when any)
 bool decodeRefusals(const Bytes& data, std::vector<RefusalMark>& out, std::size_t max_count);  // non-empty, increasing
 
@@ -699,6 +701,9 @@ struct Block {
     std::vector<CashTx> cash;       // cash step 3: after the puzzles; encoded only when there are any. The
                                     // spends' proofs are not part of the block (they travel beside it).
     std::vector<RefusalMark> refused;  // fix 1: in increasing order; encoded only when there are any
+    // Validator pay (2026-12-28): who signed the block before, a bitmap over the validators in force for this
+    // one (their order). The proof is the certificate beside the decided value (consensus::Value::tip).
+    Bytes signers;
 };
 
 Bytes rangeSigningPayload(const RangeSubmission& range);

@@ -130,6 +130,8 @@ const std::vector<ParamSpec> kSpecs = {
     {Param::FedTaxBp, "Fed tax, share of all new money (bp)", 0, 1000, 500},  // at most 10%: no vote can pass it
     {Param::PaymentPieces, "pieces the chain's payments move per block", 100, 1000000, 1000},
     {Param::TransactionPieces, "pieces the transfers of a block list", 1000, 1000000, 2000},
+    {Param::ValidatorPay, "pay per validator per epoch", 0, kMaxMoney, 500000},  // capped by kPayShareBp of the fund's income
+    {Param::ValidatorWorkBp, "blocks signed to be paid, share of the epoch (bp)", 1, kBp, 5000},
 };
 
 u128 at(const ParameterValues& v, Param id) { return v.at(static_cast<std::uint32_t>(id)); }

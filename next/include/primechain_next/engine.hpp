@@ -184,7 +184,7 @@ public:
     bool applyDecidedRange(const RangeSubmission& range, std::string& error);
     bool submitPrime(const PrimeSubmission& prime, std::string& error);  // form and signature only
     std::optional<PrimeSubmission> bestPendingPrime() const;           // first one valid now
-    std::optional<PrimeContents> buildPrimeContents(const PrimeSubmission& prime, std::string& error) const;
+    std::optional<PrimeContents> buildPrimeContents(const PrimeSubmission& prime, std::string& error, const Bytes& signers = {}) const;
     // trust_cash_proofs: a decided value received with its certificate (catch-up) need not carry the
     // proofs of its cash spends (memory audit finding 3).
     bool checkPrimeValue(const PrimeSubmission& prime, const PrimeContents& contents, std::string& error,
@@ -572,6 +572,7 @@ private:
     Amount reserveRequired(const Hash256& bank, const Amount& owed_redemptions) const;  // rho of deposits plus unpaid redemptions
     void defaultFedLoans();           // part 2, in bankStep: Fed loans past their deadline
     Amount fedFree() const;           // what the Fed fund holds and has not promised (BankTable::payouts)
+    void payValidators();             // at the end of an epoch: promises each validator that did its work its pay
     void payFedPromises();            // after the openings are funded: the oldest promise first, with the pieces left
     void closeFedLoan(const Hash256& id);  // paid in full: what the Fed still holds for it goes back to the bank
     void bankStep();                  // part 2, after settleOverdueRedemptions: activation, rates, interest
@@ -613,7 +614,7 @@ private:
     void commitState();
     bool persistent_state_{false};
     ScrubPosition scrub_;
-    Block sealBlock(const Integer& prime, const std::optional<AcceptedPrime>& accepted);
+    Block sealBlock(const Integer& prime, const std::optional<AcceptedPrime>& accepted, const Bytes& signers = {});
 
     Policy policy_;
     std::vector<ValidatorRecord> validators_;
