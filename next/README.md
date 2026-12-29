@@ -219,6 +219,12 @@ from `gen_quadratic_vectors_v2.gp`): 351 certificates (342 real with a unit), 99
 refused, 6,520 corrupted certificates refused; 681 segments with 2,414 rows and 2,342 new
 ring primes; 7,214 corrupted segments and 34,473 malformed encodings refused.
 
+Cubic rings (certificate type 2, `rings_cubic.hpp/.cpp`, stage 1 of `docs/degree-sheets.md`): the
+certificate and row checks as pure functions, not yet in blocks. Tests (`ctest -R next_cubic`,
+vectors in `experiments/degrees/cubic_vectors.txt` from `to_vectors.py`): 317 certificates (72
+real, 245 complex), 59 non-PIDs, 58 reducible and 126 non-maximal forms refused, 5,389 rows with
+degree.py's labels, 19,354 tampered rows and certificates refused.
+
 ## B3.3: assets and awards (R13)
 
 `assets.hpp/.cpp`: the asset ledger. An asset is (ring, q, i); main-chain prime p is (0, p, 0).

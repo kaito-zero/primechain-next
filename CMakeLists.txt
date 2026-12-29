@@ -52,6 +52,7 @@ add_library(primechain_next_shared
     next/src/model.cpp
     next/src/parameters.cpp
     next/src/rings.cpp
+    next/src/rings_cubic.cpp
     next/src/consensus_messages.cpp
     next/src/wire.cpp
     next/src/query.cpp
@@ -220,6 +221,14 @@ set_target_properties(primechain-next-rings-tests PROPERTIES CXX_STANDARD 20 CXX
 target_link_libraries(primechain-next-rings-tests PRIVATE primechain_next)
 target_compile_options(primechain-next-rings-tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME next_rings COMMAND primechain-next-rings-tests ${CMAKE_CURRENT_SOURCE_DIR}/experiments/extensions/quadratic_vectors_v2.txt)
+# Cubic rings (certificate type 2, docs/degree-sheets.md): the checker against PARI's fields and degree.py's labels.
+add_executable(primechain-next-cubic-tests next/tests/cubic_tests.cpp)
+set_target_properties(primechain-next-cubic-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-cubic-tests PRIVATE primechain_next)
+target_compile_options(primechain-next-cubic-tests PRIVATE -Wall -Wextra -Wpedantic)
+foreach(mode fields nonpid forms rows corrupt wire)
+    add_test(NAME next_cubic_${mode} COMMAND primechain-next-cubic-tests ${mode} ${CMAKE_CURRENT_SOURCE_DIR}/experiments/degrees/cubic_vectors.txt)
+endforeach()
 add_executable(primechain-next-assets-tests next/tests/assets_tests.cpp)
 set_target_properties(primechain-next-assets-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-assets-tests PRIVATE primechain_next)

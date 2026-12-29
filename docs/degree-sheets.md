@@ -53,6 +53,97 @@ Notes:
   listed units have full rank.
 - **Open:** how miners find generators, large discriminants, byte formats.
 
+## Degree 3 in the engine (stage 1 built 2026-12-29)
+
+The founder chose to open cubic rings next, real cubics first (2026-12-29). Stage 1 is the checker
+as pure functions, with no engine state and nothing wired into blocks:
+`next/include/primechain_next/rings_cubic.hpp`, `next/src/rings_cubic.cpp`. It is ported function
+by function from `experiments/degrees/degree.py`, restricted to degree 3, which removes the general
+machinery: the sign of D gives the signature, and a cubic is a field exactly when its form has no
+rational root.
+
+`verifyCubicCertificate` (certificate type 2) checks, in this order:
+
+1. sizes of every integer (parameter CertificateIntegerBytes);
+2. the form is reduced (Belabas's conditions, as `forms.py`), so it is the ring's only name, and D,
+   computed from the form, is not 0 and is eligible, abs(D) <= F^t;
+3. the factorization of abs(D): increasing primes, each prime by the chain's oracle, product abs(D);
+4. a field: a prime w below 1000, not dividing a, modulo which the form has no root (the checker
+   finds it; a rational root s/y has y dividing a, so it would give a root mod w);
+5. the full ring of integers: Pohst-Zassenhaus at every p whose square divides D;
+6. a PID: for every chain prime p up to the Minkowski bound, a generator of each prime ideal above p
+   of norm at most the bound (an inert pO needs none), each shown to generate a prime ideal of the
+   stated degree, no ideal twice, nothing missing, nothing above the bound;
+7. units: two for D > 0, one for D < 0, each of norm +-1 and not +-1.
+
+The multiplication table is derived from the form, so there is nothing in it to trust.
+`checkCubicRow` checks one mined row: a generator for every prime of norm q, each with norm +-q and
+a ring map to F_q; it returns each prime's label (the values of 1, w, t mod q) and its ramification
+index. `cubicRingId` = hash(type 2, degree 3, a, b, c, d).
+
+Three choices made while building, for the founder to confirm:
+
+- **The field test (step 4) has a fixed search limit of 1000.** Among the 376 fields below the
+  largest witness needed is 41 (101 need 2, 85 need 3, 87 need 5). By Chebotarev's theorem a third of all
+  primes have no root for a non-Galois cubic and two thirds for a cyclic one, so, treating primes as
+  independent, a field with no witness below 1000 is about one in 10^29. Such a field would be
+  refused, never wrongly admitted.
+- **The Minkowski bound is exact,** with the same enclosure of pi^2 as degree 2 (for D > 0 it is
+  4D < 81 x^2 in integers, and equality can happen when D is a square). `degree.py` used
+  333/106 < pi, a slightly larger bound. No generator in the PARI data falls between the two.
+- **Units are checked for count and norm only.** That they are fundamental, or at least of full
+  rank, is still open (row 8 above). They feed only the length cap, which is therefore measured and
+  not enforced.
+
+Tests (`ctest -R next_cubic`, vectors `experiments/degrees/cubic_vectors.txt` from `to_vectors.py`
+over `cubic.txt` and `realcubic.txt`; the six large real fields were moved from PARI's basis to
+their reduced form's basis, each table checked to equal the form's exactly):
+
+| Test | Result |
+| --- | --- |
+| `next_cubic_fields` | 317 certificates accepted: 72 real (6 with D from 9·10^4 to 3.2·10^9), 245 complex; ring IDs distinct |
+| `next_cubic_nonpid` | the 59 non-PIDs refused for missing primes |
+| `next_cubic_forms` | 58 reduced forms with a rational root refused; 126 non-maximal forms refused as not maximal; 107,780 forms equivalent to a reduced one (words of length 4 in GL2(Z)) are not reduced |
+| `next_cubic_rows` | 5,389 rows with 4,580 generators, every label and ramification index equal to `degree.py`'s |
+| `next_cubic_corrupt` | 19,354 of 19,354 tampered rows and certificates refused (a changed coefficient, a prime missing, an associate as an extra prime, a generator repeated, a changed form or factorization, a generator missing, twice or above the bound, a non-unit, a missing unit); 3,588 associates in place accepted with the same labels |
+
+On val1 (one core, the chain running beside it): 4.3 ms per certificate on average and 0.24 ms per
+row. The large real certificates: 6 ms at D = 3.3·10^5 (34 generators), 32 ms at 7.6·10^6 (121),
+0.47 s at 1.9·10^9 (1,247) and 0.58 s at 3.2·10^9 (1,502), growing about as sqrt(D). Length cap:
+7 of 4,580 row generators are above it with no margin, none with 1 bit.
+
+### Stage 3: rows, segments and encodings (built 2026-12-29)
+
+How q splits follows from the residue degrees alone, since the e f add up to 3:
+
+| Row type | Code | Primes above q | Paid (norm q) | Generators recorded |
+| --- | --- | --- | --- | --- |
+| inert | 0 | one of norm q^3 | none | 0 |
+| split | 1 | three of norm q | 3 | 2, the third derived |
+| partial | 2 | norms q and q^2 | 1 | 1 |
+| ramified P^2 Q | 3 | two of norm q | 2 | 1 (P, e = 2), Q derived |
+| ramified P^3 | 4 | one of norm q | 1 | 1 |
+
+When every prime above q has norm q, their generators multiply, with the exponents, to q times a
+unit, so the last generator is q divided by the product of the others: q h'/N(h), with h' the
+adjugate of h (h' h = N(h)), an exact division that `expandCubicRow` checks. Recorded generators are
+canonical, so that one row has one encoding up to units: in a split row the two primes with the
+smallest labels, in label order, and the derived prime must have the largest label; in a P^2 Q row
+the generator of P. This removes one generator in six on average.
+
+- Segments (`CubicSegment`, `checkCubicSegment`): the same rule as degree 2 (R7), a paid row being a
+  row with a prime of norm q. Row types take 4 bits each, two to a byte, the unused half of a last
+  byte zero; then the recorded generators, three signed integers each, at most 2 · SegmentPaidRows
+  of them, each coefficient within GeneratorBytes (parameter 65). New assets are (ring, q, i) with i
+  in label order, each with e and its label (the images of w and t in F_q).
+- Certificate encoding: version, type 2, a, b, c, d (signed), the factors of abs(D), the generators
+  (p, then the element), the units (at most two). Strict: no trailing bytes, no negative zero. The
+  certificate size limit (CertificateBytes, 256 KB) is checked in `verifyCubicCertificate`.
+
+Not yet built: opening a cubic ring in the engine (ring records, the asset ledger, awards e/3 per
+prime of norm q, R13), and the degree vote (see Activation below). Complex cubics come after real ones: their certificates pass the 256 KB limit
+from abs(D) of about 9·10^8.
+
 ## Rings inside rings (B, proposed 2026-11-26)
 
 Example: K = Q(⁴√2), from x⁴ − 2 (a PID, D = −2048, not Galois) contains Q(√2). At q = 7,
