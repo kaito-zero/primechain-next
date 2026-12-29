@@ -72,7 +72,7 @@ chmod 600 ~/primechain.pass</code></pre>
 
 <p>Then a settings file, so the wallet commands stay short. These lines write it:</p>
 <pre class="cmd"><code>mkdir -p ~/.primechain-next
-echo &#x27;network = pcnext-testnet-8&#x27; &gt; ~/.primechain-next/wallet.conf
+echo &#x27;network = pcnext-testnet-9&#x27; &gt; ~/.primechain-next/wallet.conf
 echo &#x27;connect = 137.184.129.231:9339,134.209.215.17:9339&#x27; &gt;&gt; ~/.primechain-next/wallet.conf
 echo &quot;key = $HOME/primechain.key&quot; &gt;&gt; ~/.primechain-next/wallet.conf
 echo &quot;passphrase-file = $HOME/primechain.pass&quot; &gt;&gt; ~/.primechain-next/wallet.conf</code></pre>
@@ -87,7 +87,7 @@ echo &quot;passphrase-file = $HOME/primechain.pass&quot; &gt;&gt; ~/.primechain-
 <p>A claim needs a deposit of 0.1 P, returned when the answer is right. You get primes by mining:</p>
 <pre class="cmd"><code>K=&quot;--key $HOME/primechain.key --passphrase-file $HOME/primechain.pass&quot;
 C=&quot;--connect 192.81.209.230:9339 --connect 137.184.129.231:9339 --connect 134.209.215.17:9339&quot;
-primechain-next-miner pipeline-mine --network pcnext-testnet-8 $K $C</code></pre>
+primechain-next-miner pipeline-mine --network pcnext-testnet-9 $K $C</code></pre>
 
 <ul>
 <li>Most lines say <em>refused (… not anchored to the current tip)</em>: another miner was faster. That is normal. Lines with <em>accepted</em> are yours.</li>

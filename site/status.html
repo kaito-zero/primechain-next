@@ -28,14 +28,14 @@
 <main>
 <h1>Status and roadmap</h1>
 <p class="lead">What is built, what is running, what was measured, and what comes next.
-Updated 28 December 2026.</p>
+Updated 29 December 2026.</p>
 
 <h2>The testnet</h2>
 <table>
-<tr><th>Network</th><td><code>pcnext-testnet-8</code>, running since 28 December 2026</td></tr>
+<tr><th>Network</th><td><code>pcnext-testnet-9</code>, running since 29 December 2026</td></tr>
 <tr><th>Validators</th><td>3, run by the founder (a fixed, invited set; independent validators come later)</td></tr>
 <tr><th>Pace</th><td>about 28,000 blocks a day with our own miners; about 55,000 with an outside miner (testnet 4)</td></tr>
-<tr><th>Safety faults</th><td>none, in this or the six earlier testnets</td></tr>
+<tr><th>Safety faults</th><td>none, in this or the seven earlier testnets</td></tr>
 </table>
 
 <h3>Live now</h3>
@@ -54,8 +54,8 @@ first rings, ring mortgages and banks; testnet 4 ran about 20 hours (45,045 bloc
 auction and two banks, and saw the first outside miner; testnet 5 ran eight days (364,861 blocks) with
 the Fed loan rules those drills led to, the reference bank and the first puzzles; testnet 6 ran two
 days (about 180,000 blocks) and carried the first private cash; testnet 7 ran 22,001 blocks with the Fed tax,
-limits on what one block moves, and a fee for each prime sent; testnet 8 adds pay for validators and the
-removal of a validator that signs twice.</p>
+limits on what one block moves, and a fee for each prime sent; testnet 8 ran 24,859 blocks and added pay for validators and the
+removal of a validator that signs twice; testnet 9 opened the first cubic ring and turned on curve work by vote.</p>
 
 <h2>Built</h2>
 <table>
@@ -67,6 +67,8 @@ removal of a validator that signs twice.</p>
 <tr><td>Networking: validator links, public port, catch-up from block files, follower mode</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Protocol parameters: every number in one voted, versioned table</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Rings in the engine: quadratic certificates, opening, mining, issuance, pausing</td><td><span class="tag built">built</span> (first rings opened on testnet 3)</td></tr>
+<tr><td>Cubic rings: degree 3 certificates, rows of every splitting type, the same award rules</td><td><span class="tag built">built</span> (first cubic ring on testnet 9)</td></tr>
+<tr><td>Curve work: extra work on elliptic curves in each closing prime, size and count by vote (contributed by kaito-zero)</td><td><span class="tag built">built</span> (on by vote on testnet 9 at 48 bits)</td></tr>
 <tr><td>Wallet, explorer, index and query socket, status file</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Promissory notes, part 1: issue, endorse, pay, overdue</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Banks, parts 1 and 2: founding, deposits, redemption, reserves, freezes, interest</td><td><span class="tag built">built</span></td></tr>

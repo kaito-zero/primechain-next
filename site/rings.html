@@ -239,10 +239,12 @@ discriminants, the generators grow, and from about D ≈ 10⁴ the 256 KB certif
 frontier rule, decides which rings can open.</p>
 
 <h2>Beyond quadratic rings</h2>
-<p><span class="tag designed">designed</span> Rings of degree 3 and higher are designed and tested in
-experiments, not in the engine. Each new degree answers a fixed list of questions (its "degree
-sheet") and is added by a validator vote plus a software upgrade, with notice. The cubic checks
-reproduce the 370 cubic fields with |D| ≤ 2,209 known to the PARI/GP library. From degree 4,
+<p><span class="tag built">built</span> Cubic rings (degree 3) are in the engine and live: the first one, of
+discriminant 49 (the real subfield of the 7th roots of unity), opened on testnet 9 on 29 December 2026.
+A prime of norm q issues e times v as in quadratic rings, so a row pays v on average in every degree.
+Each new degree answers a fixed list of questions (its "degree sheet") and is turned on by a
+validator vote (parameter 99). The cubic checks reproduce the 370 cubic fields with |D| ≤ 2,209
+known to the PARI/GP library. <span class="tag designed">designed</span> From degree 4,
 rings can sit inside other rings. A prime can then split again, and the 35% upstream share
 flows down through each level to the main-chain prime.</p>
 
@@ -272,11 +274,12 @@ chain is closer to that. Rings have no counterpart there.</p></div>
 <table>
 <tr><th>Part</th><th>Status</th></tr>
 <tr><td>Certificates and ring arithmetic (quadratic), checked against PARI/GP vectors</td><td><span class="tag built">built</span></td></tr>
-<tr><td>Assets and computed awards; commit–reveal opening; segments and ring batches in consensus; pauses; cost budget and cap on open rings</td><td><span class="tag built">built</span> in the engine, not yet in use on the testnet</td></tr>
-<tr><td>Ring commands in the reference wallet and miner</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>Assets and computed awards; commit–reveal opening; segments and ring batches in consensus; pauses; cost budget and cap on open rings</td><td><span class="tag built">built</span>, in use on the testnets since testnet 3</td></tr>
+<tr><td>Ring commands in the reference wallet and miner</td><td><span class="tag built">built</span></td></tr>
 <tr><td>Final κ and the backlog rule (built as a proposal)</td><td><span class="tag designed">designed</span>, to be agreed</td></tr>
 <tr><td>Liens and leases on rings</td><td><span class="tag designed">designed</span></td></tr>
-<tr><td>Cubic and higher degrees, rings inside rings</td><td><span class="tag designed">designed</span>, tested in experiments</td></tr>
+<tr><td>Cubic rings</td><td><span class="tag built">built</span>, first cubic ring on testnet 9</td></tr>
+<tr><td>Degree 4 and higher, rings inside rings</td><td><span class="tag designed">designed</span>, tested in experiments</td></tr>
 </table>
 
 <h2>Read more</h2>

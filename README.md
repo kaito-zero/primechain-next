@@ -129,8 +129,14 @@ to 100 P.
 waiting list ordered by fee, and a least fee of 0.00001 P for each prime sent to each receiver. Testnet 8
 (`pcnext-testnet-8`) adds pay for validators from the Fed fund for the blocks they sign, and the removal
 of a validator that signs two different votes for one step: anyone may send the two signatures, the
-chain removes it without a vote, its key never returns and its unpaid pay is lost. The genesis file is in
-[testnets/](testnets/README.md).
+chain removes it without a vote, its key never returns and its unpaid pay is lost.
+
+**Testnet 9 (2026-12-29).** Testnet 8 ran 24,859 blocks with no safety fault. Testnet 9
+(`pcnext-testnet-9`) adds cubic rings: rings of degree 3 with the same award rules as quadratic ones.
+The first, of discriminant 49, opened at block 50. It also carries curve work, contributed by
+kaito-zero: each closing prime brings points on elliptic curves over a field prime that every node
+derives from the last block, checked by validators in milliseconds. It was turned on by vote at
+height 1420 with 48-bit fields and 2 items. The genesis file is in [testnets/](testnets/README.md).
 
 If Next becomes the public chain, v1 holder balances are meant to carry over through a published
 snapshot or swap; the details (height, eligible balances, reserves, procedure) will be published before
