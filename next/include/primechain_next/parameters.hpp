@@ -114,6 +114,9 @@ enum class Param : std::uint32_t {
     ValidatorWorkBp = 85,          // [95] share of the epoch's blocks a validator must have signed to be paid
     // Ring degrees (degree-sheets.md, "Activation"; 2026-12-29)
     RingDegreeMax = 86,            // [99] highest ring degree a reveal may open: 2 quadratic, 3 cubic as well
+    // Curve work (docs/curve-work.md; 2026-12-29): items on elliptic curves in each closing prime's submission
+    CurveWorkBits = 87,            // [100] size of the height's field prime, in bits
+    CurveWorkItems = 88,           // [101] items per closing prime; 0 turns curve work off
 };
 
 // A3.2 N2: room kept in a validator message ([72]) for a proposal's or decision's own fields around
