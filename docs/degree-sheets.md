@@ -140,8 +140,35 @@ the generator of P. This removes one generator in six on average.
   (p, then the element), the units (at most two). Strict: no trailing bytes, no negative zero. The
   certificate size limit (CertificateBytes, 256 KB) is checked in `verifyCubicCertificate`.
 
-Not yet built: opening a cubic ring in the engine (ring records, the asset ledger, awards e/3 per
-prime of norm q, R13), and the degree vote (see Activation below). Complex cubics come after real ones: their certificates pass the 256 KB limit
+### Stage 4: cubic rings in the engine (2026-12-29; awards agreed with the founder the same day)
+
+- **Awards: R11 to R13 unchanged** (founder, 2026-12-29). Each prime of norm q issues e times the
+  ring prime value v (A4); primes of norm q^2 or q^3 issue nothing. A cubic field has no quadratic
+  subfield, so below every new prime lies only q: of the 35% upstream all goes to the holders of q.
+  Split rows issue 3v, P^2 Q rows 2v + v, P^3 rows 3v, partial rows v, inert rows nothing. On average
+  a row issues v, as in every degree (R12: one fixed point on average).
+- **Assets are (ring, q, i), i in asset order:** larger e first, then by label. So a P^2 Q row lists
+  P first, and the e of every prime follow from the row type alone; the ledger needs no labels.
+- **Parameter 99 (code id 86), the highest ring degree,** 2 at the start. A cubic reveal under 2 is
+  matched and forfeited ("cubic rings are not open"). A new parameter changes the parameter table,
+  so this arrives with a testnet reset.
+- **The ring record** keeps the form and the certificate's units (type 2 only); quadratic records
+  are written exactly as before.
+- **Ring works and ring blocks of version 2** carry cubic segments (the stage 3 body); version 1
+  stays quadratic, so batches still decode without state. The engine refuses a version that does
+  not match the ring's certificate type.
+- **Mining:** `cubicMineRow` (not consensus code) finds the ring maps O -> F_q from the roots of the
+  characteristic polynomial of w mod q, reduces each prime's lattice (LLL in the T2 form of the
+  ring's embeddings), and tries short vectors: one of norm q is the generator; one of norm q m has
+  the small primes of m divided out with the certificate's generators. The result is checked with
+  `expandCubicRow` before it is used. `ring-mine --cubic FILE` and `ring-open --cubic FILE` take
+  certificates in hex.
+- Tests: `next_cubic_mine` (every PARI row reproduced, then rows near 10^9 and 10^12),
+  `next_cubic_engine_gate` and `next_cubic_engine_mine` (both rings opened, rows, e, issuance,
+  refusals, replay).
+
+Not yet built: query and wallet display of cubic ring primes, complex cubics with certificates
+above 256 KB, and the rollout (all validators ready, then a reset with parameter 99). Complex cubics come after real ones: their certificates pass the 256 KB limit
 from abs(D) of about 9·10^8.
 
 ## Rings inside rings (B, proposed 2026-11-26)

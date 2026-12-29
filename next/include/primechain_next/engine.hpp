@@ -477,6 +477,8 @@ private:
     SegmentLimits segmentLimitsAt(std::uint64_t height) const;
     Integer nextChainPrime(const Integer& q) const;  // 2 for q = 0; 0 if not on chain yet
     std::vector<Integer> chainPrimesFrom(const Integer& start, std::size_t n) const;
+    bool checkRingSegment(const RingEntry& ring, const Segment& s, const std::vector<Integer>& primes,
+                          const SegmentLimits& limits, std::string& error) const;
     bool checkSegments(const RingEntry& ring, const std::vector<Segment>& segments, const Integer& start,
                        const SegmentLimits& limits, std::vector<Integer>& lasts, std::string& error) const;
     bool checkRingWork(const RingWork& work, PendingWork& out, std::string& error) const;

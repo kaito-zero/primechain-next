@@ -51,6 +51,7 @@
 //    ring blocks, all within parameter 35; a batch may carry reveals only, or ring blocks only.
 //  - The hash of the decided batch is a leaf of block h's extension_root (extensionLeaves).
 #include "primechain_next/engine.hpp"
+#include "primechain_next/rings_cubic.hpp"
 
 #include <algorithm>
 #include <map>
@@ -73,6 +74,39 @@ std::vector<Integer> Engine::chainPrimesFrom(const Integer& start, std::size_t n
     return ledger_.mainPrimesFrom(start, n);
 }
 
+// The record version for a ring's works and blocks: 1 quadratic, 2 cubic.
+static std::size_t segmentBytes(const Segment& s) {  // the segment with its header, an upper bound of its body
+    if (s.cubic_rows.empty()) return encode(s).size();
+    CubicSegment c;
+    c.ring_id = s.ring_id;
+    c.start = s.start;
+    c.rows = s.cubic_rows;
+    c.generators = s.cubic_generators;
+    return encode(c).size();
+}
+
+static std::uint64_t ringRecordVersion(const RingEntry& ring) {
+    return ring.certificate_type == kCubicCertificateType ? kRingRecordsCubic : kVersion1;
+}
+
+// One segment of `ring` (R7, R9, R10, parameter 65), quadratic or cubic.
+bool Engine::checkRingSegment(const RingEntry& ring, const Segment& s, const std::vector<Integer>& primes,
+                              const SegmentLimits& limits, std::string& error) const {
+    if (ring.certificate_type != kCubicCertificateType) {
+        if (!s.cubic_rows.empty() || !s.cubic_generators.empty()) { error = "cubic rows in a quadratic ring"; return false; }
+        std::vector<RingPrime> found;
+        return checkSegment(ring.d, ring.unit, ring.number, s, primes, limits, found, error);
+    }
+    if (!s.rows.empty() || !s.generators.empty() || !ring.cubic) { error = "quadratic rows in a cubic ring"; return false; }
+    CubicSegment c;
+    c.ring_id = s.ring_id;
+    c.start = s.start;
+    c.rows = s.cubic_rows;
+    c.generators = s.cubic_generators;
+    std::vector<CubicRingPrime> found;
+    return checkCubicSegment(ring.cubic->form, ring.number, c, primes, limits, found, error);
+}
+
 // Consecutive complete segments of `ring` from `start` (R7, R9, R10, parameter 65).
 bool Engine::checkSegments(const RingEntry& ring, const std::vector<Segment>& segments, const Integer& start,
                            const SegmentLimits& limits, std::vector<Integer>& lasts, std::string& error) const {
@@ -80,11 +114,11 @@ bool Engine::checkSegments(const RingEntry& ring, const std::vector<Segment>& se
     Integer pos = start;
     for (const auto& s : segments) {
         if (pos == 0 || s.start != pos) { error = "segments are not consecutive"; return false; }
-        const auto primes = chainPrimesFrom(pos, s.rows.size() + 1);
-        std::vector<RingPrime> found;
-        if (!checkSegment(ring.d, ring.unit, ring.number, s, primes, limits, found, error)) return false;
-        lasts.push_back(primes[s.rows.size() - 1]);
-        pos = primes.size() > s.rows.size() ? primes[s.rows.size()] : Integer(0);
+        const std::size_t n = s.rowCount();
+        const auto primes = chainPrimesFrom(pos, n + 1);
+        if (!checkRingSegment(ring, s, primes, limits, error)) return false;
+        lasts.push_back(primes[n - 1]);
+        pos = primes.size() > n ? primes[n] : Integer(0);
     }
     return true;
 }
@@ -128,11 +162,12 @@ bool Engine::checkRingWork(const RingWork& w, PendingWork& out, std::string& err
             return true;
         }
     }
-    if (w.version != kVersion1) { error = "unsupported ring work version"; return false; }
+    if (w.version != kVersion1 && w.version != kRingRecordsCubic) { error = "unsupported ring work version"; return false; }
     if (w.network_id != policy_.network_id) { error = "wrong network"; return false; }
     if (w.miner.empty()) { error = "missing miner"; return false; }
     const RingEntry* ring = registry_.byId(w.ring_id);
     if (!ring) { error = "unknown ring"; return false; }
+    if (w.version != ringRecordVersion(*ring)) { error = "ring work version does not match the ring's degree"; return false; }
     if (w.segments.empty() || w.segments.size() > parameterAt(Param::SegmentsPerSignature, h)) {
         error = "segments per signature out of bounds";
         return false;
@@ -177,6 +212,11 @@ std::uint64_t generatorUnits(const QuadElement& g) {  // ceil(b^2 / 16,384), b t
     return static_cast<std::uint64_t>(ceilDiv(b * b, 16384));
 }
 
+std::uint64_t generatorUnits(const CubicElement& g) {  // the same rule over three coefficients
+    const u128 b = std::max<std::size_t>({std::size_t{1}, coefficientBytes(g[0]), coefficientBytes(g[1]), coefficientBytes(g[2])});
+    return static_cast<std::uint64_t>(ceilDiv(b * b, 16384));
+}
+
 }  // namespace
 
 Engine::RingBatchCostOf Engine::ringBatchCost(const RingBatch& batch, std::uint64_t h) const {
@@ -187,9 +227,10 @@ Engine::RingBatchCostOf Engine::ringBatchCost(const RingBatch& batch, std::uint6
             works.insert(g.work_hash);
             for (const auto& s : g.segments) {
                 ++c.items;
-                c.rows += s.rows.size();
-                c.generators += s.generators.size();
+                c.rows += s.rowCount();
+                c.generators += s.generators.size() + s.cubic_generators.size();
                 for (const auto& gen : s.generators) c.generator_units += generatorUnits(gen);
+                for (const auto& gen : s.cubic_generators) c.generator_units += generatorUnits(gen);
             }
         }
     c.works = works.size();
@@ -222,8 +263,9 @@ std::optional<Engine::RingBatchValue> Engine::buildRingBatch() const {
     std::size_t items = 0;
     bool single = false;  // the batch holds one item over the budget: nothing else may join it
     auto segmentCost = [&](const Segment& s) {
-        u128 c = u128(s.rows.size()) * w_row;
+        u128 c = u128(s.rowCount()) * w_row;
         for (const auto& g : s.generators) c += u128(generatorUnits(g)) * w_gen;
+        for (const auto& g : s.cubic_generators) c += u128(generatorUnits(g)) * w_gen;
         return c;
     };
     RingBatchValue v;
@@ -264,6 +306,7 @@ std::optional<Engine::RingBatchValue> Engine::buildRingBatch() const {
         if (full) break;
         if (ring.paused) continue;
         RingBlock block;
+        block.version = ringRecordVersion(ring);
         block.ring = number;
         block.previous = ring.tip;
         block.start = nextChainPrime(ring.frontier);
@@ -303,7 +346,7 @@ std::optional<Engine::RingBatchValue> Engine::buildRingBatch() const {
                 const bool alone = items == 0 && take == 0;  // the batch's only item may exceed the budget
                 if (cost + added + c > budget && !alone) break;
                 added += c;
-                bytes += encode(g.segments[take]).size();  // an upper bound of what it adds to the batch
+                bytes += segmentBytes(g.segments[take]);  // an upper bound of what it adds to the batch
                 if (alone && cost + added > budget) { ++take; single = true; break; }
             }
             if (take == 0) { full = true; break; }
@@ -369,7 +412,7 @@ bool Engine::applyDecidedRingBatch(const RingBatchValue& value, std::string& err
             }
             for (std::size_t k = 0; k < g.segments.size(); ++k) {
                 const Segment& s = p.work.segments[j + k];
-                if (s.rows != g.segments[k].rows || s.generators != g.segments[k].generators) {
+                if (!s.sameBody(g.segments[k])) {
                     error = "the group's segments differ from the signed work";
                     return false;
                 }
@@ -430,11 +473,12 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
     std::uint64_t previous_ring = 0;
     for (const auto& b : batch.blocks) {
         const std::string where = "ring " + std::to_string(b.ring) + ": ";
-        if (b.version != kVersion1) { error = where + "unsupported ring block version"; return false; }
+        if (b.version != kVersion1 && b.version != kRingRecordsCubic) { error = where + "unsupported ring block version"; return false; }
         if (b.ring <= previous_ring) { error = where + "ring blocks out of order (one per ring)"; return false; }
         previous_ring = b.ring;
         const RingEntry* r = registry_.ring(b.ring);
         if (!r) { error = where + "unknown ring"; return false; }
+        if (b.version != ringRecordVersion(*r)) { error = where + "ring block version does not match the ring's degree"; return false; }
         if (r->paused) { error = where + "ring is paused"; return false; }
         if (b.previous != r->tip) { error = where + "wrong previous ring block hash"; return false; }
         const Integer next = nextChainPrime(r->frontier);
@@ -451,25 +495,37 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
                 if (pos == 0) { error = where + "segment beyond the chain frontier"; return false; }
                 s.ring_id = r->ring_id;
                 s.start = pos;
-                const auto primes = chainPrimesFrom(pos, s.rows.size() + 1);
-                std::vector<RingPrime> found;
-                if (!segments_checked && !checkSegment(r->d, r->unit, r->number, s, primes, limits, found, error)) {
+                const std::size_t n = s.rowCount();
+                const auto primes = chainPrimesFrom(pos, n + 1);
+                if (!segments_checked && !checkRingSegment(*r, s, primes, limits, error)) {
                     error = where + error;
                     return false;
                 }
-                for (std::size_t k = 0; k < s.rows.size(); ++k) {
+                for (std::size_t k = 0; k < n; ++k) {
                     Row row;
                     row.ring = r->number;
                     row.q = primes[k];
                     row.height = h;
                     row.miner = g.miner;
-                    const RowPrime over{s.rows[k] == RowType::Ramified ? 2u : 1u, {AssetId::main(primes[k])}};
-                    if (s.rows[k] == RowType::Split) row.primes = {over, over};
-                    else if (s.rows[k] == RowType::Ramified) row.primes = {over};
+                    // R12: the primes of norm q and their e follow from the row type alone. Below each
+                    // lies only q, the main-chain prime (quadratic and cubic rings have no subring).
+                    auto over = [&](std::uint32_t e) { return RowPrime{e, {AssetId::main(primes[k])}}; };
+                    if (k < s.rows.size()) {
+                        if (s.rows[k] == RowType::Split) row.primes = {over(1), over(1)};
+                        else if (s.rows[k] == RowType::Ramified) row.primes = {over(2)};
+                    } else {
+                        switch (s.cubic_rows[k]) {
+                        case CubicRowType::Inert: break;
+                        case CubicRowType::Split: row.primes = {over(1), over(1), over(1)}; break;
+                        case CubicRowType::Partial: row.primes = {over(1)}; break;
+                        case CubicRowType::Ramified2: row.primes = {over(2), over(1)}; break;  // P first (asset order)
+                        case CubicRowType::Ramified3: row.primes = {over(3)}; break;
+                        }
+                    }
                     p.rows.push_back(std::move(row));
                 }
-                p.frontier = primes[s.rows.size() - 1];
-                pos = primes.size() > s.rows.size() ? primes[s.rows.size()] : Integer(0);
+                p.frontier = primes[n - 1];
+                pos = primes.size() > n ? primes[n] : Integer(0);
             }
         }
         plan.push_back(std::move(p));

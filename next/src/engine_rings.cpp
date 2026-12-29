@@ -248,33 +248,66 @@ bool Engine::applyRingReveal(const RingReveal& v, std::string& error) {
     const AssetId asset = AssetId::main(c.deposit_asset);
     // Then: type, size, encoding, eligibility (R3), the PID certificate (B3.2), the registry.
     std::string why;
-    QuadCertificate cert;
     const CertificateLimits limits{static_cast<std::uint64_t>(parameter(Param::CertificateBytes)),
                                    static_cast<std::uint64_t>(parameter(Param::CertificateIntegerBytes)),
                                    static_cast<std::uint64_t>(parameter(Param::RingEligibilityExponent))};
-    if (v.certificate_type != kQuadraticCertificateType || v.certificate_version != kVersion1) {
-        why = "unknown certificate type or version";
-    } else if (v.certificate.size() > limits.certificate_bytes) {
-        why = "certificate exceeds the size limit";
-    } else if (!decode(v.certificate, cert, limits, why)) {
-        why = "certificate encoding: " + why;
-    } else if (!eligible(cert.d, chain_frontier_, limits.eligibility_exponent)) {
-        why = "ring not eligible at this frontier";
-    } else {
-        // B3.8 (B3.7 problem 9): the chain's primes up to the first one above the Minkowski bound,
-        // where the verifier stops, instead of a copy of every chain prime (exactly the same result).
+    const PrimeOracle oracle = [this](const Integer& n) { return chainPrime(n); };
+    // B3.8 (B3.7 problem 9): the chain's primes up to the first one above the Minkowski bound,
+    // where the verifier stops, instead of a copy of every chain prime (exactly the same result).
+    auto primesTo = [this](auto below) {
         std::vector<Integer> primes;
         ledger_.scanMainPrimes(Integer(2), [&](const Integer& q) {
             primes.push_back(q);
-            return !minkowskiBelow(cert.d, q);
+            return below(q);
         });
-        const PrimeOracle oracle = [this](const Integer& n) { return chainPrime(n); };
-        if (!verifyCertificate(cert, chain_frontier_, primes, oracle, limits, why)) {
+        return primes;
+    };
+    Hash256 ring_id{};
+    Integer d;
+    std::optional<QuadElement> unit;
+    std::optional<CubicIdentity> cubic;
+    if (v.certificate_version != kVersion1 ||
+        (v.certificate_type != kQuadraticCertificateType && v.certificate_type != kCubicCertificateType)) {
+        why = "unknown certificate type or version";
+    } else if (v.certificate_type == kCubicCertificateType && parameter(Param::RingDegreeMax) < 3) {
+        why = "cubic rings are not open (parameter 99)";
+    } else if (v.certificate.size() > limits.certificate_bytes) {
+        why = "certificate exceeds the size limit";
+    } else if (v.certificate_type == kQuadraticCertificateType) {
+        QuadCertificate cert;
+        if (!decode(v.certificate, cert, limits, why)) {
+            why = "certificate encoding: " + why;
+        } else if (!eligible(cert.d, chain_frontier_, limits.eligibility_exponent)) {
+            why = "ring not eligible at this frontier";
+        } else if (!verifyCertificate(cert, chain_frontier_, primesTo([&](const Integer& q) { return !minkowskiBelow(cert.d, q); }),
+                                      oracle, limits, why)) {
             why = "certificate: " + why;
-        } else if (const RingEntry* open = registry_.byId(quadraticRingId(cert.d)); open && open->opened < c.height) {
-            why = "ring already open when committed";
+        } else {
+            ring_id = quadraticRingId(cert.d);
+            d = cert.d;
+            unit = cert.unit;
+        }
+    } else {
+        CubicCertificate cert;
+        if (!decode(v.certificate, cert, limits, why)) {
+            why = "certificate encoding: " + why;
+        } else {
+            const Integer D = cubicDiscriminant(cert.form);
+            if (D == 0 || !eligible(D, chain_frontier_, limits.eligibility_exponent)) {
+                why = "ring not eligible at this frontier";
+            } else if (!verifyCubicCertificate(cert, chain_frontier_,
+                                               primesTo([&](const Integer& q) { return !cubicMinkowskiBelow(D, q); }), oracle,
+                                               limits, why)) {
+                why = "certificate: " + why;
+            } else {
+                ring_id = cubicRingId(cert.form);
+                d = D;
+                cubic = CubicIdentity{cert.form, cert.units};
+            }
         }
     }
+    if (why.empty())
+        if (const RingEntry* open = registry_.byId(ring_id); open && open->opened < c.height) why = "ring already open when committed";
     if (!why.empty()) {  // matched but invalid: the deposit goes to the fee pool, the commit is settled
         ledger_.creditPool(asset, c.deposit);
         ring_outcomes_.push_back({RingOutcome::Kind::Forfeited, c.height, c.index, 0, why});
@@ -286,12 +319,13 @@ bool Engine::applyRingReveal(const RingReveal& v, std::string& error) {
     ledger_.credit(asset, c.discoverer, c.deposit, h);
     c.revealed = true;
     c.revealed_in = h;
-    c.ring_id = quadraticRingId(cert.d);
+    c.ring_id = ring_id;
     c.certificate_type = v.certificate_type;
     c.certificate_version = v.certificate_version;
     c.certificate_hash = certificateHash(v.certificate_type, v.certificate_version, v.certificate);
-    c.d = cert.d;
-    c.unit = cert.unit;
+    c.d = d;
+    c.unit = unit;
+    c.cubic = cubic;
     ring_outcomes_.push_back({RingOutcome::Kind::Refunded, c.height, c.index, 0, {}});
     return true;
 }
@@ -345,6 +379,7 @@ void Engine::openRings() {
         e.certificate_hash = c.certificate_hash;
         e.d = c.d;
         e.unit = c.unit;
+        e.cubic = c.cubic;
         e.founder = c.discoverer;
         e.payees = {{h, c.discoverer}};
         e.terms = ringTermsAt(h);  // R6, rule 4: fixed for this ring from now on

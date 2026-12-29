@@ -35,7 +35,7 @@ struct CubicForm {
     bool operator==(const CubicForm&) const = default;
 };
 
-using CubicElement = std::array<Integer, 3>;  // c0 + c1 w + c2 t
+// CubicElement (c0 + c1 w + c2 t) and CubicRowType are in rings.hpp.
 
 struct CubicGenerator {  // a generator of one prime ideal above p, of norm p^f <= M_K, f < 3
     Integer p;
@@ -99,12 +99,12 @@ bool checkCubicRow(const CubicForm& f, const Integer& q, const std::vector<Cubic
 // unit, so the last one is q divided by the product of the others. Recorded generators are canonical:
 // in a split row the two smallest labels in increasing order (the derived prime has the largest);
 // in a P^2 Q row the generator of P.
-enum class CubicRowType : std::uint8_t { Inert = 0, Split = 1, Partial = 2, Ramified2 = 3, Ramified3 = 4 };
 CubicRowType cubicRowType(const CubicForm& f, const Integer& q);
 std::size_t cubicRecordedGenerators(CubicRowType t);  // 0, 2, 1, 1, 1
 
 // The primes of one recorded row: checks the recorded generators, derives the omitted one, and
-// returns every prime of norm q with its label and e, in label order.
+// returns every prime of norm q with its label and e, in asset order: larger e first, then by label
+// (so a P^2 Q row lists P first, and a row's e follow from its type alone).
 bool expandCubicRow(const CubicForm& f, const Integer& q, CubicRowType t, const std::vector<CubicElement>& recorded,
                     std::vector<CubicRowPrime>& out, std::string& error);
 
@@ -117,7 +117,7 @@ struct CubicSegment {  // one mined segment (R7), as signed by the miner
     bool operator==(const CubicSegment&) const = default;
 };
 
-struct CubicRingPrime {  // a new asset (ring number, q, i): i by label order
+struct CubicRingPrime {  // a new asset (ring number, q, i): i in asset order (larger e first, then label)
     std::uint64_t ring{0};
     Integer q;
     std::uint32_t i{0};
@@ -136,6 +136,11 @@ bool decodeCubicSegmentBody(Reader& r, CubicSegment& out, const SegmentLimits& l
 Bytes encode(const CubicSegment& segment);
 bool decode(const Bytes& data, CubicSegment& out, const SegmentLimits& limits, std::size_t max_integer_bytes,
             std::string& error);
+
+// Mining (not consensus code): the type of row q and its recorded generators, ready for a segment.
+// Uses the certificate's generators to clear small primes; checked with expandCubicRow before return.
+bool cubicMineRow(const CubicCertificate& cert, const Integer& q, CubicRowType& type, std::vector<CubicElement>& recorded,
+                  std::string& error);
 
 // Full check of a segment of cubic ring `ring_number`, the same rule as degree 2 (R7): inert rows,
 // then one or more paid rows, then the first inert row after them; it also ends at the paid_rows-th

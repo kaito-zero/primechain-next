@@ -5,6 +5,7 @@
 #include "primechain_next/assets.hpp"
 #include "primechain_next/journal.hpp"
 #include "primechain_next/rings.hpp"
+#include "primechain_next/rings_cubic.hpp"
 
 #include <map>
 #include <optional>
@@ -13,6 +14,15 @@
 #include <vector>
 
 namespace primechain::next {
+
+// The identity of a cubic ring (certificate type 2): its reduced form and the certificate's units.
+// Kept in the record so that ring blocks can be checked without the certificate. Written only for
+// type 2, so quadratic records are unchanged.
+struct CubicIdentity {
+    CubicForm form;
+    std::vector<CubicElement> units;
+    bool operator==(const CubicIdentity&) const = default;
+};
 
 // A RING_COMMIT that is not settled yet: sealed, or revealed validly and waiting for every
 // earlier commit to be revealed or to expire (R5). Keyed by (block, index in the block).
@@ -32,8 +42,9 @@ struct OpenCommit {
     std::uint64_t certificate_type{0};
     std::uint64_t certificate_version{0};
     Hash256 certificate_hash{};
-    Integer d;
+    Integer d;                         // type 1: the discriminant; type 2: the form's discriminant
     std::optional<QuadElement> unit;
+    std::optional<CubicIdentity> cubic;  // type 2 only
     bool operator==(const OpenCommit&) const = default;
 };
 
@@ -46,6 +57,7 @@ struct RingEntry {
     Hash256 certificate_hash{};
     Integer d;                                              // identity (type 1)
     std::optional<QuadElement> unit;                        // the certificate's unit (D > 0), for B3.5
+    std::optional<CubicIdentity> cubic;                     // type 2: the form and units
     Address founder;                                        // never changes
     std::vector<std::pair<std::uint64_t, Address>> payees;  // (from block, payee); the first is the founder
     RingTerms terms;                                        // reward schedule, fixed at opening (R6)

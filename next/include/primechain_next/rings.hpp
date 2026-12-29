@@ -9,6 +9,7 @@
 // derived as r = -c0/c1 (mod q).
 #include "primechain_next/model.hpp"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -22,6 +23,11 @@ constexpr std::uint64_t kQuadraticCertificateType = 1;
 // "This integer is prime" as the chain knows it. The Engine (B3.4, Engine::chainPrime) answers
 // exactly from chain data: on chain up to the frontier F, trial division by chain primes up to F^2.
 using PrimeOracle = std::function<bool(const Integer&)>;
+
+// Degree 3 (rings_cubic.hpp): an element c0 + c1 w + c2 t, and how q splits. Here because ring
+// works and ring blocks carry cubic segments too.
+using CubicElement = std::array<Integer, 3>;
+enum class CubicRowType : std::uint8_t { Inert = 0, Split = 1, Partial = 2, Ramified2 = 3, Ramified3 = 4 };
 
 struct QuadElement {   // c0 + c1*omega, signed
     Integer c0;
@@ -52,6 +58,13 @@ struct Segment {  // one mined segment (R7), as signed by the miner
     Integer start;                     // first main-chain prime of the segment
     std::vector<RowType> rows;         // one per main-chain prime from `start`, in order
     std::vector<QuadElement> generators;  // one per paid row, in order
+    // A segment of a cubic ring (in a ring work or ring block of version 2) uses these instead:
+    std::vector<CubicRowType> cubic_rows;
+    std::vector<CubicElement> cubic_generators;  // the recorded generators (rings_cubic.hpp)
+    std::size_t rowCount() const { return rows.size() + cubic_rows.size(); }
+    bool sameBody(const Segment& o) const {
+        return rows == o.rows && generators == o.generators && cubic_rows == o.cubic_rows && cubic_generators == o.cubic_generators;
+    }
     bool operator==(const Segment&) const = default;
 };
 
@@ -131,6 +144,10 @@ bool checkSegment(const Integer& d, const std::optional<QuadElement>& unit, std:
 
 // ---------------------------------------------------------------- B3.5: mining records
 // docs/ring-records.md section 3, rings-design.md R7.
+
+// Version 1 ring works and ring blocks carry quadratic segments, version 2 cubic ones (degree
+// 3); the engine checks that the version matches the ring's certificate type.
+constexpr std::uint64_t kRingRecordsCubic = 2;
 
 // RING_WORK (a message, journal data D15): 1 to SegmentsPerSignature consecutive complete segments
 // of one ring, signed once by the miner. Each segment competes and is accepted on its own (D4).

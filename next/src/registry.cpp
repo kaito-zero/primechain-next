@@ -37,6 +37,30 @@ bool readUnit(Reader& r, std::optional<QuadElement>& u) {
     u = e;
     return true;
 }
+// Type 2 only, after the unit: a, b, c, d (signed), the unit count, the units (three signed each).
+void writeCubic(Writer& w, std::uint64_t type, const std::optional<CubicIdentity>& c) {
+    if (type != kCubicCertificateType) return;
+    if (!c) throw std::logic_error("cubic record without its form");
+    for (const Integer* x : {&c->form.a, &c->form.b, &c->form.c, &c->form.d}) signedInteger(w, *x);
+    w.varint(c->units.size());
+    for (const auto& u : c->units)
+        for (const auto& x : u) signedInteger(w, x);
+}
+bool readCubic(Reader& r, std::uint64_t type, std::optional<CubicIdentity>& c) {
+    c.reset();
+    if (type != kCubicCertificateType) return true;
+    CubicIdentity id;
+    std::uint64_t n = 0;
+    for (Integer* x : {&id.form.a, &id.form.b, &id.form.c, &id.form.d})
+        if (!signedInteger(r, *x)) return false;
+    if (!r.varint(n) || n > 2) return false;
+    id.units.resize(n);
+    for (auto& u : id.units)
+        for (auto& x : u)
+            if (!signedInteger(r, x)) return false;
+    c = std::move(id);
+    return true;
+}
 void writeTerms(Writer& w, const RingTerms& t) {
     w.amount(Amount::fromRaw(t.prime_value));
     w.amount(Amount::fromRaw(t.upstream_bp));
@@ -157,6 +181,7 @@ Bytes RingRegistry::encodeEntry(const RingEntry& r) const {
     w.hash(r.certificate_hash);
     signedInteger(w, r.d);
     writeUnit(w, r.unit);
+    writeCubic(w, r.certificate_type, r.cubic);
     w.text(r.founder);
     w.varint(r.payees.size());
     for (const auto& [from, a] : r.payees) { w.varint(from); w.text(a); }
@@ -190,6 +215,7 @@ Bytes RingRegistry::encodeCommit(const OpenCommit& c) const {
         w.hash(c.certificate_hash);
         signedInteger(w, c.d);
         writeUnit(w, c.unit);
+        writeCubic(w, c.certificate_type, c.cubic);
     }
     return w.data();
 }
@@ -292,7 +318,7 @@ bool RingRegistry::decode(Reader& r, std::size_t max_text, std::string& error) {
         if (!in.text(tag, 64) || tag != "primechain-next/ring-record" || !in.varint(v) || v != kVersion1 ||
             !in.varint(e.number) || !in.hash(e.ring_id) || !in.varint(e.certificate_type) ||
             !in.varint(e.certificate_version) || !in.hash(e.certificate_hash) || !signedInteger(in, e.d) ||
-            !readUnit(in, e.unit) || !in.text(e.founder, max_text) || !in.varint(payees) || payees == 0 || payees > (1u << 24))
+            !readUnit(in, e.unit) || !readCubic(in, e.certificate_type, e.cubic) || !in.text(e.founder, max_text) || !in.varint(payees) || payees == 0 || payees > (1u << 24))
             return fail("bad record");
         for (std::uint64_t j = 0; j < payees; ++j) {
             std::uint64_t from = 0;
@@ -323,7 +349,7 @@ bool RingRegistry::decode(Reader& r, std::size_t max_text, std::string& error) {
         c.revealed = revealed == 1;
         if (c.revealed && (!in.varint(c.revealed_in) || !in.hash(c.ring_id) || !in.varint(c.certificate_type) ||
                            !in.varint(c.certificate_version) || !in.hash(c.certificate_hash) || !signedInteger(in, c.d) ||
-                           !readUnit(in, c.unit)))
+                           !readUnit(in, c.unit) || !readCubic(in, c.certificate_type, c.cubic)))
             return fail("bad commit");
         if (!in.done() || commits_.count({c.height, c.index})) return fail("bad commit");
         addCommit(std::move(c));

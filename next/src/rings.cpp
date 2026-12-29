@@ -1,4 +1,5 @@
 #include "primechain_next/rings.hpp"
+#include "primechain_next/rings_cubic.hpp"
 
 #include "primechain_next/merkle.hpp"
 
@@ -361,6 +362,24 @@ namespace {
 constexpr std::uint64_t kMaxSegmentsDecoded = 65536;  // the bound of parameter SegmentsPerSignature
 const SegmentLimits kDecodeLimits{65536, 1u << 20, kMaxGeneratorBytes};  // hard decoder bounds
 
+// A segment body as its container's version says: quadratic (1) or cubic (2).
+void writeBody(Writer& w, std::uint64_t version, const Segment& s) {
+    if (version != kRingRecordsCubic) return encodeSegmentBody(w, s);
+    CubicSegment c;
+    c.rows = s.cubic_rows;
+    c.generators = s.cubic_generators;
+    encodeCubicSegmentBody(w, c);
+}
+bool readBody(Reader& r, std::uint64_t version, Segment& s, std::string& error) {
+    if (version != kRingRecordsCubic) return decodeSegmentBody(r, s, kDecodeLimits, error);
+    CubicSegment c;
+    if (!decodeCubicSegmentBody(r, c, kDecodeLimits, error)) return false;
+    s.cubic_rows = std::move(c.rows);
+    s.cubic_generators = std::move(c.generators);
+    return true;
+}
+bool knownVersion(std::uint64_t v) { return v == kVersion1 || v == kRingRecordsCubic; }
+
 void writeWorkFields(Writer& w, const RingWork& x) {
     w.varint(x.version);
     w.text(x.network_id);
@@ -370,7 +389,7 @@ void writeWorkFields(Writer& w, const RingWork& x) {
     w.varint(x.segments.size());
     for (const auto& s : x.segments) {  // each segment: its start, then rows and generators
         w.integer(s.start);
-        encodeSegmentBody(w, s);
+        writeBody(w, x.version, s);
     }
 }
 
@@ -384,7 +403,7 @@ void writeRingBlock(Writer& w, const RingBlock& b) {
         w.text(g.miner);
         w.hash(g.work_hash);
         w.varint(g.segments.size());
-        for (const auto& s : g.segments) encodeSegmentBody(w, s);
+        for (const auto& s : g.segments) writeBody(w, b.version, s);
     }
 }
 
@@ -410,7 +429,7 @@ bool decode(const Bytes& data, RingWork& out, std::size_t max_text, std::string&
     Reader r(data, kMaxGeneratorBytes);
     auto fail = [&](const std::string& why) { error = r.error().empty() ? why : why + ": " + r.error(); return false; };
     std::uint64_t count = 0;
-    if (!r.varint(out.version) || out.version != kVersion1) return fail("unsupported ring work version");
+    if (!r.varint(out.version) || !knownVersion(out.version)) return fail("unsupported ring work version");
     if (!r.text(out.network_id, max_text) || !r.hash(out.ring_id) || !r.text(out.miner, max_text) || !r.integer(out.start))
         return fail("bad ring work header");
     if (!r.varint(count) || count == 0 || count > kMaxSegmentsDecoded) return fail("bad segment count");
@@ -418,7 +437,7 @@ bool decode(const Bytes& data, RingWork& out, std::size_t max_text, std::string&
         Segment s;
         s.ring_id = out.ring_id;
         if (!r.integer(s.start)) return fail("bad segment start");
-        if (!decodeSegmentBody(r, s, kDecodeLimits, error)) return false;
+        if (!readBody(r, out.version, s, error)) return false;
         out.segments.push_back(std::move(s));
     }
     if (!r.bytes(out.public_key, 1u << 16) || !r.bytes(out.signature, 1u << 16)) return fail("bad ring work signature");
@@ -471,7 +490,7 @@ bool decode(const Bytes& data, RingBatch& out, std::size_t max_text, std::string
     for (std::uint64_t i = 0; i < count; ++i) {
         RingBlock b;
         std::uint64_t groups = 0;
-        if (!r.varint(b.version) || b.version != kVersion1 || !r.varint(b.ring) || !r.hash(b.previous) ||
+        if (!r.varint(b.version) || !knownVersion(b.version) || !r.varint(b.ring) || !r.hash(b.previous) ||
             !r.integer(b.start) || !r.varint(groups) || groups > data.size())
             return fail("bad ring block");
         for (std::uint64_t j = 0; j < groups; ++j) {
@@ -482,7 +501,7 @@ bool decode(const Bytes& data, RingBatch& out, std::size_t max_text, std::string
                 return fail("bad ring group");
             for (std::uint64_t k = 0; k < segments; ++k) {
                 Segment s;
-                if (!decodeSegmentBody(r, s, kDecodeLimits, error)) return false;
+                if (!readBody(r, b.version, s, error)) return false;
                 g.segments.push_back(std::move(s));
             }
             b.groups.push_back(std::move(g));

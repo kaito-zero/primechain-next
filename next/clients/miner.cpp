@@ -15,11 +15,13 @@
 #include "primechain_next/mining.hpp"
 #include "primechain_next/parameters.hpp"
 #include "primechain_next/rings.hpp"
+#include "primechain_next/rings_cubic.hpp"
 #include "../bench/quadratic_fields.hpp"
 
 #include <poll.h>
 
 #include <csignal>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -49,10 +51,11 @@ int usage() {
                  "       [--chunk N (1,000)] [--status-ms MS (60)] [--seconds S] [--passphrase-file FILE]\n"
                  "                                        as mine, but polls every validator at once and sends the\n"
                  "                                        range and the closing prime back to back (one round trip)\n"
-                 "  ring-mine --network ID --key FILE --connect HOST:PORT --query PATH --vectors FILE\n"
-                 "       [--rings N,M,...] [--period-ms MS (3,000)] [--seconds S] [--passphrase-file FILE]\n"
+                 "  ring-mine --network ID --key FILE --connect HOST:PORT --query PATH [--vectors FILE]\n"
+                 "       [--cubic FILE] [--rings N,M,...] [--period-ms MS (3,000)] [--seconds S] [--passphrase-file FILE]\n"
                  "                                        mine the open rings (T4): rows up to the chain frontier,\n"
-                 "                                        certificates and units from the vectors file\n";
+                 "                                        quadratic certificates and units from the vectors file,\n"
+                 "                                        cubic certificates from --cubic (one in hex per line)\n";
     return 64;
 }
 
@@ -184,12 +187,70 @@ int mine(const Args& a) {
 // signed in one RING_WORK. A work in flight is not sent again until the ring advances or a minute passes.
 std::uint64_t paramStart(Param id) { return static_cast<std::uint64_t>(findParam(static_cast<std::uint32_t>(id))->start); }
 
+// One cubic ring: as for quadratic rings, with rows from cubicMineRow and a version 2 work.
+bool mineCubicRing(const CubicCertificate& cert, const query::RingInfo& r, const std::vector<std::uint64_t>& primes, std::uint64_t F,
+                   const std::string& network, const Address& address, const KeyPair& key, std::uint64_t paid_limit,
+                   std::uint64_t inert_limit, std::uint64_t per_sig, std::size_t max_bytes, Connection& conn,
+                   std::map<std::string, std::uint64_t>& counts, std::map<std::uint64_t, std::pair<std::string, double>>& in_flight,
+                   std::string& error) {
+    std::size_t at = r.frontier == 0 ? 0 : static_cast<std::size_t>(std::upper_bound(primes.begin(), primes.end(), r.frontier.get_ui()) - primes.begin());
+    const std::size_t last = static_cast<std::size_t>(std::lower_bound(primes.begin(), primes.end(), F) - primes.begin());
+    RingWork w;
+    w.version = kRingRecordsCubic;
+    w.network_id = network;
+    w.ring_id = r.ring_id;
+    w.miner = address;
+    w.public_key = key.public_key;
+    while (w.segments.size() < per_sig && at <= last && at < primes.size()) {
+        Segment s;
+        s.ring_id = r.ring_id;
+        s.start = Integer(static_cast<unsigned long>(primes[at]));
+        std::uint64_t paid = 0;
+        std::size_t k = at;
+        bool complete = false;
+        for (; k <= last && k < primes.size(); ++k) {  // R7
+            CubicRowType t;
+            std::vector<CubicElement> rec;
+            if (!cubicMineRow(cert, Integer(static_cast<unsigned long>(primes[k])), t, rec, error)) return false;
+            s.cubic_rows.push_back(t);
+            for (auto& g : rec) s.cubic_generators.push_back(std::move(g));
+            if (t != CubicRowType::Inert) {
+                if (++paid == paid_limit) { complete = true; break; }
+            } else if (paid > 0 || k + 1 - at == inert_limit) {
+                complete = true;
+                break;
+            }
+        }
+        if (!complete) break;
+        w.segments.push_back(std::move(s));
+        if (encode(w).size() + 8000 > max_bytes) {  // room for the signature and key
+            w.segments.pop_back();
+            break;
+        }
+        at = k + 1;
+    }
+    if (w.segments.empty()) return true;
+    w.start = w.segments.front().start;
+    auto sig = signWithKey(key.secret_key, ringWorkSigningPayload(w), error);
+    if (!sig) return false;
+    w.signature = *sig;
+    const auto result = conn.submit(wire::Message(w), 10, error);
+    if (!result) { conn.close(); return false; }
+    ++counts[std::string("work_") + resultName(result->code)];
+    std::cout << "ring " << r.number << " (cubic): " << w.segments.size() << " segment(s) from " << w.start.get_str() << ": "
+              << resultName(result->code) << (result->reason.empty() ? "" : " (" + result->reason + ")") << std::endl;
+    if (result->code == wire::ResultCode::Accepted) in_flight[r.number] = {r.frontier.get_str(), seconds()};
+    return true;
+}
+
 int ringMine(const Args& a) {
     const std::string network = a.options.count("network") ? a.options.at("network") : "";
     const std::string key_path = a.options.count("key") ? a.options.at("key") : "";
     const std::string query_path = a.options.count("query") ? a.options.at("query") : "";
     const std::string vectors = a.options.count("vectors") ? a.options.at("vectors") : "";
-    if (network.empty() || key_path.empty() || a.connect.empty() || query_path.empty() || vectors.empty()) return usage();
+    const std::string cubic_path = a.options.count("cubic") ? a.options.at("cubic") : "";
+    if (network.empty() || key_path.empty() || a.connect.empty() || query_path.empty() || (vectors.empty() && cubic_path.empty()))
+        return usage();
     std::string error;
     KeyPair key;
     const std::string pass_file = a.options.count("passphrase-file") ? a.options.at("passphrase-file") : "";
@@ -200,7 +261,21 @@ int ringMine(const Args& a) {
         for (std::string x; std::getline(in, x, ',');) only.insert(std::stoull(x));
     }
     std::map<Hash256, bench::Field> fields;  // by ring ID
-    for (auto& f : bench::loadFields(vectors, 1u << 20)) fields.emplace(f.id, std::move(f));
+    if (!vectors.empty())
+        for (auto& f : bench::loadFields(vectors, 1u << 20)) fields.emplace(f.id, std::move(f));
+    std::map<Hash256, CubicCertificate> cubics;  // by ring ID
+    if (!cubic_path.empty()) {
+        std::ifstream in(cubic_path);
+        if (!in) { std::cerr << "ring-mine: cannot read " << cubic_path << "\n"; return 1; }
+        const CertificateLimits big{64u << 20, 1u << 20, 8};
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty() || line[0] == '#') continue;
+            Bytes raw;
+            CubicCertificate c;
+            if (!unhex(line, raw) || !decode(raw, c, big, error)) { std::cerr << "ring-mine: bad cubic certificate: " << error << "\n"; return 1; }
+            cubics.emplace(cubicRingId(c.form), std::move(c));
+        }
+    }
     std::set<Hash256> tabled;
     const std::uint64_t period = number(a, "period-ms", 3000);
     const double deadline = a.options.count("seconds") ? seconds() + static_cast<double>(number(a, "seconds", 0)) : 0;
@@ -208,7 +283,8 @@ int ringMine(const Args& a) {
     const std::uint64_t per_sig = paramStart(Param::SegmentsPerSignature);
     const std::size_t max_bytes = static_cast<std::size_t>(paramStart(Param::MiningMessageBytes));
     const Address address = addressOfKey(key.public_key);
-    std::cout << "ring miner " << address << " network " << network << ", " << fields.size() << " certificates" << std::endl;
+    std::cout << "ring miner " << address << " network " << network << ", " << fields.size() << " quadratic and "
+              << cubics.size() << " cubic certificates" << std::endl;
     Endpoint endpoint;
     if (!parseEndpoint(a.connect[0], endpoint, error)) { std::cerr << "ring-mine: " << error << "\n"; return 1; }
     Connection conn(network);
@@ -232,6 +308,17 @@ int ringMine(const Args& a) {
         if (!rings) { std::cout << "rings: " << error << std::endl; sleepMs(period); continue; }
         for (const auto& r : rings->rings) {
             if ((!only.empty() && !only.count(r.number)) || r.paused) continue;
+            if (const auto cit = cubics.find(r.ring_id); cit != cubics.end()) {
+                const std::string mined = r.frontier.get_str();
+                if (const auto it = in_flight.find(r.number); it != in_flight.end() && it->second.first == mined && seconds() - it->second.second < 60)
+                    continue;
+                if (!mineCubicRing(cit->second, r, primes, F, network, address, key, paid_limit, inert_limit, per_sig, max_bytes,
+                                   conn, counts, in_flight, error)) {
+                    std::cerr << "ring-mine: " << error << "\n";
+                    if (!conn.connected()) break;
+                }
+                continue;
+            }
             auto fit = fields.find(r.ring_id);
             if (fit == fields.end()) continue;
             bench::Field& f = fit->second;

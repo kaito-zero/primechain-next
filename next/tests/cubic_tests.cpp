@@ -1,6 +1,6 @@
 // Tests for the cubic checker (next/src/rings_cubic.cpp) against experiments/degrees/cubic_vectors.txt,
 // which experiments/degrees/to_vectors.py writes from PARI's data and degree.py's labels.
-//   primechain-next-cubic-tests fields|nonpid|forms|rows|corrupt|wire|bench VECTORS
+//   primechain-next-cubic-tests fields|nonpid|forms|rows|corrupt|wire|mine|bench VECTORS
 #include "primechain_next/rings_cubic.hpp"
 
 #include <algorithm>
@@ -128,6 +128,11 @@ std::vector<CubicRowPrime> expected(const Row& r) {
     std::vector<CubicRowPrime> out;
     for (const auto& p : r.primes) out.push_back({p.label, p.e});
     std::sort(out.begin(), out.end(), [](const CubicRowPrime& x, const CubicRowPrime& y) { return x.label < y.label; });
+    return out;
+}
+std::vector<CubicRowPrime> assetOrder(const Row& r) {  // larger e first, then label
+    std::vector<CubicRowPrime> out = expected(r);
+    std::stable_sort(out.begin(), out.end(), [](const CubicRowPrime& x, const CubicRowPrime& y) { return x.e > y.e; });
     return out;
 }
 std::vector<CubicElement> generatorsOf(const Row& r) {
@@ -388,7 +393,7 @@ void wire(const Vectors& v) {
             std::vector<CubicRowPrime> out;
             const bool ok = expandCubicRow(form, r.q, ty, rec, out, error);
             if (!ok) std::printf("  row %s in %s: %s\n", r.q.get_str().c_str(), f.d.get_str().c_str(), error.c_str());
-            CHECK(ok && out == expected(r));
+            CHECK(ok && out == assetOrder(r));
             ++rows_n;
             derived += r.primes.size() - rec.size();
             if (ty == CubicRowType::Split) {
@@ -485,6 +490,47 @@ void wire(const Vectors& v) {
                 certs, rows_n, derived, segs, assets, refused_n, tried, failures);
 }
 
+double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// ---- mine: the miner's generator search against PARI, then far beyond the vectors
+void mine(const Vectors& v) {
+    std::size_t rows_n = 0, far = 0, far_paid = 0;
+    double t_rows = 0, t_far = 0;
+    for (const auto& f : v.fields) {
+        std::string error;
+        for (const auto& r : f.rows) {
+            CubicRowType t;
+            std::vector<CubicElement> rec;
+            const double t0 = now();
+            const bool ok = cubicMineRow(f.cert, r.q, t, rec, error);
+            t_rows += now() - t0;
+            if (!ok) std::printf("  mine %s in %s: %s\n", r.q.get_str().c_str(), f.d.get_str().c_str(), error.c_str());
+            CHECK(ok && t == cubicRowType(f.cert.form, r.q));
+            std::vector<CubicRowPrime> out;
+            CHECK(ok && expandCubicRow(f.cert.form, r.q, t, rec, out, error) && out == assetOrder(r));
+            ++rows_n;
+        }
+        for (const char* start : {"1000000000", "1000000000000"}) {
+            Integer q(start);
+            for (int i = 0; i < 6; ++i) {
+                mpz_nextprime(q.get_mpz_t(), q.get_mpz_t());
+                CubicRowType t;
+                std::vector<CubicElement> rec;
+                const double t0 = now();
+                const bool ok = cubicMineRow(f.cert, q, t, rec, error);
+                t_far += now() - t0;
+                if (!ok) std::printf("  mine %s in %s: %s\n", q.get_str().c_str(), f.d.get_str().c_str(), error.c_str());
+                std::vector<CubicRowPrime> out;
+                CHECK(ok && expandCubicRow(f.cert.form, q, t, rec, out, error));
+                ++far;
+                far_paid += t != CubicRowType::Inert;
+            }
+        }
+    }
+    std::printf("mine: %zu rows equal to PARI (%.3f ms each); %zu rows near 1e9 and 1e12 checked, %zu paid (%.3f ms each); %d failures\n",
+                rows_n, 1000 * t_rows / static_cast<double>(rows_n), far, far_paid, 1000 * t_far / static_cast<double>(far), failures);
+}
+
 // ---- bench, and the length cap measured (not enforced)
 void bench(const Vectors& v) {
     using clock = std::chrono::steady_clock;
@@ -521,7 +567,7 @@ void bench(const Vectors& v) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) { std::printf("usage: %s fields|nonpid|forms|rows|corrupt|wire|bench VECTORS\n", argv[0]); return 2; }
+    if (argc < 3) { std::printf("usage: %s fields|nonpid|forms|rows|corrupt|wire|mine|bench VECTORS\n", argv[0]); return 2; }
     const std::string mode = argv[1];
     const Vectors v = load(argv[2]);
     if (mode == "fields") fields(v);
@@ -530,6 +576,7 @@ int main(int argc, char** argv) {
     else if (mode == "rows") rows(v);
     else if (mode == "corrupt") corrupt(v);
     else if (mode == "wire") wire(v);
+    else if (mode == "mine") mine(v);
     else if (mode == "bench") bench(v);
     else { std::printf("unknown mode %s\n", mode.c_str()); return 2; }
     if (failures) { std::printf("FAILED %s: %d\n", mode.c_str(), failures); return 1; }

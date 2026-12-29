@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <numeric>
+#include <cmath>
+#include <complex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -491,7 +493,7 @@ bool expandRow(const Table& T, const Integer& q, CubicRowType t, const std::vect
         const auto g2 = quotientOf(T, q, mul(T, g1, g1));
         if (!g2 || !primeOfNorm(T, q, *g2, b, error)) { error = "the second prime cannot be derived" + at; return false; }
         if (b.e != 1 || b.label == a.label) { error = "the derived prime is wrong" + at; return false; }
-        out = a.label < b.label ? std::vector<CubicRowPrime>{a, b} : std::vector<CubicRowPrime>{b, a};
+        out = {a, b};  // asset order: larger e first, then label
         return true;
     }
     }
@@ -876,6 +878,296 @@ bool checkCubicSegment(const CubicForm& f, std::uint64_t ring_number, const Cubi
     if (s.rows.size() != end + 1) { error = "segment continues past its end (R7)"; return false; }
     if (used != s.generators.size()) { error = "segment carries extra generators"; return false; }
     return true;
+}
+
+
+// ---------------------------------------------------------------- mining (not consensus code)
+namespace {
+
+using Poly = std::vector<Integer>;  // mod q, low degree first, no leading zeros
+
+void trim(Poly& a) { while (!a.empty() && a.back() == 0) a.pop_back(); }
+Poly polyMod(Poly a, const Poly& m, const Integer& q) {  // m monic
+    for (auto& c : a) c = md(c, q);
+    trim(a);
+    while (a.size() >= m.size()) {
+        const Integer c = a.back();
+        const std::size_t sh = a.size() - m.size();
+        for (std::size_t i = 0; i < m.size(); ++i) a[sh + i] = md(a[sh + i] - c * m[i], q);
+        trim(a);
+    }
+    return a;
+}
+Poly polyMulMod(const Poly& a, const Poly& b, const Poly& m, const Integer& q) {
+    if (a.empty() || b.empty()) return {};
+    Poly r(a.size() + b.size() - 1, 0);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        for (std::size_t j = 0; j < b.size(); ++j) r[i + j] += a[i] * b[j];
+    return polyMod(r, m, q);
+}
+Poly polyPowMod(Poly b, Integer e, const Poly& m, const Integer& q) {
+    Poly r = polyMod({1}, m, q);
+    b = polyMod(b, m, q);
+    while (e > 0) {
+        if (mpz_odd_p(e.get_mpz_t())) r = polyMulMod(r, b, m, q);
+        b = polyMulMod(b, b, m, q);
+        e /= 2;
+    }
+    return r;
+}
+Poly monic(Poly a, const Integer& q) {
+    trim(a);
+    if (a.empty()) return a;
+    const Integer c = invMod(a.back(), q);
+    for (auto& x : a) x = md(x * c, q);
+    return a;
+}
+Poly polyGcd(Poly a, Poly b, const Integer& q) {
+    a = monic(a, q);
+    b = monic(b, q);
+    while (!b.empty()) {
+        Poly r = polyMod(a, b, q);
+        a = b;
+        b = monic(r, q);
+    }
+    return a;
+}
+void splitRoots(const Poly& g, const Integer& q, std::vector<Integer>& out) {  // g monic, squarefree, split
+    if (g.size() <= 1) return;
+    if (g.size() == 2) { out.push_back(md(-g[0], q)); return; }
+    for (unsigned long d = 1;; ++d) {
+        Poly s = polyPowMod({Integer(d), 1}, (q - 1) / 2, g, q);
+        if (s.empty()) continue;
+        s[0] = md(s[0] - 1, q);
+        trim(s);
+        const Poly h = polyGcd(g, s, q);
+        if (h.size() > 1 && h.size() < g.size()) {
+            splitRoots(h, q, out);
+            // g / h
+            Poly quo(g.size() - h.size() + 1, 0), rem = g;
+            for (std::size_t i = quo.size(); i-- > 0;) {
+                quo[i] = rem[i + h.size() - 1];
+                for (std::size_t j = 0; j < h.size(); ++j) rem[i + j] = md(rem[i + j] - quo[i] * h[j], q);
+            }
+            splitRoots(monic(quo, q), q, out);
+            return;
+        }
+    }
+}
+std::vector<Integer> rootsMod(Poly f, const Integer& q) {  // the distinct roots in F_q
+    f = monic(f, q);
+    std::vector<Integer> out;
+    if (f.size() <= 1) return out;
+    if (q < 64) {
+        for (unsigned long x = 0; x < q.get_ui(); ++x) {
+            Integer v = 0;
+            for (std::size_t i = f.size(); i-- > 0;) v = md(v * x + f[i], q);
+            if (v == 0) out.push_back(Integer(x));
+        }
+        return out;
+    }
+    Poly h = polyPowMod({0, 1}, q, f, q);  // x^q mod f
+    h.resize(std::max<std::size_t>(h.size(), 2), 0);
+    h[1] = md(h[1] - 1, q);
+    trim(h);
+    splitRoots(h.empty() ? f : polyGcd(f, h, q), q, out);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The ring maps O -> F_q, as labels (1, image of w, image of t).
+std::vector<Vec> homsMod(const Table& T, const Integer& q) {
+    const Mat M = matrixOf(T, unitVec(kN, 1));  // multiplication by w
+    const Integer tr = M[0][0] + M[1][1] + M[2][2];
+    const Integer m2 = M[0][0] * M[1][1] - M[0][1] * M[1][0] + M[0][0] * M[2][2] - M[0][2] * M[2][0] +
+                       M[1][1] * M[2][2] - M[1][2] * M[2][1];
+    const Integer dt = det(M);
+    std::vector<Vec> out;
+    auto consider = [&](const Vec& l) {
+        if (isHom(T, l, q) && std::find(out.begin(), out.end(), l) == out.end()) out.push_back(l);
+    };
+    const Integer ad = -T.t[1][2][0];  // w t = -ad
+    for (const Integer& l1 : rootsMod({-dt, m2, -tr, 1}, q)) {
+        if (l1 != 0) {
+            consider({1, l1, md(-ad * invMod(l1, q), q)});
+        } else {  // t^2 = t2[0] + t2[1] w + t2[2] t, with w -> 0
+            const Vec& t2 = T.t[2][2];
+            for (const Integer& l2 : rootsMod({-t2[0], -t2[2], 1}, q)) consider({1, 0, l2});
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+using C = std::complex<long double>;
+struct Embeddings {
+    std::array<C, 3> w, t;  // sigma_k(w), sigma_k(t)
+};
+Embeddings embeddingsOf(const Table& T) {
+    const Mat M = matrixOf(T, unitVec(kN, 1));
+    const Integer tr_i = M[0][0] + M[1][1] + M[2][2];
+    const Integer m2_i = M[0][0] * M[1][1] - M[0][1] * M[1][0] + M[0][0] * M[2][2] - M[0][2] * M[2][0] + M[1][1] * M[2][2] -
+                         M[1][2] * M[2][1];
+    const Integer dt_i = det(M);
+    const long double tr = mpz_get_d(tr_i.get_mpz_t()), m2 = mpz_get_d(m2_i.get_mpz_t()), dt = mpz_get_d(dt_i.get_mpz_t());
+    auto f = [&](C x) { return ((x - tr) * x + m2) * x - dt; };
+    auto df = [&](C x) { return (C(3) * x - C(2) * tr) * x + m2; };
+    std::array<C, 3> z{C(0.4L, 0.9L), C(0.4L, 0.9L) * C(0.4L, 0.9L), C(0.4L, 0.9L) * C(0.4L, 0.9L) * C(0.4L, 0.9L)};
+    const long double scale = 1 + std::abs(tr) + std::sqrt(std::abs(m2)) + std::cbrt(std::abs(dt));
+    for (auto& x : z) x *= scale;
+    for (int it = 0; it < 500; ++it)  // Durand-Kerner
+        for (std::size_t i = 0; i < 3; ++i) {
+            C den = 1;
+            for (std::size_t j = 0; j < 3; ++j)
+                if (j != i) den *= z[i] - z[j];
+            if (std::abs(den) > 0) z[i] -= f(z[i]) / den;
+        }
+    for (auto& x : z)
+        for (int it = 0; it < 8; ++it)
+            if (std::abs(df(x)) > 0) x -= f(x) / df(x);
+    Embeddings e;
+    const long double ad = -mpz_get_d(T.t[1][2][0].get_mpz_t());
+    for (std::size_t k = 0; k < 3; ++k) {
+        e.w[k] = z[k];
+        e.t[k] = -ad / z[k];
+    }
+    return e;
+}
+long double t2Dot(const Embeddings& e, const Vec& u, const Vec& v) {
+    long double s = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const C a = (long double)mpz_get_d(u[0].get_mpz_t()) + (long double)mpz_get_d(u[1].get_mpz_t()) * e.w[k] +
+                    (long double)mpz_get_d(u[2].get_mpz_t()) * e.t[k];
+        const C b = (long double)mpz_get_d(v[0].get_mpz_t()) + (long double)mpz_get_d(v[1].get_mpz_t()) * e.w[k] +
+                    (long double)mpz_get_d(v[2].get_mpz_t()) * e.t[k];
+        s += (a * std::conj(b)).real();
+    }
+    return s;
+}
+void lll(const Embeddings& e, std::array<Vec, 3>& b) {
+    for (int guard = 0; guard < 10000; ++guard) {
+        // Gram-Schmidt
+        long double mu[3][3] = {}, B[3] = {};
+        std::array<std::array<long double, 3>, 3> G{};
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j) G[i][j] = t2Dot(e, b[i], b[j]);
+        for (std::size_t i = 0; i < 3; ++i) {
+            B[i] = G[i][i];
+            for (std::size_t j = 0; j < i; ++j) {
+                long double s = G[i][j];
+                for (std::size_t k = 0; k < j; ++k) s -= mu[j][k] * mu[i][k] * B[k];
+                mu[i][j] = s / B[j];
+                B[i] -= mu[i][j] * mu[i][j] * B[j];
+            }
+        }
+        bool changed = false;
+        for (std::size_t i = 1; i < 3 && !changed; ++i) {
+            for (std::size_t j = i; j-- > 0;) {
+                const long double r = std::round(mu[i][j]);
+                if (r != 0) {
+                    const Integer ri(static_cast<double>(r));
+                    for (std::size_t k = 0; k < 3; ++k) b[i][k] -= ri * b[j][k];
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) break;
+            if (B[i] < (0.99L - mu[i][i - 1] * mu[i][i - 1]) * B[i - 1]) {
+                std::swap(b[i], b[i - 1]);
+                changed = true;
+            }
+        }
+        if (!changed) return;
+    }
+}
+
+Vec divideBy(const Table& T, const Vec& x, const Vec& g, bool& ok) {  // x / g, if it lies in O
+    const Integer N = normOf(T, g);
+    Vec out;
+    ok = N != 0;
+    if (!ok) return out;
+    for (auto v : mul(T, x, adjugateElement(T, g))) {
+        if (!mpz_divisible_p(v.get_mpz_t(), N.get_mpz_t())) { ok = false; return {}; }
+        mpz_divexact(v.get_mpz_t(), v.get_mpz_t(), N.get_mpz_t());
+        out.push_back(v);
+    }
+    return out;
+}
+
+// A generator of the prime with label l above q, or nothing.
+std::optional<Vec> generatorOf(const Table& T, const Embeddings& e, const CubicCertificate& cert, const Integer& q,
+                               const Vec& l) {
+    for (const auto& g : cert.generators)  // q below the Minkowski bound: the certificate has it
+        if (g.p == q) {
+            const Vec v = toVec(g.g);
+            if (absValue(normOf(T, v)) == q && labelOf(T, v, q) == l) return v;
+        }
+    std::array<Vec, 3> b{Vec{q, 0, 0}, Vec{md(-l[1], q), 1, 0}, Vec{md(-l[2], q), 0, 1}};
+    lll(e, b);
+    std::vector<std::pair<long double, Vec>> cands;
+    const int K = 3;
+    for (int i = -K; i <= K; ++i)
+        for (int j = -K; j <= K; ++j)
+            for (int k = 0; k <= K; ++k) {  // x and -x generate the same ideal
+                if (k == 0 && (j < 0 || (j == 0 && i <= 0))) continue;
+                Vec x(kN, 0);
+                for (std::size_t c = 0; c < kN; ++c) x[c] = i * b[0][c] + j * b[1][c] + k * b[2][c];
+                cands.emplace_back(t2Dot(e, x, x), x);
+            }
+    std::sort(cands.begin(), cands.end(), [](const auto& u, const auto& v) { return u.first < v.first; });
+    for (auto& [len, x] : cands) {
+        Integer N = absValue(normOf(T, x));
+        if (N == 0 || !mpz_divisible_p(N.get_mpz_t(), q.get_mpz_t())) continue;
+        // Clear the small primes of N / q with the certificate's generators (and rational primes for inert ones).
+        for (bool progress = true; N != q && progress;) {
+            progress = false;
+            Integer m = N / q;
+            for (const auto& g : cert.generators) {
+                if (!mpz_divisible_p(m.get_mpz_t(), g.p.get_mpz_t())) continue;
+                bool ok = false;
+                Vec y = divideBy(T, x, toVec(g.g), ok);
+                if (ok && labelOf(T, y, q) == l) { x = y; N = absValue(normOf(T, x)); progress = true; break; }
+            }
+            if (progress) continue;
+            for (unsigned long p = 2; p < 1000 && !progress; ++p)  // inert p: pO is prime, x / p
+                if (mpz_divisible_ui_p(m.get_mpz_t(), p * p * p) && mpz_probab_prime_p(Integer(p).get_mpz_t(), 25) &&
+                    std::all_of(x.begin(), x.end(), [&](const Integer& c) { return mpz_divisible_ui_p(c.get_mpz_t(), p); })) {
+                    for (auto& c : x) c /= p;
+                    N = absValue(normOf(T, x));
+                    progress = true;
+                }
+        }
+        if (N == q && labelOf(T, x, q) == l) return x;
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+bool cubicMineRow(const CubicCertificate& cert, const Integer& q, CubicRowType& type, std::vector<CubicElement>& recorded,
+                  std::string& error) {
+    recorded.clear();
+    const Table T = tableOf(cert.form);
+    type = rowTypeOf(T, q);
+    if (type == CubicRowType::Inert) return true;
+    const std::vector<Vec> labels = homsMod(T, q);
+    const Embeddings e = embeddingsOf(T);
+    std::vector<std::pair<CubicRowPrime, Vec>> ps;
+    for (const auto& l : labels) {
+        const auto g = generatorOf(T, e, cert, q, l);
+        if (!g) { error = "no generator found at " + q.get_str(); return false; }
+        CubicRowPrime p;
+        if (!primeOfNorm(T, q, *g, p, error)) return false;
+        ps.emplace_back(p, *g);
+    }
+    std::stable_sort(ps.begin(), ps.end(), [](const auto& x, const auto& y) {  // asset order
+        return x.first.e != y.first.e ? x.first.e > y.first.e : x.first.label < y.first.label;
+    });
+    const std::size_t need = cubicRecordedGenerators(type);
+    if (ps.size() < need) { error = "too few primes at " + q.get_str(); return false; }
+    for (std::size_t i = 0; i < need; ++i) recorded.push_back({ps[i].second[0], ps[i].second[1], ps[i].second[2]});
+    std::vector<CubicRowPrime> check;
+    return expandRow(T, q, type, recorded, check, error);
 }
 
 }  // namespace primechain::next

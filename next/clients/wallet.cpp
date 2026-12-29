@@ -18,6 +18,7 @@
 #include "primechain_next/keyfile.hpp"
 #include "primechain_next/merkle.hpp"
 #include "primechain_next/rings.hpp"
+#include "primechain_next/rings_cubic.hpp"
 #include "../bench/quadratic_fields.hpp"
 
 #include <sys/random.h>
@@ -102,6 +103,7 @@ int usage() {
                  "           [--deposit X (0.1)] [--yes]   commit to the ring of discriminant D (certificate from\n"
                  "                                        the vectors file), then reveal it once the commit is in a\n"
                  "                                        block; waits until the ring opens (rerun to resume)\n"
+                 "  ring-open ... --cubic FILE              the same for a cubic ring, its certificate in hex in FILE\n"
                  "  ring-find [--query PATH --network ID | --frontier F] [--d D | --from A --to B [--smallest]]\n"
                  "           [--count N (50)] [--gp PATH] [--out FILE] [--open --connect HOST:PORT --key FILE ...]\n"
                  "                                        find an unopened quadratic PID (random D in 5..10^5 by default),\n"
@@ -2146,30 +2148,50 @@ int ringOpen() {
     KeyPair k;
     if (!loadKey(opt("key"), opt("passphrase-file"), k, error)) { std::cerr << "ring-open: " << error << "\n"; return 1; }
     const Address me = addressOfKey(k.public_key);
-    if (opt("d").empty() || opt("vectors").empty() || opt("query").empty()) {
-        std::cerr << "ring-open: needs --d D, --vectors FILE and --query PATH\n";
-        return 64;
+    // The certificate: quadratic from the vectors file by --d, or cubic (type 2) from --cubic, in hex.
+    struct Opening {
+        Bytes certificate;
+        Hash256 id{};
+        std::uint64_t type{kQuadraticCertificateType};
+        std::string d;  // the discriminant, as text
+    };
+    std::optional<Opening> field;
+    if (!opt("cubic").empty()) {
+        if (opt("query").empty()) { std::cerr << "ring-open: needs --cubic FILE and --query PATH\n"; return 64; }
+        std::ifstream in(opt("cubic"));
+        std::string line;
+        Bytes raw;
+        CubicCertificate cc;
+        if (!std::getline(in, line) || !unhex(line, raw) || !decode(raw, cc, CertificateLimits{64u << 20, 1u << 20, 8}, error)) {
+            std::cerr << "ring-open: no cubic certificate in " << opt("cubic") << (error.empty() ? "" : ": " + error) << "\n";
+            return 1;
+        }
+        field = Opening{raw, cubicRingId(cc.form), kCubicCertificateType, cubicDiscriminant(cc.form).get_str()};
+    } else {
+        if (opt("d").empty() || opt("vectors").empty() || opt("query").empty()) {
+            std::cerr << "ring-open: needs --d D, --vectors FILE and --query PATH (or --cubic FILE)\n";
+            return 64;
+        }
+        try {
+            for (auto& f : bench::loadFields(opt("vectors"), 1u << 20))
+                if (f.D == Integer(opt("d"))) field = Opening{f.certificate, f.id, kQuadraticCertificateType, opt("d")};
+        } catch (const std::exception& ex) {
+            std::cerr << "ring-open: " << ex.what() << "\n";
+            return 1;
+        }
+        if (!field) { std::cerr << "ring-open: no certificate for D = " << opt("d") << " in " << opt("vectors") << "\n"; return 1; }
     }
-    std::optional<bench::Field> field;
-    try {
-        for (auto& f : bench::loadFields(opt("vectors"), 1u << 20))
-            if (f.D == Integer(opt("d"))) field = std::move(f);
-    } catch (const std::exception& ex) {
-        std::cerr << "ring-open: " << ex.what() << "\n";
-        return 1;
-    }
-    if (!field) { std::cerr << "ring-open: no certificate for D = " << opt("d") << " in " << opt("vectors") << "\n"; return 1; }
     std::uint64_t height = 0;
     for (const auto& r : allRings(height, error))
         if (r.ring_id == field->id) {
-            std::cout << "ring-open: D = " << opt("d") << " is already ring " << r.number << " (payee " << r.payee << ")\n";
+            std::cout << "ring-open: D = " << field->d << " is already ring " << r.number << " (payee " << r.payee << ")\n";
             return r.founder == me ? 0 : 1;
         }
     if (!error.empty()) { std::cerr << "ring-open: " << error << "\n"; return 2; }
     Connection conn(opt("network"));
     if (!connect(conn, error)) { std::cerr << "ring-open: " << error << "\n"; return 2; }
     // Resume: the salt and the commit already sent, if any.
-    const std::string state_path = ringOpenPath(opt("d"));
+    const std::string state_path = ringOpenPath(field->d);
     Bytes salt;
     Hash256 commit_hash{};
     RingCommit c;
@@ -2197,7 +2219,7 @@ int ringOpen() {
         if (::getrandom(salt.data(), salt.size(), 0) != static_cast<ssize_t>(salt.size())) { std::cerr << "ring-open: no randomness\n"; return 1; }
         c.network_id = opt("network");
         c.discoverer = me;
-        c.commitment = ringCommitment(c.network_id, me, salt, certificateHash(kQuadraticCertificateType, kVersion1, field->certificate));
+        c.commitment = ringCommitment(c.network_id, me, salt, certificateHash(field->type, kVersion1, field->certificate));
         c.deposit_asset = best->asset;
         c.deposit = deposit;
         c.nonce = freeNonces(*a, readSentLog(), 1).at(0);
@@ -2205,7 +2227,7 @@ int ringOpen() {
         auto sig = signWithKey(k.secret_key, ringCommitSigningPayload(c), error);
         if (!sig) { std::cerr << "ring-open: " << error << "\n"; return 1; }
         c.signature = *sig;
-        std::cout << "ring-open: commit to D = " << opt("d") << " (certificate " << field->certificate.size() << " bytes), deposit "
+        std::cout << "ring-open: commit to D = " << field->d << (field->type == kCubicCertificateType ? " (cubic)" : "") << " (certificate " << field->certificate.size() << " bytes), deposit "
                   << primeText(deposit) << " P of p" << best->asset.get_str() << ", refunded when the reveal is valid\n";
         if (!confirm("ring-open")) return 1;
         std::filesystem::create_directories(std::filesystem::path(state_path).parent_path());
@@ -2252,7 +2274,7 @@ int ringOpen() {
     v.commit_height = item.height;
     v.commit_index = item.position;
     v.salt = salt;
-    v.certificate_type = kQuadraticCertificateType;
+    v.certificate_type = field->type;
     v.certificate = field->certificate;
     const auto r = conn.submit(v, 10, error);
     if (!r) { std::cerr << "ring-open: reveal: " << error << "\n"; return 2; }
