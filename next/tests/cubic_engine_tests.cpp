@@ -8,7 +8,10 @@
 #include "primechain_next/pratt.hpp"
 #include "primechain_next/rings_cubic.hpp"
 
+#include <filesystem>
+#include <unistd.h>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -209,12 +212,19 @@ void gateTests() {
 }
 
 // ---- mine: open both rings, mine rows, check what the ledger records, refusals, replay
-void mineTests() {
+// `directory` empty: in memory. Otherwise a persistent chain there (rows go to the on-disk row
+// index; testnet 9 stopped at its first cubic rows on 2026-12-29 because that index knew only
+// quadratic shapes), reopened at the end from its state and again with the state rebuilt.
+void mineTests(const std::string& directory = "") {
     std::string error;
     const Miner A = newMiner(), B = newMiner(), D = newMiner();
     TestPolicy policy;
     policy.parameters[pid(Param::RingDegreeMax)] = 3;
-    Engine e(policy, Genesis{});
+    std::optional<Engine> holder;
+    if (directory.empty()) holder.emplace(policy, Genesis{});
+    else holder = Engine::open(directory, policy, Genesis{}, error);
+    require(holder.has_value(), "open the chain: " + error);
+    Engine& e = *holder;
     for (int k = 0; e.height() < 40; ++k) closeNext(e, k % 2 ? A : B, k % 2 ? B : A);
     const CubicCertificate real = realCubic(), cplx = complexCubic();
     commitAndReveal(e, A, B, kCubicCertificateType, encode(real), 1);
@@ -326,6 +336,34 @@ void mineTests() {
     require(copy.has_value(), "replay: " + error);
     require(merkleRoot(copy->rings().leaves()) == merkleRoot(e.rings().leaves()) && copy->assets().digest() == e.assets().digest(),
             "the replay has the same ring records and ledger");
+    if (!directory.empty()) {  // the rows on disk: verified, and read back after a restart
+        require(e.verifyState(error), "the persistent state verifies: " + error);
+        const Hash256 assets = e.assets().digest(), rings = merkleRoot(e.rings().leaves());
+        const std::uint64_t height = e.height();
+        std::vector<std::pair<std::uint64_t, Integer>> keys;
+        std::vector<Row> before;
+        for (const RingEntry* ring : {r1, r2})
+            for (std::uint64_t q = 2; q <= e.rings().ring(ring->number)->frontier.get_ui(); q = nextPrime(q)) {
+                const auto row = e.assets().row(ring->number, Integer(q));
+                require(row.has_value(), "a row on disk at " + std::to_string(q));
+                keys.emplace_back(ring->number, Integer(q));
+                before.push_back(*row);
+            }
+        holder.reset();
+        for (const bool rebuild : {false, true}) {
+            if (rebuild) std::filesystem::remove_all(std::filesystem::path(directory) / "state");
+            auto again = Engine::open(directory, policy, Genesis{}, error);
+            const std::string how = rebuild ? " (state rebuilt from the blocks)" : " (from the saved state)";
+            require(again.has_value(), "reopen" + how + ": " + error);
+            require(again->height() == height && again->assets().digest() == assets && merkleRoot(again->rings().leaves()) == rings,
+                    "the reopened chain has the same height, ledger and rings" + how);
+            for (std::size_t k = 0; k < keys.size(); ++k)
+                require(again->assets().row(keys[k].first, keys[k].second) == before[k],
+                        "row " + keys[k].second.get_str() + " of ring " + std::to_string(keys[k].first) + " read back" + how);
+            require(again->verifyState(error), "the reopened state verifies" + how + ": " + error);
+        }
+        std::cout << "disk: " << keys.size() << " cubic rows stored, read back after a restart and after a rebuild\n";
+    }
     std::cout << "mine: 2 cubic rings opened, " << rows << " rows (" << types[CubicRowType::Split] << " split, "
               << types[CubicRowType::Partial] << " partial, " << types[CubicRowType::Ramified2] << " P^2 Q, "
               << types[CubicRowType::Ramified3] << " P^3, " << types[CubicRowType::Inert] << " inert), " << primes
@@ -340,6 +378,12 @@ int main(int argc, char** argv) {
     try {
         if (mode == "gate") gateTests();
         else if (mode == "mine") mineTests();
+        else if (mode == "disk") {
+            const auto dir = std::filesystem::temp_directory_path() / ("pcnext-cubic-disk-" + std::to_string(::getpid()));
+            std::filesystem::remove_all(dir);
+            mineTests(dir.string());
+            std::filesystem::remove_all(dir);
+        }
         else { std::cerr << "usage: primechain-next-cubic-engine-tests gate|mine\n"; return 64; }
     } catch (const std::exception& ex) {
         std::cout << "FAIL " << mode << ": " << ex.what() << " (after " << checks << " checks)\n";

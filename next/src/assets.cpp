@@ -67,14 +67,22 @@ void add256(Hash256& acc, const Hash256& h) {
     }
 }
 
-// The quadratic row shapes the on-disk index stores (record version 1): every prime lies over
-// the main-chain prime q alone.
+// The row shapes the on-disk index stores: every prime lies over the main-chain prime q alone, and
+// the shape names the list of e (RowIndex::Shape). Quadratic shapes 1 to 3, cubic shapes 4 to 7.
+const std::vector<std::uint32_t>& exponentsOf(std::uint8_t shape) {
+    static const std::vector<std::uint32_t> table[] = {{}, {}, {1, 1}, {2}, {1, 1, 1}, {1}, {2, 1}, {3}};
+    if (shape == RowIndex::Empty || shape > RowIndex::LastShape) throw std::logic_error("row index: unknown shape");
+    return table[shape];
+}
+
 std::uint8_t shapeOf(const Row& r) {
-    const auto over_q = [&](const RowPrime& p) { return p.below.size() == 1 && p.below[0] == AssetId::main(r.q); };
-    if (r.primes.empty()) return RowIndex::Inert;
-    if (r.primes.size() == 1 && r.primes[0].e == 2 && over_q(r.primes[0])) return RowIndex::Ramified;
-    if (r.primes.size() == 2 && r.primes[0].e == 1 && r.primes[1].e == 1 && over_q(r.primes[0]) && over_q(r.primes[1]))
-        return RowIndex::Split;
+    std::vector<std::uint32_t> es;
+    for (const auto& p : r.primes) {
+        if (p.below.size() != 1 || p.below[0] != AssetId::main(r.q)) return RowIndex::Empty;
+        es.push_back(p.e);
+    }
+    for (std::uint8_t s = RowIndex::Inert; s <= RowIndex::LastShape; ++s)
+        if (exponentsOf(s) == es) return s;
     return RowIndex::Empty;
 }
 
@@ -84,9 +92,7 @@ Row rowFromRecord(std::uint64_t ring, const Integer& q, const RowIndex::Record& 
     r.q = q;
     r.height = rec.height;
     r.miner = rec.miner;
-    const RowPrime p{rec.shape == RowIndex::Ramified ? 2u : 1u, {AssetId::main(q)}};
-    if (rec.shape == RowIndex::Split) r.primes = {p, p};
-    else if (rec.shape == RowIndex::Ramified) r.primes = {p};
+    for (const std::uint32_t e : exponentsOf(rec.shape)) r.primes.push_back(RowPrime{e, {AssetId::main(q)}});
     return r;
 }
 
@@ -527,7 +533,7 @@ std::vector<AssetId> AssetLedger::assets() const {
         index_->forEach([&](std::uint64_t ring, std::uint64_t slot, const RowIndex::Record& rec) {
             const auto it = by_height.find(slot);
             if (rec.height > index_height_ || it == by_height.end()) return;
-            const std::uint32_t n = rec.shape == RowIndex::Split ? 2 : rec.shape == RowIndex::Ramified ? 1 : 0;
+            const auto n = static_cast<std::uint32_t>(exponentsOf(rec.shape).size());
             for (std::uint32_t i = 0; i < n; ++i) out.insert(AssetId{ring, it->second, i});
         });
     }
@@ -912,7 +918,7 @@ bool AssetLedger::flushRows(std::string& error) {
     if (!index_) { error = "no row index attached"; return false; }
     for (const auto& [key, r] : rows_) {
         const std::uint8_t shape = shapeOf(r);
-        if (shape == RowIndex::Empty) { error = "only quadratic rows can be stored on disk (record version 1)"; return false; }
+        if (shape == RowIndex::Empty) { error = "a row of a shape the row index cannot store"; return false; }
         const auto m = mainPrime(r.q);
         if (!m) { error = "row of an unknown prime"; return false; }
         if (!index_->put(r.ring, m->height, RowIndex::Record{r.height, r.miner, shape}, error)) return false;

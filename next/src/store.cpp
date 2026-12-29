@@ -730,7 +730,7 @@ bool RowIndex::open(const std::string& directory, std::string& error) {
             const std::uint8_t* r = c + kHeaderBytes + k * kRecordBytes;
             if (isZero(r, kRecordBytes)) continue;
             const std::uint64_t slot = chunk * kRowsPerChunk + k + 1, height = getU64(r), miner = getU64(r + 8);
-            if (r[16] == Empty || r[16] > Ramified || !isZero(r + 17, 7) || miner == 0 || miner > miners_.size() ||
+            if (r[16] == Empty || r[16] > LastShape || !isZero(r + 17, 7) || miner == 0 || miner > miners_.size() ||
                 getU64(r + 24) != recordCheck(ring, slot, height, miner, r[16])) {
                 error = "row index corrupt: bad record (ring " + std::to_string(ring) + ", slot " + std::to_string(slot) + ")";
                 return false;
@@ -756,7 +756,7 @@ bool RowIndex::readRecord(std::uint64_t offset, std::uint64_t ring, std::uint64_
     }
     if (isZero(r, kRecordBytes)) return true;
     const std::uint64_t height = getU64(r), miner = getU64(r + 8);
-    if (r[16] == Empty || r[16] > Ramified || !isZero(r + 17, 7) || miner == 0 || miner > miners_.size() ||
+    if (r[16] == Empty || r[16] > LastShape || !isZero(r + 17, 7) || miner == 0 || miner > miners_.size() ||
         getU64(r + 24) != recordCheck(ring, slot, height, miner, r[16])) {
         error = "row index corrupt: bad record (ring " + std::to_string(ring) + ", slot " + std::to_string(slot) + ")";
         return false;
@@ -777,7 +777,7 @@ std::optional<RowIndex::Record> RowIndex::get(std::uint64_t ring, std::uint64_t 
 }
 
 bool RowIndex::put(std::uint64_t ring, std::uint64_t slot, const Record& record, std::string& error) {
-    if (slot == 0 || record.shape == Empty || record.shape > Ramified || record.miner.empty()) {
+    if (slot == 0 || record.shape == Empty || record.shape > LastShape || record.miner.empty()) {
         error = "row index: bad record";
         return false;
     }

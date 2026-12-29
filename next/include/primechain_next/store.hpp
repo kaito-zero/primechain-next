@@ -72,7 +72,11 @@ class RowIndex {
 public:
     static constexpr std::uint64_t kRowsPerChunk = 1024;
     static constexpr std::size_t kRecordBytes = 32;
-    enum Shape : std::uint8_t { Empty = 0, Inert = 1, Split = 2, Ramified = 3 };  // quadratic rows
+    // The e of each prime of norm q, in the ledger's order (every prime lies over q alone):
+    // quadratic Inert {}, Split {1,1}, Ramified {2}; cubic (degree-sheets.md) Split3 {1,1,1},
+    // Partial3 {1}, Ramified21 {2,1} (P^2 Q), Ramified3 {3}; a cubic inert row is Inert.
+    enum Shape : std::uint8_t { Empty = 0, Inert = 1, Split = 2, Ramified = 3, Split3 = 4, Partial3 = 5, Ramified21 = 6,
+                                Ramified3 = 7, LastShape = Ramified3 };
     struct Record {
         std::uint64_t height{0};  // the main block the row counts from
         Address miner;

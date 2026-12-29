@@ -260,7 +260,7 @@ add_executable(primechain-next-cubic-engine-tests next/tests/cubic_engine_tests.
 set_target_properties(primechain-next-cubic-engine-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-cubic-engine-tests PRIVATE primechain_next)
 target_compile_options(primechain-next-cubic-engine-tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode gate mine)
+foreach(mode gate mine disk)
     add_test(NAME next_cubic_engine_${mode} COMMAND primechain-next-cubic-engine-tests ${mode})
     set_tests_properties(next_cubic_engine_${mode} PROPERTIES TIMEOUT 900)
 endforeach()
