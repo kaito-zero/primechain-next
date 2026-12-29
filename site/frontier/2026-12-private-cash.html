@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cash on a chain of primes: how private, how safe? · PrimeChain Frontier</title>
+<meta name="description" content="Our cash notes hide who paid whom, using hash-based proofs a quantum computer cannot break. Are they safer than primes in a wallet? In some ways yes, in some ways no. How they compare with Monero, ZKas, Tornado Cash and GNU Taler, weak points included.">
+<link rel="canonical" href="https://primechainlabs.com/frontier/2026-12-private-cash.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="PrimeChain Labs">
+<meta property="og:title" content="Cash on a chain of primes: how private, how safe?">
+<meta property="og:description" content="Our cash notes hide who paid whom, using hash-based proofs a quantum computer cannot break. Are they safer than primes in a wallet? In some ways yes, in some ways no. How they compare with Monero, ZKas, Tornado Cash and GNU Taler, weak points included.">
+<meta property="og:url" content="https://primechainlabs.com/frontier/2026-12-private-cash.html">
+<meta property="og:image" content="https://primechainlabs.com/frontier/img/private-cash.png">
+<meta property="og:image:width" content="1536">
+<meta property="og:image:height" content="1024">
+<meta property="og:image:alt" content="Cover: a hash tree of sixteen identical gold notes rising to a vault dial; a spent note, marked with a cross, drifts away from the vault with its stamp, and nothing shows which leaf it was.">
+<meta property="article:published_time" content="2026-12-29">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="../index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="../main-chain.html">Main chain</a>
+    <a href="../rings.html">Rings</a>
+    <a href="../fed.html">Money &amp; Fed</a>
+    <a href="../monetary-policy.html">Monetary policy</a>
+    <a href="../lending.html">Lending</a>
+    <a href="../banks.html">Banks</a>
+    <a href="../cash-fx.html">Cash &amp; FX</a>
+    <a href="../puzzles.html">Puzzles</a>
+    <a href="../security.html">Security</a>
+    <a href="../software.html">Software</a>
+    <a href="../status.html">Status</a>
+    <a class="here" href="../frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<p><a href="index.html">&larr; PrimeChain Frontier</a></p>
+<p><img src="img/private-cash.svg" width="1536" height="1024" alt="Cover: a hash tree of sixteen identical gold notes rising to a vault dial; a spent note, marked with a cross, drifts away from the vault with its stamp, and nothing shows which leaf it was."></p>
+<h1>Cash on a chain of primes: how private, how safe?</h1>
+<p class="lead">On a blockchain, every payment is public forever: who paid, who was paid, how much.
+That is fine for a ledger and bad for a person. Since December, our <a href="../status.html">testnet</a>
+has private cash: notes that pass from hand to hand while the chain only learns that <em>some</em> note
+was used, never which one. This post explains how it works, whether it is safer than holding primes
+in a wallet, and how its privacy compares with Monero, ZKas and others. Weak points included.</p>
+<p><em>PrimeChain Frontier, 29 December 2026</em></p>
+
+<h2>A note is a secret</h2>
+<p>A cash note is worth a fixed amount, like a banknote. On testnet 8 there are notes of 0.001, 0.01,
+0.1 and 1 prime. The note itself is a secret number in your wallet. The chain stores only a
+<strong>commitment</strong> to it, a hash, as one leaf of a large hash tree. There is one tree for each
+kind of note, and it can hold about four billion of them.</p>
+<p>To spend a note, the wallet makes a <strong>proof</strong> that says: "I know the secret behind one of
+the leaves in this tree." It does not say which leaf. With the proof comes the note's
+<strong>nullifier</strong>, a second number that only this note can produce. The chain records it, and
+refuses it if it ever comes back. So a note cannot be spent twice, and still nobody can tell which
+note it was.</p>
+<p>Paying someone works like this. The receiver's wallet makes a fresh note and sends the payer only
+its commitment, which reveals nothing. The payer spends an old note into that commitment. No secret
+changes hands, so the payer keeps no copy. The fee is paid with a small "stamp" note in the same way,
+so a payment needs no account, no address and no signature at all.</p>
+<p>Notes come into the world through banks. A bank pays primes into a keyless vault, one vault for each
+kind, and new leaves are added to the tree. Every note is backed one to one by the coins in its vault,
+and anyone can turn a note back into primes on chain, at face value. No bank can block that.</p>
+
+<h2>What the chain sees</h2>
+<table>
+<tr><th>Step</th><th>Public</th><th>Hidden</th></tr>
+<tr><td>A bank sells you notes</td><td>which bank, the kind and how many</td><td>nothing from the bank: it knows its customer, as a bank knows who took money from an ATM</td></tr>
+<tr><td>You pay someone</td><td>that some note of this kind was spent, and a new leaf</td><td>who paid, who was paid, which note</td></tr>
+<tr><td>Someone redeems a note</td><td>the address that gets the primes</td><td>which note, and where it came from</td></tr>
+</table>
+<p>The proofs are STARKs, built with the open-source Plonky3 library. They rest only on hash
+functions. That matters for the long run: the cryptography that hides payments in most private coins
+today is elliptic-curve cryptography, which a large quantum computer would break.</p>
+
+<h2>Is cash safer than primes in a wallet?</h2>
+<p>In some ways yes, in some ways no. Honestly, for most savings the plain wallet is the simpler risk.</p>
+<p><strong>The same key guards both.</strong> Your notes are made from your wallet's key, so the 24
+backup words bring back your cash as well as your primes. It also means that whoever steals the key
+gets both. Cash is not a safe from a thief who has your key.</p>
+<p><strong>Where cash is stronger:</strong></p>
+<ul>
+<li><strong>Nobody can see how much you hold.</strong> A public balance makes you a target. A
+pocketful of notes does not show.</li>
+<li><strong>No signature to break.</strong> Wallet keys on PrimeChain are already hybrid: a signature
+needs both a lattice key (ML-DSA) and an elliptic-curve key (Ed448). Cash needs neither. A spend is a
+hash-based proof, and hashes are the most trusted part of post-quantum cryptography.</li>
+<li><strong>No issuer to trust.</strong> No mint signs notes and no bank holds the backing: the vault
+is keyless, its balance is public, and redemption is open to anyone.</li>
+</ul>
+<p><strong>Where cash is weaker:</strong></p>
+<ul>
+<li><strong>Newer cryptography.</strong> A forged proof would print money, and inside a private pool a
+forgery is invisible. This has happened before: in 2018 the Zcash team found a flaw in their original
+proof setup that would have let anyone make coins from nothing, undetectably. It was fixed quietly and
+disclosed in 2019, and nobody can prove it was never used. By the library's own estimate our proofs
+have about 104 bits of security under a standard conjecture, and 65 bits proven without it.</li>
+<li><strong>So there are brakes.</strong> Every spend is checked by two independent verifiers, ours in C++
+and Plonky3's, and both must accept. All cash together, and each kind on its own, have limits set by
+vote. A block takes at most two spends, one of them kept for redemptions, and each kind can redeem only 5% of its notes per 1,000
+blocks. These limits are there to bound the loss if the proofs ever fail.</li>
+<li><strong>Your notes can be paused.</strong> If a tree ever shows more spends than notes, that proves a
+forgery, and every kind freezes in that block. Validators can also freeze a kind by vote. If a frozen
+kind is then closed, holders claim their share of its vault by revealing their note, which gives up its
+privacy, and if a forger drained part of the vault first, everyone in that kind is paid less than face
+value. We drilled this whole path on testnet 6.</li>
+<li><strong>Handing a note over offline is on trust.</strong> You can give someone a note as a short
+text or a QR code. Until they refresh it into a note of their own, the giver still has a copy and could
+spend it first. Paying online avoids this.</li>
+</ul>
+<p>Our advice: think of cash as a wallet in your pocket, not a bank vault. Keep savings as primes in a
+hybrid-key wallet, and hold in notes what you mean to spend privately.</p>
+
+<h2>How private, compared with others?</h2>
+<table>
+<tr><th>System</th><th>Who paid</th><th>Who was paid</th><th>Amount</th><th>Hidden among</th><th>Survives quantum?</th></tr>
+<tr><td>Bitcoin, Ethereum, PrimeChain accounts</td><td>public</td><td>public</td><td>public</td><td>no one</td><td>n/a</td></tr>
+<tr><td>Monero</td><td>hidden</td><td>hidden (one-time addresses)</td><td>hidden</td><td>16 possible senders per payment</td><td>no, elliptic curves</td></tr>
+<tr><td>ZKas (Zcash&rsquo;s Orchard, shielded only)</td><td>hidden</td><td>hidden</td><td>hidden</td><td>every note in the pool</td><td>no, elliptic curves</td></tr>
+<tr><td>Tornado Cash</td><td>hidden</td><td>address public, not linked</td><td>fixed sizes</td><td>every deposit of that size</td><td>no, elliptic curves</td></tr>
+<tr><td>GNU Taler</td><td>hidden</td><td>visible to the exchange</td><td>visible</td><td>coins of that size</td><td>no, RSA or Schnorr signatures</td></tr>
+<tr><td>PrimeChain cash</td><td>hidden</td><td>hidden (when paid online)</td><td>fixed sizes</td><td>every note of that kind ever made</td><td>yes, hash-based</td></tr>
+</table>
+<p><strong>Monero</strong> hides a sender among 16 possible ones, one real and fifteen decoys taken from
+the chain. That is a small crowd, and studies have shown that decoys can sometimes be told apart. Its
+amounts and receivers are well hidden, and it is private by default, which is its great strength: there
+is no public side for a payment to leak into.</p>
+<p><strong><a href="https://zkas.info">ZKas</a></strong>, live since July 2026, takes Zcash&rsquo;s
+Orchard protocol, with Halo 2 proofs and no trusted setup, and runs it on Kaspa&rsquo;s BlockDAG at one
+block per second, merge mined with Kaspa. It hides more than we do: amounts as well as parties, and a
+note hides among all notes in the pool. And it makes privacy mandatory. There are no transparent
+transfers at all; only the mining reward and the fee are public. That removes the weak point Zcash has
+had for years, where most coins sat in public addresses and moving coins in and out of the shielded
+pool could link them. Like Zcash, its proofs are built on elliptic curves.</p>
+<p><strong>Tornado Cash</strong> on Ethereum is our closest relative in structure: fixed denominations, a
+hash tree of commitments, nullifiers. But it only lets you deposit and withdraw. Our notes move from
+person to person inside the pool, as cash does, and come in through banks rather than from anyone.
+Tornado Cash was sanctioned by the US Treasury in 2022, a sanction lifted in 2025, which shows how much
+the rules around a pool matter.</p>
+<p><strong>GNU Taler</strong>, which descends from David Chaum's ecash of the 1980s, protects the payer
+and deliberately leaves the merchant's income visible, so that it can be taxed. It runs through a
+regulated exchange. Ours has no exchange that signs notes: a proof replaces the signature.</p>
+<p>So where do we stand? On the strength of the crowd, a mature kind of our notes should hide a payment
+far better than Monero's 16 and roughly as Tornado Cash did, while ZKas hides more because amounts
+are hidden too. Where we are ahead is time: our privacy rests on hashes, so a quantum computer
+decades from now should not be able to unpick today's payments.</p>
+
+<h2>Where our privacy is weak, said plainly</h2>
+<ul>
+<li><strong>A young tree hides little.</strong> With 30 notes of a kind, you hide among 30. The wallet
+warns when a kind has fewer than 50.</li>
+<li><strong>Timing.</strong> Buy a note and redeem it a minute later, and the two are easy to match.</li>
+<li><strong>Odd amounts.</strong> There is no change. Paying 0.37 primes takes ten notes. A block has room for
+one payment (its second slot is kept for redemptions), so the ten spread over ten blocks in a row,
+which can link them.</li>
+<li><strong>The edges are public.</strong> The bank knows who bought, and a redemption names who was
+paid. Privacy lives between those two points.</li>
+<li><strong>Your wallet must not ask.</strong> A wallet that asks a server for the path of its own leaf
+gives the note away. Ours downloads every leaf of a kind and finds its own.</li>
+<li><strong>It is slow and bulky.</strong> A proof is about 120 to 150 KB, against a few KB for a ZKas
+or Monero payment. A PC makes one in a fraction of a second; a validator checks it in about 30 ms.</li>
+</ul>
+
+<h2>What comes next</h2>
+<p>Cash is built and runs on testnet 8, where the whole path was drilled again: notes bought, paid,
+refreshed and redeemed. On the main network it will open one series at a time, with small limits, and
+only after outside reviews of the proofs. One outside review has already checked the tests, the votes and
+the accounting; the proofs and the privacy are next. The details, with the reasons for each choice, are on the
+<a href="../cash-fx.html">Cash &amp; FX page</a> and in the
+<a href="https://github.com/midlincoln/primechain-next/blob/main/docs/monetary-layer.md">design notes</a>.</p>
+<p><em>PrimeChain Next is in testnet. Testnet coins have no value. The code is open:
+<a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>.</em></p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

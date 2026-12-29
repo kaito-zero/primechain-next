@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cash and FX · PrimeChain Labs</title>
-<meta name="description" content="Digital cash notes with blind signatures, issued in small capped tranches, and bank FX desks that trade primes against bitcoin and USDT on Tron.">
+<meta name="description" content="Private digital cash notes on hash-based STARK proofs, fully backed and capped, and bank FX desks that trade primes against bitcoin and USDT on Tron.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -27,7 +27,7 @@
 </div></header>
 <main>
 <h1>Cash and FX</h1>
-<p class="lead">Two ways money moves at the edges of PrimeChain Next: private digital cash notes that pass from hand to hand, and foreign-exchange desks at banks that trade primes against bitcoin and USDT. Both run on testnet 6. On the main network, cash opens only after outside reviews of its proofs.</p>
+<p class="lead">Two ways money moves at the edges of PrimeChain Next: private digital cash notes that pass from hand to hand, and foreign-exchange desks at banks that trade primes against bitcoin and USDT. Both run on testnet 8. On the main network, cash opens only after outside reviews of its proofs.</p>
 
 <div class="new"><h3>What is new</h3>
 <p>Private cash on hash-based STARK proofs, so it is post-quantum like the rest of the chain, and no signing key exists that could be stolen or broken. Every note is fully backed by coins in a public vault, anyone can redeem a note on chain, and two independent verifiers must both accept every spend. If something goes wrong, cash can be frozen, and a kind can be closed, with its holders paid out from its own vault.</p>
@@ -41,6 +41,7 @@
 <p>A cash note is worth a fixed amount and lives in a wallet, like a banknote in a pocket. It can be paid online, or handed over offline as a short text or QR code. Nobody on the chain sees who paid whom: the chain only learns that some note was used, never which one, so it cannot be spent twice.</p>
 
 <p>Do not confuse cash notes with the <em>promissory notes</em> on the <a href="banks.html">Banks</a> page. Those are loans, recorded on chain by name. Cash notes are bearer notes.</p>
+<p><strong>How private, and how safe?</strong> A payment hides among every note of its kind ever made; the bank that sold a note and the address a note is redeemed to are public, and a young kind with few notes hides little. Cash is no safer than the wallet against a thief with your key, since notes come from the same key, and its proofs are newer cryptography, which is why it has limits. The blog post <a href="frontier/2026-12-private-cash.html">Cash on a chain of primes: how private, how safe?</a> explains both, and compares it with Monero, ZKas, Tornado Cash and GNU Taler.</p>
 
 <h3>How a note works <span class="tag built">built</span></h3>
 <p>A note is a secret in the wallet, derived from the wallet's key, so the 24 backup words also bring back the notes. The chain stores only a <strong>commitment</strong> to it, as a leaf of a hash tree; there is one tree per <strong>kind</strong> (one series and one denomination).</p>
@@ -52,7 +53,7 @@
 <li><strong>Fully backed.</strong> Every note is backed 100% by coins in an on-chain vault, one keyless vault per kind.</li>
 <li><strong>Banks buy, anyone redeems.</strong> Only banks buy notes into the vault, at par. Anyone can turn a note back into coins on chain, at par. Nobody can block a redemption.</li>
 <li><strong>Stamps pay the fee.</strong> Each spend also uses up a small <em>stamp</em> note, whose value goes to the Fed fund. So the fee names no account, and spending cash needs no address at all.</li>
-<li><strong>Denominations.</strong> Set by the vote that opens a series. Testnet 7 has 0.001, 0.01, 0.1 and 1 P, and stamps. There is no change: a payment uses whole notes.</li>
+<li><strong>Denominations.</strong> Set by the vote that opens a series. Testnet 8 has 0.001, 0.01, 0.1 and 1 P, and stamps. There is no change: a payment uses whole notes.</li>
 <li><strong>Limits.</strong> All cash together, and each kind on its own, have voted limits. A block takes at most two spends, and redemptions of one kind have a speed limit. If the proofs could ever be forged, these limits bound the loss.</li>
 <li><strong>Notes never expire.</strong></li>
 </ul>
@@ -62,7 +63,7 @@
 
 <h3>If something goes wrong: freeze, close, claim <span class="tag built">built</span></h3>
 <p>Cash can be <strong>frozen</strong>. If a kind ever has more notes spent than were made, that proves a forgery, and since all kinds rest on the same proofs, every kind freezes in that block, with no vote. Validators can also freeze one kind by vote, on suspicion. Frozen notes cannot be spent or redeemed. A second vote can then <strong>close</strong> the kind for good. Its holders claim by revealing their note to the chain (no proof is needed): first a sealed claim, then the opening, so nobody can copy a claim on its way. After the claim window, the vault is shared out pro rata, at most at par; late claims are paid at the same rate, and what is left goes to the Fed fund. Forged and honest notes look the same, so holders of that kind share its loss. No other kind's vault is touched.</p>
-<p>On testnet 6 the whole path was drilled: notes bought, paid, refreshed and redeemed, and then one kind frozen, closed and claimed.</p>
+<p>On testnet 6 the whole path was drilled: notes bought, paid, refreshed and redeemed, and then one kind frozen, closed and claimed. Buying, paying, refreshing and redeeming were drilled again on testnet 8.</p>
 
 <h3>How sure we are, said openly <span class="tag built">built</span></h3>
 <p>By Plonky3's own estimate, the proof settings give about 104 bits of security if a standard conjecture about these proofs holds, and 65 bits proven without it. A flaw in a proof system would not show inside a private pool, which is why the limits above exist. Every byte of a real proof has been damaged in turn, and both verifiers refused every copy. One outside review has checked the tests, the votes and the accounting. Before cash holds real value we want reviewers to check the proofs and the privacy themselves; the <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/cash-review-brief.md">review brief</a> says what we would like found.</p>
