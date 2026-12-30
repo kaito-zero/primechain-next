@@ -1,6 +1,7 @@
 # Ring awards in the wallet (design sketch, 2026-12-30)
 
-Status: **sketch, for the founder's review.** No code until it is agreed.
+Status: **agreed in outline** (2026-12-30): option A, the full list, ring primes in `balance` by default, and
+the generators shown (section 3a). To measure before building (section 5).
 
 ## 1. The gap
 
@@ -33,9 +34,12 @@ public answer then walks Holdings and this list together, in asset order, with t
   after a crash).
 - Cost (to be measured before building; memory audit rule): one entry per (address, ring prime)
   with an award. Each split row pays its miner, the ring's founder, the Fed fund and the holders
-  of q (usually one or two), so about 4 to 5 entries per ring prime. On testnet 9 today (about
-  16,000 rows, 48,000 ring primes): about 230,000 entries. LMDB keeps them **on disk**; at roughly
-  80 bytes each that is about 20 MB of disk per ring per 16,000 rows, little of it in memory.
+  of q (usually one or two), so about 4 to 5 entries per ring prime. On testnet 9 at height about
+  24,700 (24,660 rows of ring 1, a third of them split, so 24,655 ring primes): about 110,000
+  entries. LMDB keeps them **on disk**; at roughly 80 bytes each that is about 9 MB, little of it in
+  memory. Growth: about 0.36 MB per 1,000 rows per ring, so a ring mined at today's pace for a year
+  (about 10 million rows) would need about 4 GB. Fine for testnets; before a public network, the
+  smaller form or keeping only awards above a size are the ways to cut it.
 - A smaller form, if the measurement asks for it: leave out the founder and the Fed fund (they are
   paid on every row of a ring, so their awards can be walked from the rows without a list), and
   keep only miners and holders below. About half the entries.
@@ -59,9 +63,38 @@ Rejected as the answer, kept as what the explorer already does.
 - Spending ring primes works already (a transfer checks owned() >= amount); only the listing was
   missing.
 
+## 3a. Generators
+
+A ring prime is named by (ring, q, index), but what it *is* is an ideal of the ring, and for a split
+q the row records its generator: an element of norm ±q, written in the ring's basis. In ring 1
+(basis 1, w, t) the three primes above q = 100,057 are −35 − 27w + 42t, −20 + 42w − 15t and
+7 − 15w − 27t. The founder wants the wallet to show them.
+
+- **Where they are.** The ring block that mined q holds the row with its recorded generators (for a
+  cubic split row, two of the three; the third is q divided by their product, `cubicRowPrimes`).
+  Nothing in the state store points from (ring, q) to that block today.
+- **A rows table, local like the awards list.** When a validator applies a row it writes
+  (ring, q) -> (shape, recorded generators) into a local table, outside the state root. About 21,000
+  rows on testnet 9 at roughly 60 bytes: about 1.3 MB of disk. The awards list and this table are
+  built in the same pass and rebuilt together.
+- **A public request, RING_ROW.** Up to 64 values of q for one ring in, each row's shape and every
+  ring prime's generator out (the omitted one derived). One table read per q, so it is cheap to
+  answer; frames and rate limits as for every public request. A new request type, not a change to
+  ACCOUNT, so older wallets keep working.
+- **In the wallet.** `balance` stays a summary (one line per ring). `holdings --ring 1` lists the
+  ring primes with their generators, asking RING_ROW in batches of 64:
+
+      ring 1  q 100057  #0   -35 - 27w + 42t   0.033250 P  (upstream)
+      ring 1  q 100057  #1   -20 + 42w - 15t   0.033250 P
+      ring 1  q 100183  #0    -6 + 42w - 31t   0.033250 P  (upstream)
+
+  The cause (miner, upstream, founder, Fed fund) comes from the awards list, which knows why each
+  entry was written.
+
 ## 4. Rollout
 
-1. Build A and the wallet change, with tests: an address with awards it never moved is listed;
+1. Build A, the rows table, RING_ROW and the wallet change, with tests: an address with awards it never moved is listed;
+   RING_ROW's generators have norm ±q and equal the row's;
    paging across Holdings and awards in asset order loses and repeats nothing; the list after a
    rebuild equals the list built block by block.
 2. Replay testnet 9 from genesis with the new build (the rule before any rollout that keeps the
@@ -69,9 +102,9 @@ Rejected as the answer, kept as what the explorer already does.
 3. Roll out one validator at a time (never two down), then the val2 follower, then a new package
    for the HP.
 
-## 5. Open questions
+## 5. Decided, and still to measure
 
-1. Measure first, then choose between the full list and the smaller form (section 2). Suggested: the
-   full list, unless it costs more than 50 MB of disk on testnet 9.
-2. Should `balance` show ring primes by default, or only with a flag? Suggested: by default, as
-   one line per ring.
+1. **The full list**, unless it costs more than 50 MB of disk on testnet 9 (then the smaller form).
+   Measured before building, with the rows table, on a copy of the val2 follower's data.
+2. **Ring primes in `balance` by default**, one line per ring (the founder's yes, 2026-12-30).
+3. **Generators shown** in `holdings` (the founder, 2026-12-30), through RING_ROW and the rows table.
