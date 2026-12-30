@@ -90,6 +90,8 @@ enum class Type : std::uint8_t {
     // Cash step 3: the cash state for wallets, on the public port.
     CashRequest = 72,
     CashPage = 73,
+    // The explorer dashboard: the chain's money in one answer (local query, query.hpp SupplyRequest).
+    SupplyRequest = 74,
     // The bank protocol, phase 1 (bank_protocol.hpp; reference-bank.md): a bank's own service, side kBankService
     // only. Not wire::Message alternatives: bank_protocol.hpp encodes and decodes their bodies.
     BankHelloRequest = 80,
@@ -106,7 +108,10 @@ enum class Type : std::uint8_t {
 };
 constexpr std::uint8_t kFirstQueryType = 53, kLastQueryType = 67;
 constexpr std::uint8_t kPuzzlesQueryType = 69;  // a local query type outside 53-67
-inline bool isLocalQueryType(std::uint8_t t) { return (t >= kFirstQueryType && t <= kLastQueryType) || t == kPuzzlesQueryType; }
+constexpr std::uint8_t kSupplyQueryType = 74;   // the explorer dashboard's supply (docs/explorer-dashboard.md)
+inline bool isLocalQueryType(std::uint8_t t) {
+    return (t >= kFirstQueryType && t <= kLastQueryType) || t == kPuzzlesQueryType || t == kSupplyQueryType;
+}
 constexpr std::uint8_t kFirstBankType = 80, kLastBankType = 90;
 
 // Where a type is accepted (rule 7), as a bit set. A frame of a type not allowed on the side it

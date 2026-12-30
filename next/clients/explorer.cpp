@@ -45,6 +45,7 @@ int usage() {
                  "  address A                  balances, first and last activity, totals, rewards\n"
                  "  validators                 the active set, payout addresses, epoch, open proposals\n"
                  "  pool                       the fee pool per asset, the last and next distribution\n"
+                 "  supply                     the chain's money: issued, Fed fund, fee pool, cash, rings by row type\n"
                  "  miners [--since DATE] [--blocks N (1000)]   top providers by ranges and primes, with rewards\n"
                  "  export --from H --to H     JSON lines, one block per line\n"
                  "  checkpoint FILE...         observers' signed checkpoints (checkpoints.log): signatures, and\n"
@@ -725,6 +726,86 @@ int pool() {
     return 0;
 }
 
+// The chain's money (docs/explorer-dashboard.md): credits by kind, cause and ring, the Fed fund, the
+// fee pool, rings with rows by shape, and cash kinds.
+int supply() {
+    int rc = 0;
+    const auto a = askFor<query::SupplyAnswer>(query::SupplyRequest{}, rc);
+    if (!a) return rc;
+    static const char* shape_names[] = {"", "inert", "split", "ramified", "split3", "partial3", "ramified21", "ramified3"};
+    // New primes: on the main chain block rewards and the Fed tax; in each ring its awards (one unit of
+    // account with the main chain, rings design R11). Everything else moves primes that exist already.
+    Amount issued, rewards, fed_tax, rings_issued, fed_rings;
+    std::map<std::uint64_t, Amount> ring_issued;
+    for (const auto& l : a->lines) {
+        const bool range_or_prime = l.kind == query::EventKind::RangeReward || l.kind == query::EventKind::PrimeReward;
+        if (l.ring == 0 && range_or_prime) rewards = *rewards.add(l.total);
+        if (l.ring == 0 && l.kind == query::EventKind::FedTax) fed_tax = *fed_tax.add(l.total);
+        if (l.ring != 0 && l.kind == query::EventKind::RingAward) ring_issued[l.ring] = *ring_issued[l.ring].add(l.total);
+    }
+    issued = *rewards.add(fed_tax);
+    for (const auto& [ring, amount] : ring_issued) rings_issued = *rings_issued.add(amount);
+    for (const auto& r : a->rings) fed_rings = *fed_rings.add(r.fed_held);
+    const Amount total = *issued.add(rings_issued);
+    Amount cash_out;
+    for (const auto& c : a->cash) cash_out = *cash_out.add(c.outstanding);
+    if (json()) {
+        std::cout << "{\"height\":" << a->height << ",\"issued\":" << js(total) << ",\"rings_issued\":" << js(rings_issued)
+                  << ",\"fed_fund_rings\":" << js(fed_rings) << ",\"main\":{\"issued\":" << js(issued) << ",\"block_rewards\":" << js(rewards)
+                  << ",\"fed_tax\":" << js(fed_tax) << ",\"fed_fund\":" << js(a->fed_fund) << ",\"fee_pool\":" << js(a->fee_pool)
+                  << ",\"cash_outstanding\":" << js(cash_out) << "},\"lines\":[";
+        for (std::size_t i = 0; i < a->lines.size(); ++i) {
+            const auto& l = a->lines[i];
+            std::cout << (i ? "," : "") << "{\"kind\":" << js(std::string(query::eventKindName(l.kind))) << ",\"cause\":"
+                      << js(std::string(moneyCauseName(l.cause))) << ",\"ring\":" << l.ring << ",\"total\":" << js(l.total)
+                      << ",\"count\":" << l.count << "}";
+        }
+        std::cout << "],\"rings\":[";
+        for (std::size_t i = 0; i < a->rings.size(); ++i) {
+            const auto& r = a->rings[i];
+            std::cout << (i ? "," : "") << "{\"number\":" << r.number << ",\"degree\":" << r.degree << ",\"d\":\"" << r.d.get_str()
+                      << "\",\"frontier\":\"" << r.frontier.get_str() << "\",\"issued\":" << js(ring_issued[r.number]) << ",\"fed_held\":" << js(r.fed_held) << ",\"rows\":{";
+            bool first = true;
+            for (std::size_t k = 1; k < r.shapes.size() && k < 8; ++k)
+                if (r.shapes[k]) {
+                    std::cout << (first ? "" : ",") << "\"" << shape_names[k] << "\":" << r.shapes[k];
+                    first = false;
+                }
+            std::cout << "}}";
+        }
+        std::cout << "],\"cash\":[";
+        for (std::size_t i = 0; i < a->cash.size(); ++i) {
+            const auto& c = a->cash[i];
+            std::cout << (i ? "," : "") << "{\"series\":" << c.series << ",\"denomination\":" << c.denomination
+                      << ",\"stamp\":" << (c.stamp ? "true" : "false") << ",\"outstanding\":" << js(c.outstanding)
+                      << ",\"spent\":" << c.spent << ",\"frozen\":" << (c.frozen ? "true" : "false")
+                      << ",\"closed\":" << (c.closed ? "true" : "false") << "}";
+        }
+        std::cout << "]}\n";
+        return 0;
+    }
+    std::cout << "height        " << a->height << "\n"
+              << "issued        " << primeText(total) << " P (main chain " << primeText(issued) << ": block rewards " << primeText(rewards)
+              << ", Fed tax " << primeText(fed_tax) << "; rings " << primeText(rings_issued) << ")\n"
+              << "fed fund      " << primeText(*a->fed_fund.add(fed_rings)) << " P (main chain " << primeText(a->fed_fund) << ", ring primes "
+              << primeText(fed_rings) << ")\n"
+              << "fee pool      " << primeText(a->fee_pool) << " P\n"
+              << "cash          " << primeText(cash_out) << " P outstanding in " << a->cash.size() << " kind(s)\n";
+    for (const auto& r : a->rings) {
+        std::cout << "ring " << r.number << " (" << (r.degree == 3 ? "cubic" : "quadratic") << ", D = " << r.d.get_str() << ") up to "
+                  << r.frontier.get_str() << ", issued " << primeText(ring_issued[r.number]) << " (Fed fund holds "
+                  << primeText(r.fed_held) << "):";
+        for (std::size_t k = 1; k < r.shapes.size() && k < 8; ++k)
+            if (r.shapes[k]) std::cout << " " << shape_names[k] << " " << r.shapes[k];
+        std::cout << "\n";
+    }
+    std::cout << "credits by kind and cause (ring 0 = main chain):\n";
+    for (const auto& l : a->lines)
+        std::cout << "  " << query::eventKindName(l.kind) << (l.cause == MoneyCause::None ? "" : std::string("/") + moneyCauseName(l.cause))
+                  << " ring " << l.ring << ": " << primeText(l.total) << " (" << l.count << ")\n";
+    return 0;
+}
+
 int miners() {
     std::uint64_t n = 1000;
     if (!opt("blocks").empty() && !wholeNumber(opt("blocks"), n)) return usage();
@@ -958,6 +1039,7 @@ int main(int argc, char** argv) {
         if (command == "address") return address();
         if (command == "validators") return validators();
         if (command == "pool") return pool();
+        if (command == "supply") return supply();
         if (command == "miners") return miners();
         if (command == "export") return exportBlocks();
         if (command == "checkpoint") return checkpoints();

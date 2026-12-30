@@ -342,6 +342,8 @@ public:
     bool submitCash(const CashTx& tx, const Bytes& proof, std::string& error);
     const std::map<std::uint32_t, CashRole>& cashSeries() const { return cash_series_; }
     const std::map<CashKindId, CashKindState>& cashKinds() const { return cash_kinds_; }
+    // Value held in a kind's vault for notes not yet redeemed (read only, for explorers).
+    std::optional<Amount> cashOutstandingOf(const CashKindId& id) const { return cashOutstanding(&id); }
     bool cashNullifierSpent(const cash::Digest& nullifier) const;
     struct CashClaimRecord {                                 // the claim that holds a note now
         std::uint64_t sealed{0}, order{0};                    // its seal's block, and its place among all seals

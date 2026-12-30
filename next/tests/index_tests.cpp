@@ -35,6 +35,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <tuple>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -380,8 +381,12 @@ void codecTest() {
                 "the query socket accepts it from its header");
     }
     require(seen.size() == 12, "every request type has a sample");
-    // Test 5 (codec): every query type (53-64) is refused from its header on every other side.
-    for (std::uint8_t t = wire::kFirstQueryType; t <= wire::kLastQueryType; ++t) {
+    // Test 5 (codec): every query type (53-67, 69 and 74) is refused from its header on every other side.
+    std::vector<std::uint8_t> local_types;
+    for (std::uint8_t t = wire::kFirstQueryType; t <= wire::kLastQueryType; ++t) local_types.push_back(t);
+    local_types.push_back(wire::kPuzzlesQueryType);
+    local_types.push_back(wire::kSupplyQueryType);
+    for (const std::uint8_t t : local_types) {
         const wire::TypeInfo* info = wire::typeInfo(t);
         require(info && info->sides == wire::kLocalQuery, "type " + std::to_string(t) + " is local only");
         Bytes frame;
@@ -444,8 +449,18 @@ void codecTest() {
     query::ItemAnswer refused_item = applied;
     refused_item.refused = true;
     refused_item.reason = "capital below parameter 83";
+    query::SupplyAnswer supply;  // the explorer dashboard's answer, every field filled
+    supply.height = 4242;
+    supply.lines = {{query::EventKind::PrimeReward, MoneyCause::None, 0, Amount::fromRaw(123456789), 7},
+                    {query::EventKind::Received, MoneyCause::ValidatorPay, 0, Amount::fromRaw(500000), 2},
+                    {query::EventKind::RingAward, MoneyCause::None, 3, Amount::fromRaw(4750), 9}};
+    supply.fed_fund = Amount::fromRaw(45000000);
+    supply.fee_pool = Amount::fromRaw(12);
+    supply.rings = {{1, 3, Integer(49), Integer(1013), {0, 40, 0, 0, 13, 39, 0, 1}, Amount::fromRaw(77)}, {2, 2, Integer(-23), Integer(0), {}, Amount{}}};
+    supply.cash = {{1, 1000, false, Amount::fromRaw(200000), 6, false, false}, {2, 10, true, Amount{}, 4, true, true}};
     std::vector<query::Answer> answers = {query::Answer(pratt), query::Answer(query::LatestAnswer{}), query::Answer(query::StatusAnswer{}),
-                                          query::Answer(notes), query::Answer(banks), query::Answer(applied), query::Answer(refused_item)};
+                                          query::Answer(notes), query::Answer(banks), query::Answer(applied), query::Answer(refused_item),
+                                          query::Answer(supply), query::Answer(query::SupplyAnswer{})};
     for (const auto& a : answers) {
         query::Answer back;
         std::string error;
@@ -589,6 +604,41 @@ void rebuildTest(std::uint64_t blocks) {
     require(validators.validators.size() == 2 && validators.set_digest == w.engine->validatorSetDigest(), "the validators");
     const auto status = ask<query::StatusAnswer>(w, query::StatusRequest{}, "status");
     require(status.index_height == tip && status.index_bytes == w.index.bytes() && status.stopped.empty(), "the status");
+    // The supply (explorer dashboard): the credits equal every positive event of every height, summed; the
+    // miners' block rewards equal their own rewards answers; the Fed fund is the ledger's.
+    {
+        const auto sup = ask<query::SupplyAnswer>(w, query::SupplyRequest{}, "supply");
+        require(sup.height == tip, "the supply is at the tip");
+        std::map<std::tuple<int, int, std::uint64_t>, std::pair<Amount, std::uint64_t>> want;
+        for (std::uint64_t h = 1; h <= tip; ++h) {
+            std::vector<query::Event> events;
+            std::string why;
+            require(w.index.eventsAt(h, events, why), "events at a height: " + why);
+            for (const auto& e : events) {
+                if (e.negative || e.amount == Amount{}) continue;
+                auto& x = want[{static_cast<int>(e.kind), static_cast<int>(e.cause), e.asset.ring}];
+                x.first = *x.first.add(e.amount);
+                ++x.second;
+            }
+        }
+        require(sup.lines.size() == want.size(), "one supply line per kind, cause and ring");
+        for (const auto& l : sup.lines) {
+            const auto it = want.find({static_cast<int>(l.kind), static_cast<int>(l.cause), l.ring});
+            require(it != want.end() && it->second.first == l.total && it->second.second == l.count,
+                    std::string("supply line ") + query::eventKindName(l.kind) + ": the sum of its events");
+        }
+        Amount by_miners, in_supply;
+        for (const auto& m : w.miners) {
+            const auto r = ask<query::RewardsAnswer>(w, query::RewardsRequest{m.address, 0, 0}, "rewards of a miner");
+            for (const auto& t : r.totals)
+                if (t.kind == query::EventKind::RangeReward || t.kind == query::EventKind::PrimeReward) by_miners = *by_miners.add(t.total);
+        }
+        for (const auto& l : sup.lines)
+            if (l.ring == 0 && (l.kind == query::EventKind::RangeReward || l.kind == query::EventKind::PrimeReward))
+                in_supply = *in_supply.add(l.total);
+        require(in_supply != Amount{} && in_supply == by_miners, "block rewards in the supply = the miners' rewards");
+        require(sup.fed_fund == w.engine->mainBalance(fedFundAddress()), "the Fed fund is the ledger's");
+    }
     require(refused(w, query::LatestRequest{1001}) && refused(w, query::HistoryRequest{who, std::nullopt, 0, 0, 1001}),
             "a page above 1,000 is refused");
     auto secs = [](auto a, auto b) { return std::chrono::duration<double>(b - a).count(); };

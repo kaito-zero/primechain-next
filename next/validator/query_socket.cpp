@@ -369,6 +369,62 @@ bool answerPool(const QueryEnv& env, const query::PoolRequest&, Answer& out, std
     return true;
 }
 
+// The explorer dashboard (docs/explorer-dashboard.md). Rows by shape are read from the ledger, one per
+// main-chain prime up to each ring's frontier: a cost that grows with the rings' rows (fine at testnet
+// sizes; a running count kept by the index is the next step when rings grow large).
+std::uint8_t rowShape(const Row& r) {
+    std::vector<std::uint32_t> es;
+    for (const auto& p : r.primes) es.push_back(p.e);
+    static const std::vector<std::vector<std::uint32_t>> shapes = {{}, {}, {1, 1}, {2}, {1, 1, 1}, {1}, {2, 1}, {3}};
+    for (std::uint8_t k = 1; k < shapes.size(); ++k)
+        if (shapes[k] == es) return k;
+    return 0;
+}
+
+bool answerSupply(const QueryEnv& env, const query::SupplyRequest&, Answer& out, std::string&) {
+    const Engine& engine = *env.engine;
+    query::SupplyAnswer a;
+    a.height = engine.height();
+    for (const auto& [key, sum] : env.index->credits())
+        a.lines.push_back(query::SupplyLine{static_cast<query::EventKind>(key.kind), static_cast<MoneyCause>(key.cause), key.ring,
+                                            sum.total, sum.count});
+    a.fed_fund = engine.mainBalance(fedFundAddress());
+    for (const auto& x : engine.assets().openPools())
+        if (x.ring == 0)
+            if (const auto sum = a.fee_pool.add(engine.assets().pool(x))) a.fee_pool = *sum;
+    for (const auto& [number, r] : engine.rings().rings()) {
+        query::SupplyRing x;
+        x.number = number;
+        x.degree = r.cubic ? 3 : 2;
+        x.d = r.d;
+        x.frontier = r.frontier;
+        x.shapes.assign(8, 0);
+        // The Fed fund's ring primes: owned() works out ring awards from the rows (they are not in the
+        // address's list of held primes), so every ring prime of every row is asked.
+        const Address fed = fedFundAddress();
+        for (Integer q = 2; q <= r.frontier; mpz_nextprime(q.get_mpz_t(), q.get_mpz_t()))
+            if (const auto row = engine.assets().row(number, q)) {
+                ++x.shapes[rowShape(*row)];
+                for (std::uint32_t i = 0; i < x.degree; ++i)
+                    if (const auto sum = x.fed_held.add(engine.assets().owned(AssetId{number, q, i}, fed))) x.fed_held = *sum;
+            }
+        a.rings.push_back(std::move(x));
+    }
+    for (const auto& [id, k] : engine.cashKinds()) {
+        query::SupplyCash x;
+        x.series = id.first;
+        x.denomination = id.second;
+        x.stamp = k.role == CashRole::Stamp;
+        x.outstanding = engine.cashOutstandingOf(id).value_or(Amount{});
+        x.spent = k.spent;
+        x.frozen = k.frozen;
+        x.closed = k.closing.has_value();
+        a.cash.push_back(x);
+    }
+    out = std::move(a);
+    return true;
+}
+
 bool belowFrontier(const QueryEnv& env, const Integer& n, std::string& reason) {
     Integer frontier;
     if (!indexedFrontier(*env.index, frontier, reason)) return false;
@@ -688,6 +744,7 @@ bool answerQuery(const QueryEnv& env, const query::Request& request, Answer& out
     if (const auto* q = std::get_if<query::PrattRequest>(&request)) return answerPratt(env, heights, *q, out, reason);
     if (const auto* q = std::get_if<query::ValidatorsRequest>(&request)) return answerValidators(env, *q, out, reason);
     if (const auto* q = std::get_if<query::NotesRequest>(&request)) return answerNotes(env, *q, out, reason);
+    if (const auto* q = std::get_if<query::SupplyRequest>(&request)) return answerSupply(env, *q, out, reason);
     if (const auto* q = std::get_if<query::BanksRequest>(&request)) return answerBanks(env, *q, out, reason);
     if (const auto* q = std::get_if<query::RingsRequest>(&request)) return answerRings(env, *q, out, reason);
     if (const auto* q = std::get_if<query::PuzzlesRequest>(&request)) return answerPuzzles(env, *q, out, reason);

@@ -366,6 +366,7 @@ void Index::close() {
     by_address_.clear();
     range_offsets_.clear();
     event_count_ = 0;
+    credits_.clear();
 }
 
 bool Index::open(const std::string& dir, std::string& error, bool repair) {
@@ -489,6 +490,7 @@ bool Index::open(const std::string& dir, std::string& error, bool repair) {
             }
             by_address_[e.address].push_back(offset);
             ++event_count_;
+            addCredit(e);
             return true;
         }))
         return false;
@@ -654,6 +656,7 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
     for (std::size_t i = 0; i < tx_entries.size(); ++i) items_.emplace(prefix64(tx_entries[i].hash), item_offsets[i]);
     for (std::size_t i = 0; i < events.size(); ++i) by_address_[events[i].address].push_back(event_offsets[i]);
     event_count_ += events.size();
+    for (const auto& e : events) addCredit(e);
     range_offsets_.insert(range_offsets_.end(), range_offsets.begin(), range_offsets.end());
     if (time != 0) {
         std::uint8_t record[kTimeRecord];
@@ -663,6 +666,15 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
         pwriteAll(times_fd_, record, kTimeRecord, kFileHeader + (h - 1) * kTimeRecord, ignored);
     }
     return true;
+}
+
+void Index::addCredit(const query::Event& e) {
+    if (e.negative || e.amount == Amount{}) return;
+    CreditSum& c = credits_[CreditKey{static_cast<std::uint8_t>(e.kind), static_cast<std::uint8_t>(e.cause), e.asset.ring}];
+    // Amounts are 128-bit micro-units: a sum of the chain's credits cannot reach the limit; saturate if it did.
+    const std::optional<Amount> sum = c.total.add(e.amount);
+    if (sum) c.total = *sum;
+    ++c.count;
 }
 
 bool Index::truncate(std::uint64_t height, std::string& error) {

@@ -766,7 +766,7 @@ void unitTest() {
         const bool local = isLocalQueryType(static_cast<std::uint8_t>(t.type));
         require(local == ((t.sides & kLocalQuery) != 0) && (!local || t.sides == kLocalQuery), std::string("local only: ") + t.name);
     }
-    require(typeTable().size() == std::variant_size_v<Message> + static_cast<std::size_t>(kLastQueryType - kFirstQueryType + 1) + 1 +
+    require(typeTable().size() == std::variant_size_v<Message> + static_cast<std::size_t>(kLastQueryType - kFirstQueryType + 1) + 2 +  // + PUZZLES (69) and SUPPLY (74)
                                       static_cast<std::size_t>(kLastBankType - kFirstBankType + 1),
             "one table entry per message type (and per query-socket and bank-protocol type)");
     // Rule 7: consensus messages only on validator links; submissions on the public port.

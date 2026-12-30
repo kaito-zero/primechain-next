@@ -32,6 +32,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <poll.h>
@@ -102,6 +103,18 @@ public:
     std::uint64_t bytes() const;        // the four derived files
     std::uint64_t memoryBytes() const;  // the offsets kept in memory (an estimate)
     std::uint64_t eventCount() const { return event_count_; }
+    // Every credit (a positive event) summed by kind, cause and ring (0: the main chain), from genesis to
+    // height(): kept in memory, rebuilt from events.ix on open (so a truncate, which reopens, follows).
+    struct CreditKey {
+        std::uint8_t kind{0}, cause{0};
+        std::uint64_t ring{0};
+        auto operator<=>(const CreditKey&) const = default;
+    };
+    struct CreditSum {
+        Amount total;
+        std::uint64_t count{0};
+    };
+    const std::map<CreditKey, CreditSum>& credits() const { return credits_; }
 
 private:
     bool readEntry(std::uint64_t offset, BlockEntry& out, std::uint64_t& next, std::string& error) const;
@@ -119,6 +132,8 @@ private:
     std::unordered_map<Address, std::vector<std::uint64_t>> by_address_;  // events.ix offsets per address
     std::vector<std::uint64_t> range_offsets_;  // ranges.ix offsets, in order of start
     std::uint64_t event_count_{0};
+    std::map<CreditKey, CreditSum> credits_;
+    void addCredit(const query::Event& e);
 };
 
 // Cuts `index` back to what `source`'s store holds: to source.height(), then to the highest height whose

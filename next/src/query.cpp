@@ -140,6 +140,7 @@ struct RequestWriter {
     }
     void operator()(const RingsRequest& q) const { w.varint(q.after); }
     void operator()(const PuzzlesRequest& q) const { w.hash(q.after); }
+    void operator()(const SupplyRequest&) const {}
 };
 
 // ---------------------------------------------------------------- answers
@@ -288,6 +289,40 @@ struct AnswerWriter {
             w.amount(x.vault);
         }
         w.u8(a.more ? 1 : 0);
+    }
+    void operator()(const SupplyAnswer& a) const {
+        w.varint(a.height);
+        w.varint(a.lines.size());
+        for (const auto& x : a.lines) {
+            w.u8(static_cast<std::uint8_t>(x.kind));
+            w.u8(static_cast<std::uint8_t>(x.cause));
+            w.varint(x.ring);
+            w.amount(x.total);
+            w.varint(x.count);
+        }
+        w.amount(a.fed_fund);
+        w.amount(a.fee_pool);
+        w.varint(a.rings.size());
+        for (const auto& x : a.rings) {
+            w.varint(x.number);
+            w.varint(x.degree);
+            w.u8(x.d < 0 ? 1 : 0);
+            w.integer(x.d < 0 ? Integer(-x.d) : x.d);
+            w.integer(x.frontier);
+            w.varint(x.shapes.size());
+            for (const std::uint64_t n : x.shapes) w.varint(n);
+            w.amount(x.fed_held);
+        }
+        w.varint(a.cash.size());
+        for (const auto& x : a.cash) {
+            w.varint(x.series);
+            w.varint(x.denomination);
+            w.u8(x.stamp ? 1 : 0);
+            w.amount(x.outstanding);
+            w.varint(x.spent);
+            w.u8(x.frozen ? 1 : 0);
+            w.u8(x.closed ? 1 : 0);
+        }
     }
     void operator()(const BanksAnswer& a) const {
         w.varint(a.height);
@@ -664,6 +699,52 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         out = std::move(a);
         return true;
     }
+    case 14: {
+        SupplyAnswer a;
+        std::uint64_t n = 0;
+        if (!r.varint(a.height) || !readCount(r, n) || n > kMaxPage) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            SupplyLine x;
+            std::uint8_t cause = 0;
+            if (!readKind(r, x.kind) || !r.u8(cause) || !isMoneyCause(cause) || !r.varint(x.ring) || !r.amount(x.total) ||
+                !r.varint(x.count))
+                return false;
+            x.cause = static_cast<MoneyCause>(cause);
+            a.lines.push_back(x);
+        }
+        if (!r.amount(a.fed_fund) || !r.amount(a.fee_pool) || !readCount(r, n) || n > kMaxPage) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            SupplyRing x;
+            std::uint64_t degree = 0, shapes = 0;
+            std::uint8_t negative = 0;
+            if (!r.varint(x.number) || !r.varint(degree) || degree < 2 || degree > 64 || !r.u8(negative) || negative > 1 ||
+                !r.integer(x.d) || !r.integer(x.frontier) || !readCount(r, shapes) || shapes > 64)
+                return false;
+            x.degree = static_cast<std::uint32_t>(degree);
+            if (negative) x.d = -x.d;
+            for (std::uint64_t k = 0; k < shapes; ++k) {
+                std::uint64_t c = 0;
+                if (!r.varint(c)) return false;
+                x.shapes.push_back(c);
+            }
+            if (!r.amount(x.fed_held)) return false;
+            a.rings.push_back(std::move(x));
+        }
+        if (!readCount(r, n) || n > kMaxPage) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            SupplyCash x;
+            std::uint64_t series = 0, denomination = 0;
+            if (!r.varint(series) || series > 0xffffffffu || !r.varint(denomination) || denomination > 0xffffffffu ||
+                !readFlag(r, x.stamp) || !r.amount(x.outstanding) || !r.varint(x.spent) || !readFlag(r, x.frozen) ||
+                !readFlag(r, x.closed))
+                return false;
+            x.series = static_cast<std::uint32_t>(series);
+            x.denomination = static_cast<std::uint32_t>(denomination);
+            a.cash.push_back(x);
+        }
+        out = std::move(a);
+        return true;
+    }
     }
     return false;
 }
@@ -805,6 +886,7 @@ wire::Type typeAt(std::size_t index) {
     if (index == 11) return wire::Type::BanksRequest;
     if (index == 12) return wire::Type::RingsRequest;
     if (index == 13) return wire::Type::PuzzlesRequest;
+    if (index == 14) return wire::Type::SupplyRequest;
     return static_cast<wire::Type>(wire::kFirstQueryType + index);
 }
 int indexOfType(std::uint8_t type) {
@@ -812,6 +894,7 @@ int indexOfType(std::uint8_t type) {
     if (type == static_cast<std::uint8_t>(wire::Type::BanksRequest)) return 11;
     if (type == static_cast<std::uint8_t>(wire::Type::RingsRequest)) return 12;
     if (type == static_cast<std::uint8_t>(wire::Type::PuzzlesRequest)) return 13;
+    if (type == static_cast<std::uint8_t>(wire::Type::SupplyRequest)) return 14;
     if (type >= wire::kFirstQueryType && type <= static_cast<std::uint8_t>(wire::Type::QueryStatusRequest))
         return type - wire::kFirstQueryType;
     return -1;
@@ -919,6 +1002,10 @@ bool decodeRequest(wire::Type type, const Bytes& body, Request& out, std::string
         if (ok) out = q;
         break;
     }
+    case 14:
+        out = SupplyRequest{};
+        ok = true;
+        break;
     default: break;
     }
     if (!ok) {

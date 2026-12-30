@@ -184,11 +184,16 @@ struct PuzzlesRequest {
     Hash256 after{};
     bool operator==(const PuzzlesRequest&) const = default;
 };
+// The explorer dashboard (docs/explorer-dashboard.md): the whole chain's money in one answer. No fields.
+struct SupplyRequest {
+    bool operator==(const SupplyRequest&) const = default;
+};
 // In type order: alternative i is type 53 + i for i <= 9; NotesRequest (alternative 10) is type 65,
-// BanksRequest (alternative 11) type 66, RingsRequest (12) type 67, PuzzlesRequest (13) type 69.
+// BanksRequest (alternative 11) type 66, RingsRequest (12) type 67, PuzzlesRequest (13) type 69,
+// SupplyRequest (14) type 74.
 using Request = std::variant<HistoryRequest, ItemRequest, BlockRequest, LatestRequest, RewardsRequest, PoolRequest,
                              FactorRequest, PrattRequest, ValidatorsRequest, StatusRequest, NotesRequest, BanksRequest,
-                             RingsRequest, PuzzlesRequest>;
+                             RingsRequest, PuzzlesRequest, SupplyRequest>;
 wire::Type typeOf(const Request& request);
 bool isRequestType(std::uint8_t type);
 Bytes encodeRequest(const Request& request);
@@ -420,11 +425,50 @@ struct PuzzlesAnswer {
     bool more{false};                 // more: ask again with after = the last ID
     bool operator==(const PuzzlesAnswer&) const = default;
 };
+// The chain's money (SUPPLY): every credit the index recorded, summed by kind, cause and ring (ring 0: the
+// main chain), from genesis to `height`. A credit is a positive balance change: block rewards, the Fed tax,
+// ring awards, and the receiving side of every transfer, pay and prize (so transfers count once, at the
+// receiver). Plus the balances and states a dashboard needs at `height`.
+struct SupplyLine {
+    EventKind kind{EventKind::Received};
+    MoneyCause cause{MoneyCause::None};
+    std::uint64_t ring{0};  // 0: main-chain primes; otherwise the ring whose primes were credited
+    Amount total;           // micro-units, summed over the assets of that ring
+    std::uint64_t count{0};
+    bool operator==(const SupplyLine&) const = default;
+};
+struct SupplyRing {
+    std::uint64_t number{0};
+    std::uint32_t degree{2};            // 2 quadratic, 3 cubic
+    Integer d;                          // the discriminant
+    Integer frontier;                   // the last main-chain prime with a row (0: none yet)
+    std::vector<std::uint64_t> shapes;  // rows by RowIndex::Shape (index 1..7; 0 unused), up to the frontier
+    Amount fed_held;                    // what the Fed fund holds in this ring's primes (ring Fed tax and upstream)
+    bool operator==(const SupplyRing&) const = default;
+};
+struct SupplyCash {
+    std::uint32_t series{0};
+    std::uint32_t denomination{0};  // the kind's second number, as the engine keys it
+    bool stamp{false};              // a stamp series (its notes pay the fee to the Fed fund)
+    Amount outstanding;             // value held in the kind's vault for notes not yet redeemed
+    std::uint64_t spent{0};         // nullifiers recorded
+    bool frozen{false}, closed{false};
+    bool operator==(const SupplyCash&) const = default;
+};
+struct SupplyAnswer {
+    std::uint64_t height{0};
+    std::vector<SupplyLine> lines;  // by kind, cause, ring
+    Amount fed_fund;                // main-chain primes held by the Fed fund
+    Amount fee_pool;                // main-chain primes in the validators' fee pool
+    std::vector<SupplyRing> rings;  // by number
+    std::vector<SupplyCash> cash;   // by series, denomination
+    bool operator==(const SupplyAnswer&) const = default;
+};
 // In the order of the requests: alternative i answers type 53 + i (NotesAnswer: 65, BanksAnswer: 66, RingsAnswer: 67,
-// PuzzlesAnswer: 69).
+// PuzzlesAnswer: 69, SupplyAnswer: 74).
 using Answer = std::variant<HistoryAnswer, ItemAnswer, BlockAnswer, LatestAnswer, RewardsAnswer, PoolAnswer, FactorAnswer,
                             PrattAnswer, ValidatorsAnswer, StatusAnswer, NotesAnswer, BanksAnswer, RingsAnswer,
-                            PuzzlesAnswer>;
+                            PuzzlesAnswer, SupplyAnswer>;
 wire::Type requestTypeOf(const Answer& answer);
 Bytes encodeAnswer(const Answer& answer);  // the QUERY_ANSWER body: the request's type, then the answer
 bool decodeAnswer(const Bytes& body, Answer& out, std::string& error);
