@@ -113,3 +113,12 @@ nav.live .mark::before { content: ""; display: inline-block; width: 9px; height:
 nav.live a { color: var(--muted); font-size: 0.9rem; white-space: nowrap; padding: 4px 12px; border-radius: 6px; border: 1px solid transparent; }
 nav.live a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
 nav.live a.here { color: var(--text); background: var(--panel); border-color: var(--line); }
+
+/* curves-live.html: legend boxes for bars, and the small-field drawing's controls */
+.pc-legend .pc-key:not(.line) { width: 10px; height: 10px; border-radius: 2px; }
+.toy-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; font-size: 0.92rem; }
+.toy-form input, .toy-form select { font: inherit; width: 5.5em; padding: 3px 6px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+.toy-form button, button.toy-inline { font: inherit; padding: 4px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.toy-form button:hover, button.toy-inline:hover { border-color: var(--muted); }
+.toy-box .pc-chart { max-width: 560px; }
+.toy-info { font-size: 0.92rem; }

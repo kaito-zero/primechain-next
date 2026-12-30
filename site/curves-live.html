@@ -48,11 +48,38 @@ two minutes. <span id="note"></span></p>
   <div class="tile"><div class="label">Field size now</div><div class="value" id="t-bits">…</div><div class="sub" id="t-items"></div></div>
 </div>
 
+<h2>The semicircle</h2>
+<p>Each curve's trace t lies in Hasse's window, −2√q to 2√q. Divide by 2√q and every curve lands between −1 and 1,
+whatever the field. Random curves are not spread evenly over that range: they follow a semicircle, (2/π)√(1 − x²), many near
+the middle and few at the edges (Birch, and Sato–Tate for one curve over many fields). Here are all the curves the chain has
+counted, against that prediction. The green dots under the axis are the latest blocks' curves.</p>
+<div id="semicircle"></div>
+
+<h2>Growth</h2>
+<p>Curves counted, and the distinct primes found in their point counts, by block height. Each block adds as many curves as
+the chain asks for (parameter 88); most of the factor primes are new each time.</p>
+<div id="growth"></div>
+
 <h2>The latest blocks</h2>
 <p>For each block: the field prime q, and for each curve y² = x³ + ax + b over q its trace t, the number of points
 N = q + 1 − t, and N factored. Hasse's theorem says |t| ≤ 2√q; the last column shows where t falls in that window,
 from −1 to 1. A miner may pick any curves the block's seed allows (the index), and any point on them.</p>
 <div id="latest"></div>
+
+<h2 id="small-field">The same rule over a small field</h2>
+<p>A 48-bit field has about 2 × 10¹⁴ points on each curve, too many to draw. Over a small prime p the whole curve fits on a
+picture, and the rule is the same. Each dot is a point (x, y) with y² = x³ + ax + b (mod p); they mirror around the middle
+line because y and p − y always pair up. The point at infinity, O, is the extra one, not drawn.</p>
+<p>Choose a point P (click a dot) and step through P, 2P, 3P, …: the points hop across the grid until they reach O. The number
+of steps is the order of P, and it always divides N. This is the check the validators run on every block: multiply the
+miner's point by N, find its exact order from the factors, and see that only one multiple of that order fits in the Hasse
+window. A drawing for learning, made in your browser; it is not a block's curve.</p>
+<div id="toy" class="toy-box"></div>
+<p>Over a small field we can also count <em>every</em> curve, all p × p choices of a and b, and see the semicircle appear:
+<button id="census-go" type="button" class="toy-inline">count every curve over this p</button> <span id="census-note" class="small"></span></p>
+<div id="census"></div>
+<p class="small">At a small p the bars are rough: some traces are shared by many more curves than others (how many depends on
+class numbers). The rough shape smooths into the semicircle as p grows, which is what the chain's own counts above show.</p>
 
 <h2>Totals</h2>
 <table id="totals"><tr><th>Measure</th><th class="num">Value</th></tr></table>
@@ -62,6 +89,7 @@ be published as a downloadable data set. More: <a href="additional-work.html">wh
 <a href="governance.html">Governance</a> (the curve work settings).</p>
 </main>
 <script src="charts.js"></script>
+<script src="curves.js"></script>
 <script>
 (function () {
   function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
@@ -98,6 +126,16 @@ be published as a downloadable data set. More: <a href="additional-work.html">wh
             ["", "", "", "num", "", "num"]);
       });
     });
+    var lat = [];
+    c.latest.forEach(function (b) {
+      var two2 = 2 * Math.sqrt(Number(b.q));
+      b.items.forEach(function (it) { lat.push({ x: Number(it.t) / two2, label: "block " + PC.n(b.h) + ", curve " + it.i }); });
+    });
+    CURVES.semicircle(document.getElementById("semicircle"), s.histogram, lat, { label: "all counted traces against the semicircle" });
+    CURVES.growth(document.getElementById("growth"), [
+      { name: "curves counted", color: CURVES.BLUE, points: s.series.map(function (x) { return [x[0], x[1]]; }) },
+      { name: "distinct factor primes", color: CURVES.ORANGE, points: s.series.map(function (x) { return [x[0], x[2]]; }) }
+    ], { label: "curves counted and distinct factor primes by height" });
     var tt = document.getElementById("totals");
     row(tt, ["Blocks with curve work", PC.n(s.blocks)], ["", "num"]);
     row(tt, ["Curves counted and checked", PC.n(s.curves)], ["", "num"]);
@@ -108,6 +146,15 @@ be published as a downloadable data set. More: <a href="additional-work.html">wh
     var bt = document.getElementById("bits");
     s.by_bits.forEach(function (x) { row(bt, [String(x[0]), PC.n(x[1])], ["num", "num"]); });
   }).catch(function () { set("note", "(the curve data could not be loaded)"); });
+  var toy = CURVES.toy(document.getElementById("toy"));
+  document.getElementById("census-go").addEventListener("click", function () {
+    var p = toy.p();
+    set("census-note", "counting…");
+    setTimeout(function () {
+      var n = CURVES.toyCensus(document.getElementById("census"), p);
+      set("census-note", PC.n(n) + " curves over the field of " + p + " (the singular ones left out).");
+    }, 20);
+  });
 })();
 </script>
 <footer class="site"><div class="bar">
