@@ -103,11 +103,13 @@ ol.toc { columns: 2; }
 p.small { color: var(--muted); font-size: 0.85rem; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
-/* The live pages' own bar (explorer, economics, governance, rings live). */
+/* The live pages' own bar (explorer, economics, rings live, governance). */
 nav.live { border-bottom: 1px solid var(--line); background: #12151b; }
-nav.live .bar { max-width: 960px; margin: 0 auto; padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; font-size: 0.9rem; }
-nav.live .mark { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--built); }
-nav.live .mark::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--built); margin-right: 6px; vertical-align: 1px; }
-nav.live a { color: var(--muted); white-space: nowrap; }
-nav.live a:hover, nav.live a.here { color: var(--text); }
-nav.live a.here { border-bottom: 2px solid var(--accent); padding-bottom: 2px; }
+nav.live .bar { max-width: 960px; margin: 0 auto; padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 6px; }
+nav.live .mark { font-size: 1.02rem; font-weight: 700; color: var(--text); letter-spacing: 0.01em; margin-right: 14px; padding-right: 18px;
+                 border-right: 1px solid var(--line); white-space: nowrap; }
+nav.live .mark::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--built);
+                         margin-right: 9px; vertical-align: 1px; box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.18); }
+nav.live a { color: var(--muted); font-size: 0.9rem; white-space: nowrap; padding: 4px 12px; border-radius: 6px; border: 1px solid transparent; }
+nav.live a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
+nav.live a.here { color: var(--text); background: var(--panel); border-color: var(--line); }

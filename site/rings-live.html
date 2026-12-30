@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rings, live · PrimeChain Labs</title>
+<meta name="description" content="The rings open on the PrimeChain Next testnet, live: how far each is mined, how its primes split, what it has issued.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a class="here" href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<nav class="live"><div class="bar"><span class="mark">Live testnet</span>
+  <a href="explorer.html">Chain explorer</a>
+  <a href="economy.html">Economics</a>
+  <a class="here" href="rings-live.html">Rings live</a>
+  <a href="governance.html">Governance</a>
+  <a href="curves-live.html">Additional work</a>
+</div></nav>
+<main>
+<h1>Rings, live</h1>
+<p class="lead">The <a href="rings.html#idea">rings</a> open on the testnet now, read from our follower every two
+minutes. <span id="ring-note"></span></p>
+
+<p>A ring is mined one main-chain prime q at a time. Each q gets a row that says how q splits in the
+ring: an <a href="rings.html#idea">inert</a> q stays prime and gives nothing; a split q becomes several ring primes,
+each a new asset; a ramified q becomes one ring prime raised to a power. Ring primes are in the
+<a href="fed.html#unit">same unit</a> as the main chain, so what a ring issues adds to the
+<a href="economy.html">supply</a>, and <a href="rings.html#who-gets">who gets it</a> follows the ring's split.</p>
+
+<table id="ring-list"><tr><th class="num">Ring</th><th>Degree</th><th class="num">D</th><th class="num"><a href="rings.html#mining">Mined</a> up to</th><th class="num">Rows</th><th class="num">Ring primes</th><th class="num">Issued (P)</th><th class="num"><a href="fed.html#fed-fund">Fed fund</a> holds (P)</th></tr></table>
+<div id="ring-rows"></div>
+
+<p>More: <a href="rings.html">how rings work</a>, <a href="rings.html#generators">units and generators</a>,
+<a href="economy.html">Economics</a>, <a href="governance.html">Governance</a> (the ring settings).</p>
+</main>
+<script src="charts.js"></script>
+<script>
+(function () {
+  var NAMES = { inert: "inert (q stays prime)", split: "split (2 primes)", ramified: "ramified (P squared)",
+                split3: "split (3 primes)", partial3: "partial (1 prime of norm q)", ramified21: "ramified (P squared Q)",
+                ramified3: "ramified (P cubed)" };
+  // Ring primes per row: one for each prime above q of norm q (rings design R12).
+  var PRIMES = { inert: 0, split: 2, ramified: 1, split3: 3, partial3: 1, ramified21: 2, ramified3: 1 };
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  PC.load("/rings.json").then(function (d) {
+    set("ring-note", d.network + ", height " + PC.n(d.height) + ", updated " + PC.ago(Date.now() / 1000 - Date.parse(d.updated) / 1000) + ".");
+    var t = document.getElementById("ring-list"), box = document.getElementById("ring-rows");
+    if (!d.rings.length) { set("ring-note", "No ring is open on " + d.network + " yet."); return; }
+    d.rings.forEach(function (r) {
+      var tr = PC.html("tr", "", undefined, t);
+      PC.html("td", "num", r.number, tr); PC.html("td", "", r.degree === 3 ? "cubic" : "quadratic", tr);
+      PC.html("td", "num", r.d, tr); PC.html("td", "num", PC.n(Number(r.frontier)), tr);
+      var rows = 0, primes = 0;
+      Object.keys(r.rows).forEach(function (k) { rows += r.rows[k]; primes += r.rows[k] * (PRIMES[k] || 0); });
+      PC.html("td", "num", PC.n(rows), tr); PC.html("td", "num", PC.n(primes), tr);
+      PC.html("td", "num", PC.n(r.issued, 3), tr); PC.html("td", "num", PC.n(r.fed_held, 3), tr);
+      PC.html("h3", "", "Ring " + r.number + " (D = " + r.d + "): rows by how q splits", box);
+      var div = PC.html("div", "", undefined, box);
+      PC.bars(div, Object.keys(r.rows).map(function (k) { return { label: NAMES[k] || k, value: r.rows[k] }; }),
+              { unit: "rows", unitOne: "row", label: "rows of ring " + r.number + " by type" });
+    });
+  }).catch(function () { set("ring-note", "The live data is not available right now."); });
+})();
+</script>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

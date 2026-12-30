@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Additional work, live · PrimeChain Labs</title>
+<meta name="description" content="The curve work in each PrimeChain Next testnet block, live: the field prime, the curves, their point counts and factors, all checked again.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a class="here" href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<nav class="live"><div class="bar"><span class="mark">Live testnet</span>
+  <a href="explorer.html">Chain explorer</a>
+  <a href="economy.html">Economics</a>
+  <a href="rings-live.html">Rings live</a>
+  <a href="governance.html">Governance</a>
+  <a class="here" href="curves-live.html">Additional work</a>
+</div></nav>
+<main>
+<h1>Additional work, live</h1>
+<p class="lead">Each block's closing prime carries a piece of <a href="additional-work.html">additional work</a>.
+Today that is <a href="additional-work.html#curve-work">curve work</a>: the miner counts the points on random
+elliptic curves over a field prime q chosen by the chain, and factors the count. The chain keeps only the answers;
+our curve service rebuilds each field and curve from them, checks every item again, and publishes the result every
+two minutes. <span id="note"></span></p>
+
+<div class="tiles">
+  <div class="tile"><div class="label">Curves counted</div><div class="value" id="t-curves">…</div><div class="sub" id="t-blocks"></div></div>
+  <div class="tile"><div class="label">Checked again</div><div class="value" id="t-failed">…</div><div class="sub">by our curve service</div></div>
+  <div class="tile"><div class="label">Distinct factor primes</div><div class="value" id="t-distinct">…</div><div class="sub" id="t-factors"></div></div>
+  <div class="tile"><div class="label">Field size now</div><div class="value" id="t-bits">…</div><div class="sub" id="t-items"></div></div>
+</div>
+
+<h2>The latest blocks</h2>
+<p>For each block: the field prime q, and for each curve y² = x³ + ax + b over q its trace t, the number of points
+N = q + 1 − t, and N factored. Hasse's theorem says |t| ≤ 2√q; the last column shows where t falls in that window,
+from −1 to 1. A miner may pick any curves the block's seed allows (the index), and any point on them.</p>
+<div id="latest"></div>
+
+<h2>Totals</h2>
+<table id="totals"><tr><th>Measure</th><th class="num">Value</th></tr></table>
+<table id="bits"><tr><th class="num">Field size (bits)</th><th class="num">Curves</th></tr></table>
+<p class="small">The full record, every block's curves as one line of JSON, is kept by the curve service and will
+be published as a downloadable data set. More: <a href="additional-work.html">why each block asks for extra work</a>,
+<a href="governance.html">Governance</a> (the curve work settings).</p>
+</main>
+<script src="charts.js"></script>
+<script>
+(function () {
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  function row(table, cells, cls) {
+    var tr = PC.html("tr", "", "", table);
+    cells.forEach(function (c, i) { PC.html("td", cls && cls[i] ? cls[i] : "", c, tr); });
+    return tr;
+  }
+  function factors(f) {
+    return f.map(function (p) { return p[1] > 1 ? p[0] + "^" + p[1] : p[0]; }).join(" × ");
+  }
+  PC.load("/curves.json").then(function (c) {
+    var s = c.stats;
+    set("t-curves", PC.n(s.curves));
+    set("t-blocks", "in " + PC.n(s.blocks) + " blocks, to height " + PC.n(c.height));
+    set("t-failed", s.failed === 0 ? "all pass" : PC.n(s.failed) + " failed");
+    set("t-distinct", PC.n(s.distinct));
+    set("t-factors", PC.n(s.factors) + " factors in all");
+    var last = c.latest[0];
+    set("t-bits", last ? last.bits + " bits" : "off");
+    set("t-items", last ? last.items.length + (last.items.length === 1 ? " curve" : " curves") + " per block" : "");
+    set("note", c.height < c.tip ? "(catching up: " + PC.n(c.height) + " of " + PC.n(c.tip) + ")" : "");
+    var box = document.getElementById("latest");
+    c.latest.forEach(function (b) {
+      PC.html("h3", "", "Block " + PC.n(b.h) + (b.ok ? "" : " (did not check)"), box);
+      var p = PC.html("p", "small", "", box);
+      p.textContent = "q = " + b.q + " (" + b.bits + " bits), mined by " + PC.short(b.by);
+      var t = PC.html("table", "", "", box);
+      row(t, ["Curve", "a", "b", "t", "N factored", "t / 2√q"]);
+      t.firstChild.querySelectorAll("td").forEach(function (td, i) { td.outerHTML = "<th" + (i === 3 || i === 5 ? ' class="num"' : "") + ">" + td.textContent + "</th>"; });
+      var two = 2 * Math.sqrt(Number(b.q));
+      b.items.forEach(function (it) {
+        row(t, [String(it.i), it.a, it.b, it.t, factors(it.f) + (it.ok ? "" : " (fails)"), (Number(it.t) / two).toFixed(3)],
+            ["", "", "", "num", "", "num"]);
+      });
+    });
+    var tt = document.getElementById("totals");
+    row(tt, ["Blocks with curve work", PC.n(s.blocks)], ["", "num"]);
+    row(tt, ["Curves counted and checked", PC.n(s.curves)], ["", "num"]);
+    row(tt, ["Curves that fail the check", PC.n(s.failed)], ["", "num"]);
+    row(tt, ["Prime factors found (with repeats)", PC.n(s.factors)], ["", "num"]);
+    row(tt, ["Distinct factor primes", PC.n(s.distinct)], ["", "num"]);
+    row(tt, ["Largest factor prime", s.largest_factor + " (" + s.largest_bits + " bits)"], ["", "num"]);
+    var bt = document.getElementById("bits");
+    s.by_bits.forEach(function (x) { row(bt, [String(x[0]), PC.n(x[1])], ["num", "num"]); });
+  }).catch(function () { set("note", "(the curve data could not be loaded)"); });
+})();
+</script>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

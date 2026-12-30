@@ -325,6 +325,12 @@ add_executable(primechain-next-explorer next/clients/explorer.cpp)
 set_target_properties(primechain-next-explorer PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-explorer PRIVATE primechain_next_client)
 target_compile_options(primechain-next-explorer PRIVATE -Wall -Wextra -Wpedantic)
+# The curve service (docs/curve-service.md): recomputes and keeps the curve work's fields and curves
+# outside the validators and the follower.
+add_executable(primechain-next-curves next/clients/curves.cpp)
+set_target_properties(primechain-next-curves PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-curves PRIVATE primechain_next_client)
+target_compile_options(primechain-next-curves PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(primechain-next-net-tests next/tests/net_tests.cpp next/validator/config.cpp)
 set_target_properties(primechain-next-net-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_include_directories(primechain-next-net-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/next/validator)
