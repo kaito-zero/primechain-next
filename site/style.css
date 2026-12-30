@@ -83,3 +83,31 @@ table.ladder th { text-align: left; }
 pre.cmd { position: relative; padding-right: 72px; }
 pre.cmd button.copy { position: absolute; top: 8px; right: 8px; font: inherit; font-size: 0.8rem; padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: #fff; cursor: pointer; }
 ol.toc { columns: 2; }
+
+/* Live charts (charts.js): explorer, economics, rings. */
+.pc-chart { position: relative; margin: 12px 0 28px; }
+.pc-chart svg { width: 100%; height: auto; display: block; font-family: inherit; }
+.pc-tip { position: absolute; pointer-events: none; background: #0b0d11; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 0.82rem; white-space: nowrap; z-index: 2; }
+.pc-tip-title { color: var(--muted); margin-bottom: 2px; }
+.pc-tip-name { color: var(--muted); }
+.pc-key { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 6px; border-radius: 1px; }
+.pc-swatch { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin-right: 6px; border-radius: 2px; }
+.pc-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.85rem; color: var(--muted); margin: 6px 0 0; }
+.pc-table summary { font-size: 0.85rem; }
+.pc-table table { font-size: 0.85rem; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 18px 0 28px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.tile .label { color: var(--muted); font-size: 0.82rem; }
+.tile .value { font-size: 1.45rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .sub { color: var(--muted); font-size: 0.78rem; }
+p.small { color: var(--muted); font-size: 0.85rem; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* The live pages' own bar (explorer, economics, governance, rings live). */
+nav.live { border-bottom: 1px solid var(--line); background: #12151b; }
+nav.live .bar { max-width: 960px; margin: 0 auto; padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; font-size: 0.9rem; }
+nav.live .mark { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--built); }
+nav.live .mark::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--built); margin-right: 6px; vertical-align: 1px; }
+nav.live a { color: var(--muted); white-space: nowrap; }
+nav.live a:hover, nav.live a.here { color: var(--text); }
+nav.live a.here { border-bottom: 2px solid var(--accent); padding-bottom: 2px; }

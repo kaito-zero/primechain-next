@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -35,7 +36,7 @@ block ends at the next prime, and miners prove that every number in between is c
   <a href="frontier/index.html"><strong>Read the blog &rarr;</strong></a></p>
 </div>
 
-<h2>One block per prime</h2>
+<h2 id="one-block">One block per prime</h2>
 <p>The chain starts with the primes 2 and 3 in its genesis. From then on, block number <em>h</em>
 closes at the <em>h</em>-th prime. Block 3 closes at 5 and covers the single composite 4. Block 190
 closes at 1151, because 1151 is the 190th prime. The block height is the prime's index.
@@ -52,6 +53,10 @@ closes at 1151, because 1151 is the 190th prime. The block height is the prime's
 </ul>
 <p>When ranges cover every number between the previous prime and <em>p</em>, the closing prime seals the
 block. All numbers are exact integers up to 64 bytes (parameter 4).</p>
+<p>The closing prime also carries a piece of <a href="additional-work.html">additional work</a>: at today's
+sizes the prime and its certificate cost a miner almost nothing, so each block asks for some extra
+mathematics that is hard to find and quick to check. Today that is curve work on elliptic curves.
+<span class="tag built">built</span></p>
 
 <h2>A worked example: block 190</h2>
 <p>The primes 1129 and 1151 are neighbours: no prime lies between them. So block 190 must prove that the
@@ -73,7 +78,7 @@ certificates of their own, nested inside the same proof. <span class="tag built"
 <p>Suppose miner Y proved 1130–1140 (11 composites), miner Z proved 1141–1150 (10 composites), and miner X
 found 1151. The rewards are below.</p>
 
-<h2>Rewards: finder and composites</h2>
+<h2 id="rewards">Rewards: finder and composites</h2>
 <p>Every block issues one main reward (parameter 1: 1,000,000 micro-units). Half goes to the prime
 finder, half to the composites (parameter 2: 50%). The composite half is paid per composite: each range
 miner gets an equal share for each number it proved. The remainder of the division goes to the finder.
@@ -103,13 +108,13 @@ validator: among competing ranges for the same position, the one reaching furthe
 range and is paid for whatever tail of it is still new when it is accepted. Overlapping work that lost
 earns nothing. There is no lottery and no timestamp. <span class="tag built">built</span></p>
 
-<h2>The frontier</h2>
+<h2 id="frontier">The frontier</h2>
 <p>The chain tracks two frontiers. The <strong>chain frontier</strong> is the last prime that closed a
 block. The <strong>accepted frontier</strong> is the last composite accepted in the open gap. Every new
 range must start right after the accepted frontier. Nobody chooses which numbers to work on: mathematics
 fixes the next one. <span class="tag built">built</span></p>
 
-<h2>Transfers, fees and memos</h2>
+<h2 id="transfers">Transfers, fees and memos</h2>
 <p>Coins move by signed transfers. One transfer can pay up to 1,000 receivers (parameter 6) with one
 nonce, so a bulk payment is a single transaction. Inputs must equal outputs plus the fee. The least fee
 is 10 micro-units (0.00001 P) for each prime sent to each receiver (parameter 5): a payment made of three
@@ -122,7 +127,7 @@ Transfers ride in the block's closing-prime decision, so a transfer is final whe
 from that fund for the blocks they sign: 0.5 P an epoch, at most half of the epoch's income in all.
 <span class="tag built">built</span> (since testnet 8)</p>
 
-<h2>Consensus: a fixed set of validators</h2>
+<h2 id="consensus">Consensus: a fixed set of validators</h2>
 <p>Miners provide the mathematics. A small set of validators puts it in order. Each decision (a range or a
 closing prime) runs in rounds of two votes, as in Tendermint: a proposer proposes, validators
 <em>prevote</em>, and a quorum of prevotes locks the value; then they <em>precommit</em>, and a quorum of
@@ -133,7 +138,7 @@ block is final: there are no forks to wait out. <span class="tag built">built</s
 not one dishonest one; tolerating one dishonest validator needs four independent ones. Validators join or
 leave by a vote of the current set. <a href="security.html">Security</a> has the details.</p>
 
-<h2>Time is block height</h2>
+<h2 id="height">Time is block height</h2>
 <p>Block headers carry no clock time. Every deadline and notice period on the chain is counted in blocks:
 a parameter change waits 100 blocks, an epoch is 100 blocks. Since blocks follow the primes, the chain's
 clock is the count of primes found. This avoids disputes about whose clock is right. The cost is that

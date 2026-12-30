@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -36,7 +37,7 @@
 
 <p>Amounts on this page are in primes (P). One prime is 1,000,000 micro-units. Testnet coins have no value.</p>
 
-<h2>Cash: digital notes</h2>
+<h2 id="cash">Cash: digital notes</h2>
 
 <p>A cash note is worth a fixed amount and lives in a wallet, like a banknote in a pocket. It can be paid online, or handed over offline as a short text or QR code. Nobody on the chain sees who paid whom: the chain only learns that some note was used, never which one, so it cannot be spent twice.</p>
 
@@ -48,7 +49,7 @@
 <p>To spend, the wallet makes a <strong>STARK proof</strong>: "I know the secret of a leaf in this tree", without saying which leaf. With the proof it publishes the note's <strong>nullifier</strong>, a value only that note can produce, which marks it as used. A spend either <em>refreshes</em> the note into a new one, which is how a payment works (the payer refreshes straight into the receiver's request), or <em>redeems</em> it to an address, which the vault pays. This is the structure of Zcash's Orchard pool, built on hash functions (Poseidon2) instead of elliptic curves.</p>
 <p>A proof is about 120 to 150 KB. A PC makes one in a fraction of a second; a validator checks it in about 30 ms.</p>
 
-<h3>The rules <span class="tag built">built</span></h3>
+<h3 id="cash-rules">The rules <span class="tag built">built</span></h3>
 <ul>
 <li><strong>Fully backed.</strong> Every note is backed 100% by coins in an on-chain vault, one keyless vault per kind.</li>
 <li><strong>Banks buy, anyone redeems.</strong> Only banks buy notes into the vault, at par. Anyone can turn a note back into coins on chain, at par. Nobody can block a redemption.</li>
@@ -71,7 +72,7 @@
 <h3>On the main network <span class="tag designed">designed</span></h3>
 <p>Cash is opened by a validator vote with notice, one series at a time, and starts with small limits. That vote waits for the outside reviews. The design, with the reasons for each choice, is in <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/monetary-layer.md">monetary-layer.md</a>, from "The STARK note pool" on.</p>
 
-<h2>FX desks at banks</h2>
+<h2 id="fx">FX desks at banks</h2>
 
 <p>There is no exchange listing at launch. A bank's FX desk is the way in and out. The desk trades primes against crypto only: no fiat money, no bank transfers. The first pairs are <strong>BTC</strong> and <strong>USDT on Tron</strong>. Banks trade their own bitcoin; they do not hold customers' bitcoin. It is a dealer market: each bank sets its own prices, and there is no shared order book.</p>
 

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Additional work · PrimeChain Labs</title>
+<meta name="description" content="Why each block of PrimeChain Next asks for a piece of extra mathematical work beside its closing prime, what that work is today (curve work), and what it might become.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<h1>Additional work</h1>
+<p class="lead">Each block closes with the next prime. At today's sizes that prime and its proof take a
+miner milliseconds, so the chain asks for one more piece of mathematical work with every closing prime.
+Today that work is on elliptic curves. It is our first choice, not our last.</p>
+
+<h2 id="why">Why a block needs more work</h2>
+<p>A block of the <a href="main-chain.html#one-block">main chain</a> covers the gap of composite numbers after the
+last prime and closes with the next prime, with a <a href="main-chain.html#one-block">Pratt certificate</a> that proves
+it is prime. Near the <a href="main-chain.html#frontier">frontier</a> the chain has reached on the testnet (a few
+hundred thousand), finding that prime and its certificate is almost free. So the chain runs as fast as its
+validators can agree: well over a thousand blocks an hour on the <a href="explorer.html">live testnet</a>.</p>
+<p>We do not slow it down with a clock. A minimum time between blocks would make the chain's pace a rule
+about time, and time is the one thing a validator cannot check for itself. The brake has to come from
+work: something a miner must do for each block, that costs real effort to find, and that every validator
+can check quickly and exactly.</p>
+
+<h2 id="what-it-must-be">What the work has to be</h2>
+<ul>
+  <li><strong>Hard to find, cheap to check.</strong> Seconds for a miner at the sizes we expect, a few
+  milliseconds for a validator.</li>
+  <li><strong>Exact.</strong> Right or wrong, with no difficulty adjustment, no clocks and no averaging. Its
+  size is set by <a href="governance.html">voted parameters</a>, like every other setting of the chain.</li>
+  <li><strong>Not ready in advance.</strong> It depends on the last final block, so nobody can do it before
+  that block exists.</li>
+  <li><strong>Not copyable.</strong> It is bound to the miner's address, so work seen in someone else's
+  submission is worth nothing to anyone else.</li>
+  <li><strong>Steady.</strong> About the same effort every block, so the pace does not swing with luck.</li>
+  <li><strong>Mathematics, not waste.</strong> Like the closing prime itself, the work should be a true
+  statement about numbers that the chain keeps, not a hash nobody will look at again.</li>
+</ul>
+
+<h3 id="not-generators">Why not ask for a generator of the field</h3>
+<p>An obvious candidate is to ask the miner for a generator of F<sub>p</sub>*, the multiplicative group of
+the integers modulo the closing prime p: a number g whose powers run through every nonzero residue. We
+could have demanded one. But the <a href="main-chain.html#one-block">Pratt certificate</a> the chain already requires
+is built around exactly such a number: it proves p prime by showing a g with g<sup>p−1</sup> = 1 and
+g<sup>(p−1)/r</sup> ≠ 1 for every prime r dividing p − 1, which is what makes g a generator. Asking for a
+generator would ask for something every block already contains, so it would add no work.</p>
+
+<h2 id="curve-work">Today: curve work <span class="tag built">built</span></h2>
+<p>Curve work was designed and built by kaito-zero, after measuring several candidates side by side:
+field generators, class groups, primality certificates on elliptic curves (ECPP) and curves by conductor.
+It is live on the testnet.</p>
+<ol>
+  <li><strong>One field per height.</strong> From the last final block, every validator and miner derives
+  the same prime q of an agreed size (a voted number of bits). Nobody can draw an easier field than anyone
+  else.</li>
+  <li><strong>A list of curves per miner.</strong> From the same block and the miner's own address comes an
+  endless list of <a href="puzzles-ec.html">elliptic curves</a> y² = x³ + ax + b over F<sub>q</sub>.</li>
+  <li><strong>The items.</strong> The miner counts the points on curves from its list until it has the agreed
+  number of curves with different counts. For each, it sends the curve's index, its trace t (the number of
+  points is N = q + 1 − t), a point P on the curve and the factorization of N.</li>
+  <li><strong>The check.</strong> A validator does not count points, which would cost what the miner paid.
+  It checks that P is on the curve, that t is within Hasse's bound |t| ≤ 2√q, that the factors are prime and
+  multiply to N, and that N·P is the identity. From the factorization it works out the order of P; when that
+  order has only one multiple in Hasse's interval, that multiple is the number of points, and the trace is
+  proven.</li>
+</ol>
+<p>The items travel with the closing prime and stay in the block beside its Pratt certificate, so anyone
+who replays the chain checks every block's curve work again.</p>
+
+<h3 id="numbers">The numbers</h3>
+<table>
+  <tr><th></th><th>Testnet now</th><th>A heavier setting we measured</th></tr>
+  <tr><td>Field size</td><td>48 bits</td><td>128 bits</td></tr>
+  <tr><td>Items per closing prime</td><td>2</td><td>4</td></tr>
+  <tr><td>A miner finds them in</td><td>about 0.1 to 0.2 s</td><td>about 2 s</td></tr>
+  <tr><td>A validator checks them in</td><td>3 to 6 ms</td><td>15 to 40 ms</td></tr>
+</table>
+<p class="small">Times on one core of our test machines. The testnet values are protocol parameters, set by
+<a href="governance.html">vote</a> (in force from blocks 1,400 and 1,420 on testnet 9).</p>
+<p>We also attacked it on the live testnet: about 60 submissions with eight kinds of deliberately wrong
+items. None got into a block.</p>
+
+<h2 id="open">What is still open</h2>
+<ul>
+  <li><strong>Is this the right work?</strong> Curve work meets the rules above, but we are still asking what
+  the chain should get from it beyond the brake. Other candidates may serve better: work whose results the
+  chain or its <a href="rings.html#idea">rings</a> can use, the way every closing prime becomes an asset.</li>
+  <li><strong>Size over time.</strong> Whether the field size or the number of items should grow with the
+  chain's height, or move only by vote.</li>
+  <li><strong>Many cores.</strong> The items are independent, so a miner with many cores finds them faster.
+  More, smaller items make the cost steadier; fewer, larger ones are harder to split.</li>
+  <li><strong>Proofs of the factors.</strong> Whether the factors of N should carry certificates of their own,
+  as the closing prime does, instead of passing a strong probable-prime test.</li>
+</ul>
+
+<p>More: <a href="main-chain.html">Main chain</a>, <a href="puzzles-ec.html">Elliptic curves</a>,
+<a href="governance.html">Governance</a> (the settings live),
+<a href="https://github.com/midlincoln/primechain-next/blob/main/docs/curve-work.md">curve-work.md</a> (the specification).</p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

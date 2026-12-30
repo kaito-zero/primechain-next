@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -35,7 +36,7 @@ new assets.</p>
 Rings are not yet in use on the running testnet: the reference wallet and miner cannot open or
 mine a ring yet.</p>
 
-<h2>The idea</h2>
+<h2 id="idea">The idea</h2>
 <p>Ordinary whole numbers have primes: 2, 3, 5, 7, 13 and so on. Mathematicians also study larger
 number systems, called <em>rings of integers</em>. One example is the Gaussian integers, numbers
 of the form a + b·i with i² = −1. Another is the ring built on √17.</p>
@@ -81,7 +82,7 @@ That means the equation <code>x² ≡ d (mod q)</code> has a solution. Anyone ca
 <p>Across all primes, about half split. On average, a ring issues about one "ring prime's worth" of
 new money per main-chain prime.</p>
 
-<h2>Who gets the new money</h2>
+<h2 id="who-gets">Who gets the new money</h2>
 <p>Each new ring prime is worth a fixed number of micro-units, parameter 17. It starts at 100,000
 micro-units, a tenth of the main block reward (1 prime = 1,000,000 micro-units). Take q = 13
 splitting in Q(√17), and suppose 13 was mined after the ring opened. Two new assets appear, one for each new prime. Each receives 100,000
@@ -99,7 +100,7 @@ protocol's own keyless account (<a href="fed.html">Money &amp; Fed</a>). Primes 
 pay a reduced share, parameter 19, starting at 10%. The award amounts are not written into
 blocks. Every validator computes them from the recorded rows and the ownership history.</p>
 
-<h2>Opening a ring</h2>
+<h2 id="opening">Opening a ring</h2>
 <p><strong>Which rings may open: gated by the frontier.</strong> <span class="tag built">built</span>
 Every ring is a quadratic field Q(√D), named by its discriminant D. A ring may open only when
 <strong>√|D| ≤ F</strong>, where F is the largest prime the main chain has reached (its
@@ -149,7 +150,7 @@ micro-units proposed) and a fee. The reveal must follow within 10 blocks, and th
 wins. Nobody can copy a certificate they saw in transit, because the copy would come later. Losers
 get their deposit back. Unrevealed commitments lose the deposit to the fee pool.</p>
 
-<h2>Mining a ring</h2>
+<h2 id="mining">Mining a ring</h2>
 <p><span class="tag built">built</span> Ring miners go through the main-chain primes in order (2, 3, 5, 7, …).
 For each prime they record whether it splits, ramifies or stays inert. For each prime that pays,
 they also record a generator: a ring number whose "norm" equals ±q, such as 2 + √17 for 13. Work
@@ -162,7 +163,7 @@ many rings travel together in a <em>ring batch</em>, a third kind of consensus d
 composite ranges and primes. A prime can always close without a ring batch. Validators can pause one
 ring, or all of them, if a verifier is shown to be faulty.</p>
 
-<h2>One name per prime: units and generators</h2>
+<h2 id="generators">One name per prime: units and generators</h2>
 <p><span class="tag built">built</span> A ring prime can be written in many ways. In a ring, a
 <em>unit</em> is a number whose norm is ±1, so it divides 1, like −1 among the ordinary integers.
 Multiplying a generator by a unit gives another generator of the <em>same</em> prime, called an
@@ -238,7 +239,7 @@ and a batch over it is refused. One known limit is certificate size. In rings wi
 discriminants, the generators grow, and from about D ≈ 10⁴ the 256 KB certificate limit, not the
 frontier rule, decides which rings can open.</p>
 
-<h2>Beyond quadratic rings</h2>
+<h2 id="beyond">Beyond quadratic rings</h2>
 <p><span class="tag built">built</span> Cubic rings (degree 3) are in the engine and live: the first one, of
 discriminant 49 (the real subfield of the 7th roots of unity), opened on testnet 9 on 29 December 2026.
 A prime of norm q issues e times v as in quadratic rings, so a row pays v on average in every degree.
@@ -270,6 +271,13 @@ in proportion when it splits. This is the closest analogy for the 35% upstream s
 chain is closer to that. Rings have no counterpart there.</p></div>
 </div>
 
+<h2 id="live">Rings, live</h2>
+<p>The rings open on the testnet now, read from our follower every two minutes. Each row is one main-chain
+prime q, and how q splits in the ring decides how many ring primes it gives. Ring primes are in the same
+unit as the main chain, so what a ring issues adds to the <a href="economy.html">supply</a>. <span id="ring-note" class="small"></span></p>
+<table id="ring-list"><tr><th class="num">Ring</th><th>Degree</th><th class="num">D</th><th class="num">Mined up to</th><th class="num">Rows</th><th class="num">Ring primes</th><th class="num">Issued (P)</th><th class="num">Fed fund holds (P)</th></tr></table>
+<div id="ring-rows"></div>
+
 <h2>Status</h2>
 <table>
 <tr><th>Part</th><th>Status</th></tr>
@@ -295,6 +303,35 @@ chain is closer to that. Rings have no counterpart there.</p></div>
 </ul>
 
 </main>
+<script src="charts.js"></script>
+<script>
+(function () {
+  var NAMES = { inert: "inert (q stays prime)", split: "split (2 primes)", ramified: "ramified (P squared)",
+                split3: "split (3 primes)", partial3: "partial (1 prime of norm q)", ramified21: "ramified (P squared Q)",
+                ramified3: "ramified (P cubed)" };
+  // Ring primes per row: one for each prime above q of norm q (rings design R12).
+  var PRIMES = { inert: 0, split: 2, ramified: 1, split3: 3, partial3: 1, ramified21: 2, ramified3: 1 };
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  PC.load("/rings.json").then(function (d) {
+    set("ring-note", d.network + ", height " + PC.n(d.height) + ", updated " + PC.ago(Date.now() / 1000 - Date.parse(d.updated) / 1000) + ".");
+    var t = document.getElementById("ring-list"), box = document.getElementById("ring-rows");
+    if (!d.rings.length) { set("ring-note", "No ring is open on " + d.network + " yet."); return; }
+    d.rings.forEach(function (r) {
+      var tr = PC.html("tr", "", undefined, t);
+      PC.html("td", "num", r.number, tr); PC.html("td", "", r.degree === 3 ? "cubic" : "quadratic", tr);
+      PC.html("td", "num", r.d, tr); PC.html("td", "num", PC.n(Number(r.frontier)), tr);
+      var rows = 0, primes = 0;
+      Object.keys(r.rows).forEach(function (k) { rows += r.rows[k]; primes += r.rows[k] * (PRIMES[k] || 0); });
+      PC.html("td", "num", PC.n(rows), tr); PC.html("td", "num", PC.n(primes), tr);
+      PC.html("td", "num", PC.n(r.issued, 3), tr); PC.html("td", "num", PC.n(r.fed_held, 3), tr);
+      PC.html("h3", "", "Ring " + r.number + " (D = " + r.d + "): rows by how q splits", box);
+      var div = PC.html("div", "", undefined, box);
+      PC.bars(div, Object.keys(r.rows).map(function (k) { return { label: NAMES[k] || k, value: r.rows[k] }; }),
+              { unit: "rows", unitOne: "row", label: "rows of ring " + r.number + " by type" });
+    });
+  }).catch(function () { set("ring-note", "The live data is not available right now."); });
+})();
+</script>
 <footer class="site"><div class="bar">
   PrimeChain Next is in testnet. Testnet coins have no value. Code:
   <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>

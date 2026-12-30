@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -31,7 +32,7 @@
 version: issuance is a few public numbers that the validators vote on, and the goal is to keep the
 amount of money in step with what the economy produces, measured by inflation.</p>
 
-<h2>The issuance function</h2>
+<h2 id="issuance">The issuance function</h2>
 <p>New money enters the chain in two ways, both set by voted numbers:</p>
 <table>
 <tr><th>Number</th><th>What it is</th><th>Start</th></tr>
@@ -89,7 +90,7 @@ faster chain mints more, and α cannot fall below what mining costs. Any change 
 block pace, a parameter or a software upgrade, takes the long monetary notice, states its effect on
 issuance, and comes in small steps.</p>
 
-<h2>What the Fed watches</h2>
+<h2 id="fed-watches">What the Fed watches</h2>
 <div class="cards">
   <div class="card"><h3>Supply growth</h3><p>Monetary inflation: how fast the amount of money grows. Exact, computed on chain from issuance. <span class="tag built">built</span> (the data); shown by the explorer <span class="tag designed">designed</span></p></div>
   <div class="card"><h3>What a unit buys</h3><p>The price of the unit in outside money, from actual trades at the banks' FX desks: the median of the latest 16 settled trades per currency. Not an anonymous feed: accountable banks, real trades. <span class="tag built">built</span> (the price); an inflation measure over time <span class="tag designed">designed</span></p></div>

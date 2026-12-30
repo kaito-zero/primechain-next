@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a class="here" href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -60,7 +61,7 @@ are elliptic-curve schemes that a large enough quantum computer could break. The
 real advantage: an ML-DSA-65 signature is 3,309 bytes, against 64 bytes for Ed25519. PrimeChain Next
 pays that size from the start rather than migrating later.</p>
 
-<h2>Agreement: two-phase BFT consensus</h2>
+<h2 id="consensus">Agreement: two-phase BFT consensus</h2>
 <p>Validators agree on each decision in rounds of two votes, following the Tendermint algorithm
 (Buchman, Kwon and Milosevic, 2018). The proposer proposes; validators <em>prevote</em>; a quorum of
 prevotes for one value <em>locks</em> it; then validators <em>precommit</em>, and a quorum of precommits
@@ -75,7 +76,7 @@ could stall until the third came back. Next's two-phase rules decide without it 
 Both rule sets were checked in model tests with random message loss, delays and crashes, with no
 conflicting decisions. A test with four validators and one equivocator also found none.</p>
 
-<h3>The validator set and what it can survive</h3>
+<h3 id="validator-set">The validator set and what it can survive</h3>
 <p>The testnet runs three validators, all run by the founder, which is stated openly. With a quorum of 2
 of 3, the chain survives <strong>one crashed or offline validator, not one dishonest one</strong>. A model
 test shows a dishonest third validator could make the other two decide different values. The evidence

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Economics, live · PrimeChain Labs</title>
+<meta name="description" content="The money on the PrimeChain Next testnet, live: supply, where it went, the Fed fund, banks and cash.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a class="here" href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<nav class="live"><div class="bar"><span class="mark">Live testnet</span>
+  <a href="explorer.html">Chain explorer</a>
+  <a class="here" href="economy.html">Economics</a>
+  <a href="rings.html#live">Rings live</a>
+  <a href="governance.html">Governance</a>
+</div></nav>
+<main>
+<h1>Economics, live</h1>
+<p class="lead">Where every prime on the testnet came from and where it sits now: supply, the Fed fund, banks
+and cash. Read from our follower every two minutes. <span id="note"></span></p>
+
+<div class="tiles">
+  <div class="tile"><div class="label">Primes <a href="fed.html#issuance">issued</a></div><div class="value" id="t-issued">…</div><div class="sub" id="t-issued-sub">P, since genesis</div></div>
+  <div class="tile"><div class="label"><a href="fed.html#fed-fund">Fed fund</a></div><div class="value" id="t-fund">…</div><div class="sub" id="t-fund-sub">P held now</div></div>
+  <div class="tile"><div class="label"><a href="cash-fx.html#cash">Cash</a> outstanding</div><div class="value" id="t-cash">…</div><div class="sub">P in private notes</div></div>
+  <div class="tile"><div class="label"><a href="banks.html#founding">Banks</a></div><div class="value" id="t-banks">…</div><div class="sub" id="t-capital"></div></div>
+</div>
+
+<h2>Supply</h2>
+<p>Three things create primes. Each block pays a <a href="main-chain.html#rewards">reward</a> to the miners who covered its gap and closed it.
+Each <a href="rings.html#idea">ring</a> pays for its new ring primes, in the <a href="fed.html#unit">same unit</a> as the main chain: half to
+the <a href="rings.html#mining">ring's miner</a>, the rest to <a href="rings.html#who-gets">the holders of the main-chain primes below, the ring's founder and the Fed</a>.
+And the <a href="fed.html#fed-fund">Fed tax</a> takes 5% of all new money into the Fed fund. Everything else on this
+page moves primes that already exist.</p>
+<div id="c-supply"></div>
+
+<h2>The Fed fund</h2>
+<p>The fund is filled by the <a href="fed.html#fed-fund">Fed tax</a> and by <a href="cash-fx.html#cash-rules">cash stamps</a>; it <a href="fed.html#pay">pays validators</a> for the blocks they sign and
+funds the <a href="puzzles.html">puzzle prizes</a>. Its balance over time:</p>
+<div id="c-fund"></div>
+
+<h3>Where primes went</h3>
+<p class="small">Every credit since genesis, by what caused it. <a href="main-chain.html#transfers">Transfers</a> count once, at the receiver.</p>
+<table id="flows"><tr><th>What</th><th class="num">P</th><th class="num">Times</th></tr></table>
+
+<h2>Banks</h2>
+<p class="small" id="rates"></p>
+<table id="banks"><tr><th>Bank</th><th class="num">Capital (P)</th><th class="num">Deposits (P)</th><th class="num">Customers</th><th class="num">Fed shares (P)</th><th>State</th></tr></table>
+<p class="small" id="bank-extra"></p>
+
+<h2>Cash</h2>
+<p><a href="cash-fx.html#cash">Cash notes</a> are private: the chain sees how much each kind holds, never who holds
+it. Value held for notes not yet redeemed, by denomination:</p>
+<div id="c-cash"></div>
+
+<p>More: <a href="explorer.html">Chain explorer</a>, <a href="monetary-policy.html">monetary policy</a>,
+<a href="banks.html">banks</a>, <a href="status.html">status and roadmap</a>.</p>
+</main>
+<script src="charts.js"></script>
+<script>
+(function () {
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  function pct(bp) { return (bp / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%"; }
+  function denom(c) { return c.stamp ? "stamps" : PC.n(c.denomination / 1e6, 6) + " P"; }
+  PC.load("/economy.json").then(function (d) {
+    var now = Date.now() / 1000, fresh = now - Date.parse(d.updated) / 1000;
+    set("note", d.network + ", height " + PC.n(d.height) + ", updated " + PC.ago(fresh) + "." +
+        (fresh > 1800 ? " The data is old: the follower or the publisher may be stopped." : ""));
+    set("t-issued", PC.n(d.issued, 2));
+    set("t-issued-sub", "P: " + PC.n(d.issued - d.rings_issued, 2) + " main chain, " + PC.n(d.rings_issued, 2) + " rings");
+    set("t-fund", PC.n(d.fed_fund, 2));
+    set("t-fund-sub", "P: " + PC.n(d.fed_fund_main, 2) + " main chain, " + PC.n(d.fed_fund_rings, 2) + " in ring primes");
+    set("t-cash", PC.n(d.cash_outstanding, 3));
+    var active = d.banks.filter(function (b) { return b.active && !b.frozen; });
+    set("t-banks", active.length);
+    set("t-capital", PC.n(active.reduce(function (s, b) { return s + b.capital; }, 0)) + " P capital");
+    PC.lines(document.getElementById("c-supply"), [
+      { name: "block rewards", points: d.history.map(function (s) { return [s[0], s[2]]; }) },
+      { name: "rings", points: d.history.map(function (s) { return [s[0], s[6] || 0]; }) },
+      { name: "Fed tax (main chain)", points: d.history.map(function (s) { return [s[0], s[3]]; }) }
+    ], { unit: "P", digits: 2, label: "primes issued over time, by source" });
+    PC.lines(document.getElementById("c-fund"), [{ name: "Fed fund", points: d.history.map(function (s) { return [s[0], s[4]]; }) }],
+             { unit: "P", digits: 2, height: 180, fit: true, label: "Fed fund balance over time" });
+    var t = document.getElementById("flows");
+    d.flows.slice().sort(function (a, b) { return b.total - a.total; }).forEach(function (f) {
+      var tr = PC.html("tr", "", undefined, t);
+      PC.html("td", "", f.what, tr); PC.html("td", "num", PC.n(f.total, 2), tr); PC.html("td", "num", PC.n(f.count), tr);
+    });
+    var r = document.getElementById("rates");
+    r.textContent = "";
+    var dw = PC.html("a", "", "discount rate", undefined); dw.href = "fed.html#discount-window";
+    r.appendChild(document.createTextNode("The Fed's ")); r.appendChild(dw);
+    r.appendChild(document.createTextNode(" (a loan to a bank): " + (d.discount_rate_bp === null ? "–" : pct(d.discount_rate_bp)) +
+        " a year. Interbank rate: " + (d.interbank_rate_bp === null ? "no samples yet" : pct(d.interbank_rate_bp)) + "."));
+    var bt = document.getElementById("banks");
+    d.banks.forEach(function (b) {
+      var tr = PC.html("tr", "", undefined, bt);
+      PC.html("td", "", b.name, tr); PC.html("td", "num", PC.n(b.capital, 2), tr); PC.html("td", "num", PC.n(b.deposits, 2), tr);
+      PC.html("td", "num", PC.n(b.customers), tr); PC.html("td", "num", PC.n(b.fed_shares, 2), tr);
+      PC.html("td", "", b.frozen ? "frozen" : b.active ? "active" + (b.reserve_short ? ", reserve short" : "") : "waiting", tr);
+    });
+    set("bank-extra", "Redemptions waiting: " + d.redemptions_waiting + ". Fed loans open: " + d.loans + ".");
+    PC.bars(document.getElementById("c-cash"), d.cash.filter(function (c) { return !c.stamp; }).map(function (c) {
+      return { label: denom(c) + " notes", value: c.outstanding };
+    }), { unit: "P", digits: 3, label: "cash outstanding by denomination" });
+  }).catch(function () { set("note", "The live data is not available right now."); });
+})();
+</script>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chain explorer · PrimeChain Labs</title>
+<meta name="description" content="The PrimeChain Next testnet, live: blocks, closing primes, pace, frontier and the miners who close blocks.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a class="here" href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<nav class="live"><div class="bar"><span class="mark">Live testnet</span>
+  <a class="here" href="explorer.html">Chain explorer</a>
+  <a href="economy.html">Economics</a>
+  <a href="rings.html#live">Rings live</a>
+  <a href="governance.html">Governance</a>
+</div></nav>
+<main>
+<h1>Chain explorer</h1>
+<p class="lead">The testnet as it runs: every <a href="main-chain.html#one-block">block closes with the next prime</a>. Read from our
+<a href="software.html">follower</a> every two minutes. <span id="note"></span></p>
+
+<div class="tiles">
+  <div class="tile"><div class="label"><a href="main-chain.html#height">Height</a></div><div class="value" id="t-height">…</div><div class="sub" id="t-network"></div></div>
+  <div class="tile"><div class="label"><a href="main-chain.html#frontier">Frontier</a> (largest prime)</div><div class="value" id="t-frontier">…</div><div class="sub">every prime below it closed a block</div></div>
+  <div class="tile"><div class="label">Blocks per hour</div><div class="value" id="t-pace">…</div><div class="sub" id="t-pace-sub"></div></div>
+  <div class="tile"><div class="label"><a href="security.html#validator-set">Validators</a> active</div><div class="value" id="t-validators">…</div><div class="sub" id="t-build"></div></div>
+</div>
+
+<h2>Pace</h2>
+<p class="small">Blocks in each clock hour (UTC), from our samples (the last 48 hours). An hour shows once it is over.</p>
+<div id="c-pace"></div>
+
+<h2>Frontier</h2>
+<p class="small">The largest prime that has closed a block, over time (<a href="main-chain.html#frontier">the frontier</a>).</p>
+<div id="c-frontier"></div>
+
+<h2>Latest blocks</h2>
+<p class="small">Each block covers a gap of composite numbers (the <a href="main-chain.html#rewards">ranges</a>) and closes with the prime after it.
+Times are the follower's clock, approximate.</p>
+<table id="blocks"><tr><th class="num">Height</th><th>Time</th><th class="num">Closing prime</th><th>Gap</th><th>Closed by</th></tr></table>
+
+<h2>Who closes blocks</h2>
+<p class="small">Closing primes over the last 1,000 blocks, by <a href="main-chain.html#rewards">miner</a> address (shortened; hover for the full one).</p>
+<div id="c-closers"></div>
+
+<p>More: <a href="economy.html">Economics</a> (supply, the Fed fund, banks, cash), <a href="rings.html#live">rings live</a>,
+<a href="puzzles.html">puzzles</a>, <a href="status.html">status and roadmap</a>.</p>
+</main>
+<script src="charts.js"></script>
+<script>
+(function () {
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  PC.load("/chain.json").then(function (d) {
+    var now = Date.now() / 1000, fresh = now - Date.parse(d.updated) / 1000;
+    set("t-height", PC.n(d.height));
+    set("t-network", d.network);
+    set("t-frontier", PC.n(Number(d.frontier)));
+    set("t-validators", d.validators_active);
+    set("t-build", "our follower: build " + d.build.slice(0, 7));
+    var gap = Math.max(0, Math.round(Date.parse(d.updated) / 1000 - d.last_block_time));
+    set("note", "Updated " + PC.ago(fresh) + "; the last block then was " + gap + " s old." +
+        (fresh > 1800 ? " The data is old: the follower or the publisher may be stopped." : ""));
+    var h = d.history;
+    // Blocks per hour: the height gained in each clock hour of the samples.
+    var hours = [], byHour = {};
+    h.forEach(function (s) { var k = Math.floor(s[0] / 3600); if (!(k in byHour)) { byHour[k] = [s[1], s[1]]; hours.push(k); } byHour[k][1] = s[1]; });
+    var cols = [];
+    for (var i = 1; i < hours.length; i++) {
+      var k = hours[i], prev = byHour[hours[i - 1]];
+      cols.push({ label: PC.when(k * 3600).slice(6, 11), title: PC.when(k * 3600), value: Math.max(0, byHour[k][1] - prev[1]) });
+    }
+    cols = cols.slice(-48);
+    // Blocks per hour: over the last 60 minutes of samples, or over what there is (at least 10 minutes).
+    var last = h[h.length - 1], from = null;
+    for (var j = h.length - 1; j >= 0; j--) { from = h[j]; if (last[0] - h[j][0] >= 3600) break; }
+    var span = from ? last[0] - from[0] : 0;
+    if (span >= 600) {
+      set("t-pace", PC.n((last[1] - from[1]) * 3600 / span));
+      set("t-pace-sub", span >= 3600 ? "over the last hour" : "over the last " + Math.round(span / 60) + " minutes");
+    } else {
+      set("t-pace", "…");
+      set("t-pace-sub", "measured once 10 minutes of samples are in");
+    }
+    PC.columns(document.getElementById("c-pace"), cols, { unit: "blocks", label: "blocks per hour" });
+    PC.lines(document.getElementById("c-frontier"), [{ name: "frontier", points: h.map(function (s) { return [s[0], Number(s[2])]; }) }],
+             { label: "frontier over time", fit: true });
+    var t = document.getElementById("blocks");
+    d.blocks.forEach(function (b) {
+      var tr = PC.html("tr", "", undefined, t);
+      PC.html("td", "num", PC.n(b.height), tr);
+      PC.html("td", "", b.time ? PC.when(b.time).slice(6) : "", tr);
+      PC.html("td", "num", PC.n(Number(b.prime)), tr);
+      PC.html("td", "", b.gap ? PC.n(Number(b.gap[0])) + " to " + PC.n(Number(b.gap[1])) : "", tr);
+      var c = PC.html("td", "", undefined, tr), code = PC.html("code", "", PC.short(b.by), c);
+      code.title = b.by;
+    });
+    PC.bars(document.getElementById("c-closers"), d.closers.map(function (c) { return { label: PC.short(c.address), value: c.primes }; }),
+            { unit: "blocks", label: "closing primes by miner" });
+  }).catch(function () { set("note", "The live data is not available right now."); });
+})();
+</script>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

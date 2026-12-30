@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -34,14 +35,14 @@
 <p>Since testnet 8 (28 December 2026) validators are paid a <strong>salary</strong> from the fund for the blocks they sign. <span class="tag built">built</span></p>
 <p>Next, designed and not yet in code: pay for other infrastructure, and the fund's <strong>target</strong>, a lending core plus an operating reserve, at which the tax stops. <span class="tag designed">designed</span></p></div>
 
-<h2>The unit</h2>
+<h2 id="unit">The unit</h2>
 <p>One prime (written "1 P") is 1,000,000 micro-units. This is fixed. It is a measure, like 1 bitcoin = 100,000,000 satoshi. It is not "what a block pays". If validators vote the block reward down to 800,000 micro-units, a block pays 0.8 P. <span class="tag built">built</span></p>
 
 <h2>Every prime is an asset</h2>
 <p>Wallets hold units of concrete primes: units of 61 (written p61), units of 67, and so on. All micro-units are equal as money. A payment of "10 P" is 10,000,000 micro-units in any mix of primes the sender holds; the wallet picks the mix. <span class="tag built">built</span></p>
 <p>Primes are not equal as holdings. When a prime splits in a newly opened ring (a number field), its holders receive a share of the new ring's issuance. So two holdings with the same face value can carry different future income, like bonds with different coupons. See the <a href="rings.html">Rings</a> page.</p>
 
-<h2>Issuance: voted numbers, not a schedule</h2>
+<h2 id="issuance">Issuance: voted numbers, not a schedule</h2>
 <p>There is no halving and no decay curve. Issuance is set by a few plain numbers that the validators vote on. The numbers, their limits and every pending change are public.</p>
 <table>
 <tr><th>#</th><th>Number</th><th>Start</th><th>Status</th></tr>
@@ -75,7 +76,7 @@
 <p>Every accepted ring adds money: each new ring prime issues a fixed value (parameter 17). So the number of rings the validators let open (κ) is the second money lever, next to the main reward. <span class="tag designed">designed</span></p>
 <p>This lever works differently from a central bank's. New ring money reaches existing holders as income, not as cheap credit. Opening more rings therefore raises the income of prime holdings, and with it lending rates. That is the reverse of a conventional easing, and the design notes say it must be understood before κ is set. In the project's own model, accepting 10 rings a year gives supply growth of about 19% in year 11. That is a model, not a forecast.</p>
 
-<h2>The Fed fund and the Fed tax</h2>
+<h2 id="fed-fund">The Fed fund and the Fed tax</h2>
 <p>The Fed fund is one keyless account. Nobody holds its key. Only the chain's rules move it. The account exists in code; banks already pay Fed shares into it, and discount-window loans come out of it. <span class="tag built">built</span></p>
 <p><strong>All protocol income</strong> goes to it: the Fed tax, transfer fees, and the ring share that would go to holders of the genesis primes 2 and 3 (which have no holders). Transfer fees are collected and moved to the fund every 100 blocks. Until validator pay is built, validators are not paid. <span class="tag built">built</span></p>
 
@@ -94,7 +95,7 @@
 <h3>The target</h3>
 <p>The target (parameter 93) has two parts. The <strong>lending core</strong> is sized to the banking system's liabilities (proposed: a share of total bank deposits, with a fixed minimum). Running costs never touch it. The <strong>operating reserve</strong> is a voted number of epochs of pay and dividends, so pay continues through a slow patch. Before any bank exists, the fund simply fills. <span class="tag designed">designed</span></p>
 
-<h3>Pay, like a salary <span class="tag built">built</span></h3>
+<h3 id="pay">Pay, like a salary <span class="tag built">built</span></h3>
 <p>Built on testnet 8: 0.5 P per validator per epoch of 100 blocks (parameter 94), for having signed at least half of the epoch's blocks (parameter 95). All pay together is at most half of the epoch's income, a rule in the code and not a number validators can vote, because they vote their own pay. Each block records who signed the one before it, one bit per validator, so a replay counts the same. Pay goes to the payout address in the validator's record, so its key need not be on the server.</p>
 <ul>
 <li>A fixed, voted amount per epoch for each paid role. A number, not a share, so it does not grow with issuance.</li>
@@ -103,7 +104,7 @@
 <li>Validators come first. Observers (servers that sign checkpoints) and other infrastructure follow once the chain can measure their work.</li>
 </ul>
 
-<h3>Order of payments, each epoch</h3>
+<h3 id="epoch">Order of payments, each epoch</h3>
 <ol>
 <li>Pay: validators, then observers and other infrastructure.</li>
 <li>The capped dividend on Fed shares (about 6%, as at the US Fed).</li>
@@ -112,7 +113,7 @@
 </ol>
 <p>If income and the operating reserve run short, payments stop in that order. What is unpaid is not carried as a debt. The lending core is never used for running costs. <span class="tag designed">designed</span></p>
 
-<h2>The discount window</h2>
+<h2 id="discount-window">The discount window</h2>
 <p>The Fed lends to banks under <strong>Bagehot's rule</strong> (1873): in a crisis, lend freely, at a penalty rate, against good collateral. Ours adds one limit: <strong>a limited purse</strong>. The fund lends only what it holds. It never creates units and never lends out one bank's reserves to another. If the fund is empty, the Fed cannot rescue anyone. <span class="tag built">built</span></p>
 <p>As built (2026-12-07): a bank pledges short notes that <em>another</em> bank answers for. Each counts at what it still owes minus a 20% haircut. Loans last at most 345,600 blocks. A bank may borrow at most 10 times its paid-in Fed shares. The rate is the chain's own interbank rate plus 2%, at least 5% and at most 20% a year, fixed at borrowing. A loan owes interest only for the blocks it was used, with a minimum of about a day. If the bank does not repay by the deadline, the chain collects the debt itself from the bank's operations accounts (never from its reserve). If that is not enough, the bank is frozen and the pledged notes pass to the loan's own keyless account: what borrowers pay on them goes to the fund until the debt is paid, and then the remaining notes and any surplus go back to the bank (rules of 17 December 2026, live since testnet 5). Ring-secured collateral (30% haircut) is designed but not yet accepted. Details are on the <a href="banks.html">Banks</a> page.</p>
 

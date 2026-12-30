@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Governance · PrimeChain Labs</title>
+<meta name="description" content="How the PrimeChain Next testnet is governed, live: the key settings, every vote on chain and who cast it, the validators.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a class="here" href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<nav class="live"><div class="bar"><span class="mark">Live testnet</span>
+  <a href="explorer.html">Chain explorer</a>
+  <a href="economy.html">Economics</a>
+  <a href="rings.html#live">Rings live</a>
+  <a class="here" href="governance.html">Governance</a>
+</div></nav>
+<main>
+<h1>Governance</h1>
+<p class="lead">The chain's settings are <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/protocol-parameters.md">protocol
+parameters</a>, changed only by a vote of the <a href="security.html#validator-set">validators</a>, signed and recorded in the blocks, and
+in force only after a notice period (<a href="fed.html#issuance">voted numbers, not a schedule</a>). Read from our follower every
+two minutes. <span id="note"></span></p>
+
+<div class="tiles">
+  <div class="tile"><div class="label">Validators</div><div class="value" id="t-validators">…</div><div class="sub" id="t-quorum"></div></div>
+  <div class="tile"><div class="label">Open votes</div><div class="value" id="t-open">…</div><div class="sub">open or scheduled</div></div>
+  <div class="tile"><div class="label">Proposals decided</div><div class="value" id="t-decided">…</div><div class="sub" id="t-network"></div></div>
+  <div class="tile"><div class="label">Settings changed</div><div class="value" id="t-changed">…</div><div class="sub">since genesis, by vote</div></div>
+</div>
+
+<h2>Key settings</h2>
+<p class="small">The values in force now. "Since" is the block from which a value applies; 0 means it is the
+genesis value.</p>
+<table id="key"><tr><th>Setting</th><th class="num">Value</th><th class="num">Since</th></tr></table>
+
+<h2>Votes</h2>
+<p>A proposal passes when a <a href="security.html#consensus">quorum</a> of validators sign it (two thirds, rounded up), and takes effect at the
+<a href="main-chain.html#height">height</a> it names, after the notice. Open and scheduled proposals come first, then every decided one on this
+testnet, newest first.</p>
+<table id="votes"><tr><th>Proposal</th><th>Outcome</th><th>Signed by</th></tr></table>
+<p class="small" id="votes-note"></p>
+
+<h2>Validators</h2>
+<table id="validators"><tr><th>Key</th><th>Pays to</th></tr></table>
+<table id="nodes"><tr><th>Node</th><th>Answering</th><th class="num">Height</th><th>Build</th></tr></table>
+
+<h2>All parameters</h2>
+<details class="pc-table"><summary>Show all parameters</summary>
+<p class="small">Raw values as the chain holds them: amounts in micro-units (1 P = 1,000,000), shares in basis
+points (100 = 1%). Meanings: <a href="https://github.com/midlincoln/primechain-next/blob/main/docs/protocol-parameters.md">protocol-parameters.md</a>.</p>
+<table id="all"><tr><th class="num">Id</th><th>Name</th><th class="num">Value</th><th class="num">Since</th></tr></table>
+</details>
+
+<p>More: <a href="explorer.html">Chain explorer</a>, <a href="economy.html">Economics</a>, <a href="fed.html">Money &amp; Fed</a>,
+<a href="status.html">status and roadmap</a>.</p>
+</main>
+<script src="charts.js"></script>
+<script>
+(function () {
+  // The key settings: code id, group, what it is, how to show the raw value.
+  var KEY = [
+    ["Main chain", 1, "reward per prime closed (one block)", "P", "main-chain.html#rewards"],
+    ["Main chain", 2, "share of the reward to the closing prime's finder (the rest to the ranges)", "pct", "main-chain.html#rewards"],
+    ["Main chain", 5, "minimum fee per piece of a transaction", "P", "main-chain.html#transfers"],
+    ["Fed", 81, "Fed tax: share of all new money paid into the Fed fund", "pct", "fed.html#fed-fund"],
+    ["Fed", 84, "validator pay per epoch, from the Fed fund", "P", "fed.html#pay"],
+    ["Fed", 85, "share of an epoch's blocks a validator must sign to be paid", "pct", "fed.html#pay"],
+    ["Fed", 7, "epoch length", "blocks", "fed.html#epoch"],
+    ["Fed", 65, "discount rate (Fed loans to banks), at least, a year", "pct", "fed.html#discount-window"],
+    ["Rings", 14, "value of a new ring prime", "P", "rings.html#who-gets"],
+    ["Rings", 18, "share of a ring prime to holders of the primes below", "pct", "rings.html#who-gets"],
+    ["Rings", 19, "share of a ring prime to the ring's founder", "pct", "rings.html#who-gets"],
+    ["Rings", 86, "highest ring degree that may open (2 quadratic, 3 cubic)", "n", "rings.html#beyond"],
+    ["Rings", 40, "open rings, at most", "n", "rings.html#opening"],
+    ["Rings", 31, "all rings paused", "onoff", "rings.html#opening"],
+    ["Banks", 58, "capital of a new bank, at least", "P", "banks.html#founding"],
+    ["Banks", 62, "reserve ratio on demand deposits, at least", "pct", "banks.html#deposits"],
+    ["Banks", 63, "Fed shares a bank subscribes at founding, of its capital", "pct", "banks.html#founding"],
+    ["Banks", 59, "waiting period of a new bank before deposits", "blocks", "banks.html#founding"],
+    ["Cash", 32, "cash in circulation, at most (0: no total limit)", "P", "cash-fx.html#cash-rules"],
+    ["Cash", 33, "cash per kind, at most (0: no limit per kind)", "P", "cash-fx.html#cash-rules"],
+    ["Curve work", 87, "size of each height's field prime", "bits", "additional-work.html#curve-work"],
+    ["Curve work", 88, "curve items with each closing prime (0: off)", "n", "additional-work.html#curve-work"],
+    ["Votes", 8, "notice between a vote passing and its effect", "blocks", "fed.html#issuance"]
+  ];
+  var GROUP = { "Main chain": "main-chain.html", "Fed": "fed.html", "Rings": "rings.html", "Banks": "banks.html",
+                "Cash": "cash-fx.html#cash", "Curve work": "additional-work.html", "Votes": "fed.html#issuance" };
+  function set(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; }
+  function show(raw, fmt) {
+    var v = Number(raw);
+    if (fmt === "P") return PC.n(v / 1e6, 6) + " P";
+    if (fmt === "pct") return PC.n(v / 100, 2) + "%";
+    if (fmt === "blocks") return PC.n(v) + " blocks";
+    if (fmt === "bits") return PC.n(v) + " bits";
+    if (fmt === "onoff") return v ? "yes" : "no";
+    return PC.n(v);
+  }
+  function cell(tr, cls, text, title) { var td = PC.html("td", cls, text, tr); if (title) td.title = title; return td; }
+  PC.load("/governance.json").then(function (d) {
+    var now = Date.now() / 1000, fresh = now - Date.parse(d.updated) / 1000;
+    set("note", d.network + ", height " + PC.n(d.height) + ", updated " + PC.ago(fresh) + "." +
+        (fresh > 1800 ? " The data is old: the follower or the publisher may be stopped." : ""));
+    set("t-validators", d.validators.length);
+    set("t-quorum", "a vote needs " + d.quorum + " of " + d.validators.length);
+    var open = d.proposals.filter(function (p) { return p.status === "open" || p.status === "scheduled"; });
+    var decided = d.proposals.filter(function (p) { return p.status === "decided"; });
+    set("t-open", open.length);
+    set("t-decided", decided.length);
+    set("t-network", "on " + d.network);
+    var byId = {};
+    d.params.forEach(function (p) { byId[p.id] = p; });
+    set("t-changed", d.params.filter(function (p) { return p.history.length > 1; }).length);
+    var kt = document.getElementById("key"), group = "";
+    KEY.forEach(function (k) {
+      var p = byId[k[1]];
+      if (!p) return;
+      if (k[0] !== group) {
+        group = k[0];
+        var gr = PC.html("tr", "", undefined, kt), th = PC.html("th", "", undefined, gr);
+        var ga = PC.html("a", "", group, th);
+        ga.href = GROUP[group];
+        th.colSpan = 3;
+      }
+      var tr = PC.html("tr", "", undefined, kt);
+      var a = PC.html("a", "", k[2], cell(tr, "", undefined, "parameter " + p.id + ": " + p.name));
+      a.href = k[4];
+      cell(tr, "num", show(p.value, k[3]));
+      cell(tr, "num", PC.n(p.since));
+    });
+    var vt = document.getElementById("votes");
+    var list = open.concat(d.proposals.filter(function (p) { return open.indexOf(p) < 0; }).reverse());
+    list.forEach(function (p) {
+      var tr = PC.html("tr", "", undefined, vt);
+      var what = PC.html("td", "", undefined, tr);
+      PC.html("strong", "", p.kind, what);
+      if (p.summary) PC.html("div", "small", p.summary, what);
+      var outcome = p.status === "decided" ? "decided, in force from " + PC.n(p.effective)
+                  : p.status === "scheduled" ? "scheduled for " + PC.n(p.effective)
+                  : p.status === "open" ? "open, " + p.voters.length + " of " + d.quorum + " votes, until " + PC.n(p.expiry)
+                  : "not passed";
+      cell(tr, "", outcome);
+      cell(tr, "", p.voters.map(function (v) { return v.key + " (block " + PC.n(v.height) + ")"; }).join(", "));
+    });
+    if (!list.length) set("votes-note", "No votes on this testnet yet.");
+    else if (d.votes_truncated) set("votes-note", "Only the newest votes fit in one answer; older ones are left out.");
+    var va = document.getElementById("validators");
+    d.validators.forEach(function (v) {
+      var tr = PC.html("tr", "", undefined, va);
+      PC.html("code", "", v.key, PC.html("td", "", undefined, tr));
+      var c = PC.html("code", "", PC.short(v.payout), PC.html("td", "", undefined, tr));
+      c.title = v.payout;
+    });
+    var nt = document.getElementById("nodes");
+    d.nodes.forEach(function (x) {
+      var tr = PC.html("tr", "", undefined, nt);
+      cell(tr, "", x.endpoint);
+      cell(tr, "", x.answering ? "yes" : "no");
+      cell(tr, "num", x.answering ? PC.n(x.height) : "–");
+      cell(tr, "", x.answering ? x.build.slice(0, 7) : "–");
+    });
+    var at = document.getElementById("all");
+    d.params.forEach(function (p) {
+      var tr = PC.html("tr", "", undefined, at);
+      cell(tr, "num", p.id); cell(tr, "", p.name); cell(tr, "num", PC.n(Number(p.value))); cell(tr, "num", PC.n(p.since));
+    });
+  }).catch(function () { set("note", "The live data is not available right now."); });
+})();
+</script>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>

@@ -21,6 +21,7 @@
     <a href="puzzles.html">Puzzles</a>
     <a href="security.html">Security</a>
     <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
     <a href="status.html">Status</a>
     <a href="frontier/index.html">Frontier</a>
   </nav>
@@ -35,7 +36,7 @@
 <h2>Why banks, on a chain where anyone can pay anyone?</h2>
 <p>Payments are not the reason. On chain, anyone can send money anywhere. A bank's real services are <strong>loans</strong> and <strong>currency exchange</strong> (see <a href="cash-fx.html">Cash &amp; FX</a>). Taking deposits is each bank's choice. A bank also offers protection a bare address lacks: it knows its customers and can, in the design, recover an account after a lost key.</p>
 
-<h2>Founding a bank</h2>
+<h2 id="founding">Founding a bank</h2>
 <p>Nobody approves a bank. It only has to meet rules that are the same for everyone. <span class="tag built">built</span></p>
 <ul>
 <li><strong>Capital first:</strong> the founders move their capital to the bank's operations address with ordinary transfers, as many as they need.</li>
@@ -46,7 +47,7 @@
 <li><strong>Owners:</strong> shares follow contributions. A default charter applies to every bank today (more than half of shares passes a decision, two thirds closes the bank). Owner votes and charter choices are <span class="tag designed">designed</span>.</li>
 </ul>
 
-<h2>Deposits and reserves</h2>
+<h2 id="deposits">Deposits and reserves</h2>
 <p>A customer deposits by sending primes to a bank's deposit address. The chain credits the customer a "deposit at bank X". The primes now belong to the bank; the customer holds the bank's promise to pay on demand. <span class="tag built">built</span></p>
 <p><strong>Reserves are held by the Fed, in keyless accounts.</strong> Each active bank has a reserve account with no private key. Only the chain's rules move it. In the same transaction as each deposit, the chain moves ρ of it (the reserve ratio, 10% to start) into the reserve account. Every 100 blocks it tops the reserve back up from the bank's operations addresses. A bank that cannot fill it is "short" and takes no new deposits until it can. A bank may withdraw reserves above the required level. <span class="tag built">built</span></p>
 <p><strong>Interest:</strong> each bank sets one yearly rate for its demand deposits. A rise applies at once. A cut applies only after 1,000 blocks of notice, so customers can leave first. The chain credits interest every 100 blocks. <span class="tag built">built</span></p>
@@ -85,7 +86,7 @@
 <p>A ring's founder share is an income stream paid with every main-chain prime, without end. The design treats it like land: it yields rent, can be sold, and can be mortgaged. The owner keeps the ring and its income while paying. If payments are overdue, the lender may take the income until the arrears are paid. After a grace period, the lender can force an auction, not a seizure, and the owner keeps any surplus. <span class="tag designed">designed</span></p>
 <p>Ring liens are not in code yet. Today the discount window accepts only short notes that another, independent bank answers for.</p>
 
-<h2>Safety rules</h2>
+<h2 id="safety">Safety rules</h2>
 <table>
 <tr><th>Rule</th><th>Start</th><th>Model</th><th>Status</th></tr>
 <tr><td>Reserve ratio ρ on demand deposits</td><td>10% (0% on term deposits)</td><td>US reserve requirement of past decades</td><td><span class="tag built">built</span> (demand deposits)</td></tr>
