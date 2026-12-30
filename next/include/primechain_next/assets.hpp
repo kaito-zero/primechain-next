@@ -146,6 +146,12 @@ public:
     // The same one by one, from `from` on, until f returns false: for an address with very many (the Fed
     // fund holds a little of every prime), so the cost follows what is needed, not what is held.
     void scanHeld(const Address& a, const std::optional<AssetId>& from, const std::function<bool(const AssetId&)>& f) const;
+    // The Awards table (docs/wallet-ring-holdings.md): ring primes a row paid to an address, in asset order from
+    // `from` on, until f returns false. Read by no rule. noteAward adds one; rebuildAwards writes every row's
+    // awards again (for a store made before the table) and returns how many entries it wrote.
+    void noteAward(const AssetId& x, const Address& a);
+    void scanAwards(const Address& a, const std::optional<AssetId>& from, const std::function<bool(const AssetId&)>& f) const;
+    std::uint64_t rebuildAwards();
     // Main-chain primes only (2026-12-27): all an address holds, together, and its holdings one by one, the
     // largest first (equal ones: the smaller prime first), until f returns false.
     Amount mainTotal(const Address& a) const;

@@ -882,7 +882,14 @@ void runSchedule(Engine& e, const Vectors& vec, IssuanceRun& run, std::uint64_t 
 }
 
 // Compare every award with the simulation, to the last unit.
+std::set<Bytes> awardKeys(const AssetLedger& l) {
+    std::set<Bytes> out;
+    l.state().scanPrefix(state::Table::Awards, {}, [&](const Bytes& k, const Bytes&) { return out.insert(k), true; });
+    return out;
+}
+
 void compareIssuance(const Engine& e, const Vectors& vec, const IssuanceRun& run) {
+    std::uint64_t award_pairs = 0;
     std::map<std::uint64_t, long> ring_d;
     for (const auto& r : vec.rings) ring_d[r.k] = r.d;
     std::vector<std::string> lines;
@@ -906,6 +913,12 @@ void compareIssuance(const Engine& e, const Vectors& vec, const IssuanceRun& run
                 Amount held;
                 for (const auto& [a, amount] : e.assets().holders(x)) {
                     require(amount == e.assets().due(x, a), "no transfers: owned = due");
+                    // Never moved, so no balance entry (Holdings), but the Awards table names it for the wallets.
+                    bool in_held = false, in_awards = false;
+                    e.assets().scanHeld(a, x, [&](const AssetId& y) { return in_held = y == x, false; });
+                    e.assets().scanAwards(a, x, [&](const AssetId& y) { return in_awards = y == x, false; });
+                    require(!in_held && in_awards, "an award never moved is in Awards, not in Holdings");
+                    ++award_pairs;
                     if (a == fedFundAddress()) {  // the simulation leaves the share of 2 and 3 unissued
                         require(q <= 3, "without a tax the Fed fund gets only the share of 2 and 3");
                         held = *held.add(amount);
@@ -926,6 +939,14 @@ void compareIssuance(const Engine& e, const Vectors& vec, const IssuanceRun& run
         total += issued;
     }
     require(due == vec.due, "every address is due what the simulation pays");
+    {  // the Awards table: one entry per (address, ring prime) paid, and a rebuild from the rows writes the same
+        AssetLedger copy = e.assets();
+        const auto built = awardKeys(copy);
+        require(built.size() == award_pairs, "Awards: one entry for every holder of every ring prime");
+        for (const auto& k : built) copy.state().erase(state::Table::Awards, k);
+        require(awardKeys(copy).empty(), "Awards erased in the copy");
+        require(copy.rebuildAwards() == award_pairs && awardKeys(copy) == built, "Awards: a rebuild from the rows writes the same table");
+    }
     std::sort(lines.begin(), lines.end());
     std::string all;
     for (const auto& l : lines) all += l;

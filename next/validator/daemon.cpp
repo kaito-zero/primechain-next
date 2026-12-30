@@ -2036,18 +2036,31 @@ wire::Account Daemon::accountOf(const Address& address, const std::optional<wire
     a.nonce = e.nonce(address);
     a.key_registered = e.hasKey(address);
     a.piece_fee = e.minFee();
-    // Its holdings in asset order, from the cursor on, and no further than one page.
-    e.assets().scanHeld(address, after, [&](const AssetId& x) {
-        if (after && !(*after < x)) return true;
-        const Amount owned = e.assets().owned(x, address);
-        if (owned == Amount{}) return true;
+    // Its holdings in asset order, from the cursor on, and no further than one page: the assets it has balance
+    // entries for (Holdings) and the ring primes rows paid it (Awards, docs/wallet-ring-holdings.md), merged.
+    // Each list gives at most one page past the cursor; the first page of their union is in those.
+    const std::size_t want = wire::kMaxHoldings + 1;
+    std::map<AssetId, Amount> found;
+    auto take = [&](std::size_t& n) {
+        return [&](const AssetId& x) {
+            if (after && !(*after < x)) return true;
+            if (found.count(x)) return ++n < want;
+            const Amount owned = e.assets().owned(x, address);
+            if (owned == Amount{}) return true;
+            found.emplace(x, owned);
+            return ++n < want;
+        };
+    };
+    std::size_t held = 0, awarded = 0;
+    e.assets().scanHeld(address, after, take(held));
+    e.assets().scanAwards(address, after, take(awarded));
+    for (const auto& [x, owned] : found) {
         if (a.holdings.size() >= wire::kMaxHoldings) {
             a.truncated = true;
-            return false;
+            break;
         }
         a.holdings.push_back({x.ring, x.q, x.i, owned});
-        return true;
-    });
+    }
     return a;
 }
 

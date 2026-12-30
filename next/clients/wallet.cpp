@@ -272,8 +272,22 @@ int balance() {
         print(*a);
         std::size_t n = 0;
         const Amount t = mainTotal(*a, n);
-        grand = *grand.add(t);
         std::cout << "total: " << primeText(t) << " P in " << n << " prime(s)" << (i ? " (watched)" : "") << "\n";
+        // Ring primes are in the same unit (rings design R11): one line per ring, then everything together.
+        std::map<std::uint64_t, std::pair<Amount, std::size_t>> rings;
+        for (const auto& h : a->holdings)
+            if (h.ring != 0 && h.amount != Amount(0)) {
+                auto& [sum, count] = rings[h.ring];
+                sum = *sum.add(h.amount);
+                ++count;
+            }
+        Amount all = t;
+        for (const auto& [ring, v] : rings) {
+            std::cout << "ring " << ring << ": " << primeText(v.first) << " P in " << v.second << " ring prime(s)\n";
+            all = *all.add(v.first);
+        }
+        if (!rings.empty()) std::cout << "total with rings: " << primeText(all) << " P\n";
+        grand = *grand.add(all);
     }
     if (flag("all") && who.size() > 1) std::cout << "\nall " << who.size() << " addresses: " << primeText(grand) << " P\n";
     return 0;

@@ -599,18 +599,21 @@ bool Engine::applyRingBatch(const RingBatch& batch, bool append, std::string& er
             }
         }
     }
-    // T1a: each new ring prime's issuance, as due to each address (R11, R13: computed from the rows).
+    // T1a: each new ring prime's issuance, as due to each address (R11, R13: computed from the rows). The same
+    // list goes into the Awards table, which only the public account answer reads (docs/wallet-ring-holdings.md).
     batch_assets_.clear();
-    if (policy_.report_changes)
-        for (const auto& p : plan)
-            for (const auto& row : p.rows)
-                for (std::uint32_t i = 0; i < row.primes.size(); ++i) {
-                    const AssetId x{row.ring, row.q, i};
-                    batch_assets_.push_back(x);
-                    for (const auto& [a, amount] : ledger_.dues(x))
+    for (const auto& p : plan)
+        for (const auto& row : p.rows)
+            for (std::uint32_t i = 0; i < row.primes.size(); ++i) {
+                const AssetId x{row.ring, row.q, i};
+                if (policy_.report_changes) batch_assets_.push_back(x);
+                for (const auto& [a, amount] : ledger_.dues(x)) {
+                    ledger_.noteAward(x, a);
+                    if (policy_.report_changes)
                         noteChange(BalanceChange::Kind::RingAward, a, x, false, amount, Hash256{}, Integer(0), Integer(0),
                                    /*fresh_asset=*/true);
                 }
+            }
     // The founder shares past the debt go back to the owner.
     {
         const Cause cause(*this, MoneyCause::RingIncome);

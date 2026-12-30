@@ -33,8 +33,11 @@ enum class Table : std::uint8_t {
     CashClaims = 12,     // cash claims: seals, claims by note, by nullifier and in the order they are paid (engine_cash.cpp)
     HoldingSizes = 13,   // derived from the balances, main-chain primes only: address + 0 -> their total; address + 1 +
                          // the inverted amount + asset id -> (empty), so an address's largest holding comes first
+    Awards = 14,         // address (length-prefixed) + ring asset id -> (empty): every ring prime a row paid to the
+                         // address (docs/wallet-ring-holdings.md). Local and derived, outside the state root, and read
+                         // by no rule: only by the public account answer, so wallets see awards never moved.
 };
-constexpr std::size_t kTables = 14;
+constexpr std::size_t kTables = 15;
 
 // Calls f(key, value) for each key >= from that starts with prefix, in increasing byte order, until f
 // returns false.

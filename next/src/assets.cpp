@@ -554,6 +554,28 @@ void AssetLedger::scanHeld(const Address& a, const std::optional<AssetId>& from,
     });
 }
 
+void AssetLedger::noteAward(const AssetId& x, const Address& a) { state_.put(state::Table::Awards, holdingKey(a, x), {}); }
+
+void AssetLedger::scanAwards(const Address& a, const std::optional<AssetId>& from, const std::function<bool(const AssetId&)>& f) const {
+    const Bytes prefix = addressPrefix(a);
+    state_.scan(state::Table::Awards, from ? holdingKey(a, *from) : prefix, prefix, [&](const Bytes& k, const Bytes&) {
+        std::size_t at = prefix.size();
+        return f(assetFromKey(k, at));
+    });
+}
+
+std::uint64_t AssetLedger::rebuildAwards() {
+    std::uint64_t n = 0;
+    for (const auto& x : assets()) {
+        if (x.ring == 0) continue;
+        for (const auto& [a, amount] : dues(x)) {
+            noteAward(x, a);
+            ++n;
+        }
+    }
+    return n;
+}
+
 Amount AssetLedger::mainTotal(const Address& a) const {
     const auto v = state_.get(state::Table::HoldingSizes, totalKey(a));
     if (!v) return Amount{};

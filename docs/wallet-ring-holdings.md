@@ -1,7 +1,7 @@
 # Ring awards in the wallet (design sketch, 2026-12-30)
 
-Status: **agreed in outline** (2026-12-30): option A, the full list, ring primes in `balance` by default, and
-the generators shown (section 3a). To measure before building (section 5).
+Status: **part 1 being built** (2026-12-30): option A, the full list, ring primes in `balance` by default.
+The generators (section 3a) are not built into the validators: a separate ring service shows them (section 3b).
 
 ## 1. The gap
 
@@ -44,6 +44,13 @@ public answer then walks Holdings and this list together, in asset order, with t
   paid on every row of a ring, so their awards can be walked from the rows without a list), and
   keep only miners and holders below. About half the entries.
 
+Built as a table of its own, **Awards** (state store table 14): address + ring prime -> (empty). Not
+in Holdings, because one rule reads Holdings: a payment in pieces takes the payer's ring primes by walking
+it (`engine_banks.cpp`), so awards there would change blocks, and old and new validators would disagree.
+Awards is read by no rule, only by the public account answer. The entries are written where the follower's
+index records ring awards (the ring step of a block, after its payee changes), and a store made before the
+table fills it once at startup from the rows it holds (Meta key `awards1`), before replaying later blocks.
+
 **B. Work it out on each request.** For an address, walk the rows of every ring and add what it
 is due. That costs the whole chain per request on the public port: the kind of cheap request with
 a dear answer that `public-port-protection.md` (rule P5) says the port must not answer. Rejected.
@@ -63,7 +70,14 @@ Rejected as the answer, kept as what the explorer already does.
 - Spending ring primes works already (a transfer checks owned() >= amount); only the listing was
   missing.
 
+The wallet's output (as built): `balance` still lists every holding, now with the ring primes ("holding:
+ring 1 prime 100057/0 ..."), then `total:` (main chain, as before), one line per ring ("ring 1: 78.220000 P
+in 3660 ring prime(s)") and "total with rings". Payments and fees still use main-chain primes only.
+
 ## 3a. Generators
+
+*Not built into the validators (the founder, 2026-12-30): too much for what it adds. Kept as the record
+of the idea; section 3b replaces it.*
 
 A ring prime is named by (ring, q, index), but what it *is* is an ideal of the ring, and for a split
 q the row records its generator: an element of norm ±q, written in the ring's basis. In ring 1
@@ -91,10 +105,17 @@ q the row records its generator: an element of norm ±q, written in the ring's b
   The cause (miner, upstream, founder, Fed fund) comes from the awards list, which knows why each
   entry was written.
 
+## 3b. A ring service instead (the founder, 2026-12-30)
+
+Like the curve service (`curve-service.md`): a program beside the follower, outside the validators, that
+answers "what does this ring prime look like": its generator in the ring's basis, its norm, how q splits,
+the row's height and miner. The recorded generators are canonical, so it can read them from the ring blocks
+or compute them again from q. The site shows ring primes nicely from it (a lookup on Rings live). Design
+when part 1 is live.
+
 ## 4. Rollout
 
-1. Build A, the rows table, RING_ROW and the wallet change, with tests: an address with awards it never moved is listed;
-   RING_ROW's generators have norm ±q and equal the row's;
+1. Build A and the wallet change, with tests: an address with awards it never moved is listed;
    paging across Holdings and awards in asset order loses and repeats nothing; the list after a
    rebuild equals the list built block by block.
 2. Replay testnet 9 from genesis with the new build (the rule before any rollout that keeps the
@@ -107,4 +128,4 @@ q the row records its generator: an element of norm ±q, written in the ring's b
 1. **The full list**, unless it costs more than 50 MB of disk on testnet 9 (then the smaller form).
    Measured before building, with the rows table, on a copy of the val2 follower's data.
 2. **Ring primes in `balance` by default**, one line per ring (the founder's yes, 2026-12-30).
-3. **Generators shown** in `holdings` (the founder, 2026-12-30), through RING_ROW and the rows table.
+3. **Generators**: shown by a separate ring service, not by the validators (section 3b).

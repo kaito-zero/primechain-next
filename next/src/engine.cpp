@@ -1471,6 +1471,8 @@ bool Engine::verifyTip(std::string& error) const {
 namespace {
 const Bytes kLightKey{'l', 'i', 'g', 'h', 't'};
 const Bytes kScrubKey{'s', 'c', 'r', 'u', 'b'};  // local: the scrub's position (not in the state root)
+// local: the Awards table holds every row's awards (written once for a store made before the table)
+const Bytes kAwardsKey{'a', 'w', 'a', 'r', 'd', 's', '1'};
 
 Bytes encodeScrub(const Engine::ScrubPosition& p) {
     Writer w;
@@ -2035,6 +2037,12 @@ std::optional<Engine> Engine::open(const std::string& directory, const Policy& p
         }
         next = e.height_;  // C2: the blocks after the committed state are replayed
         e.blocks_.push_back(std::move(anchor));  // B3.7: the last block stays in memory (blocks() is never empty)
+    }
+    // A store made before the Awards table: write the awards of every row it holds, before the blocks after it
+    // are replayed (they write their own). Local data, outside the state root; kept with the next commit.
+    if (!e.ledger_.state().get(state::Table::Meta, kAwardsKey)) {
+        e.ledger_.rebuildAwards();
+        e.ledger_.state().put(state::Table::Meta, kAwardsKey, Bytes{1});
     }
     // Ring batches: before main block h, the batch with open height h (batches up to the snapshot are
     // in its state; one decided after the last block is applied at the end).
