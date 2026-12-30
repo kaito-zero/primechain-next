@@ -10,6 +10,7 @@
 
 #include "primechain_next/checkpoint.hpp"
 #include "primechain_next/keyfile.hpp"
+#include "primechain_next/parameters.hpp"
 #include "primechain_next/keys.hpp"
 #include "primechain_next/merkle.hpp"
 #include "primechain_next/model.hpp"
@@ -44,6 +45,7 @@ int usage() {
                  "  pratt P                    the full Pratt certificate of P, checked before it is shown\n"
                  "  address A                  balances, first and last activity, totals, rewards\n"
                  "  validators                 the active set, payout addresses, epoch, open proposals\n"
+                 "  governance                 parameters and their changes, every proposal voted on chain, its voters\n"
                  "  pool                       the fee pool per asset, the last and next distribution\n"
                  "  supply                     the chain's money: issued, Fed fund, fee pool, cash, rings by row type\n"
                  "  miners [--since DATE] [--blocks N (1000)]   top providers by ranges and primes, with rewards\n"
@@ -671,6 +673,178 @@ int address() {
     return 0;
 }
 
+// The governance page (docs/governance-page.md): parameters with their history, every proposal voted
+// on chain with its voters and outcome, the open ones.
+std::string u128Text(u128 v) {
+    if (v == 0) return "0";
+    std::string out;
+    while (v) {
+        out.insert(out.begin(), static_cast<char>('0' + static_cast<int>(v % 10)));
+        v /= 10;
+    }
+    return out;
+}
+
+const char* governanceKindName(GovernanceKind k) {
+    switch (k) {
+    case GovernanceKind::ParamChange: return "parameter change";
+    case GovernanceKind::ValidatorAdd: return "add a validator";
+    case GovernanceKind::ValidatorRemove: return "remove a validator";
+    case GovernanceKind::RingPause: return "pause or unpause a ring";
+    case GovernanceKind::EmergencyPause: return "emergency pause";
+    case GovernanceKind::PuzzleOpen: return "open a puzzle";
+    case GovernanceKind::PuzzleClose: return "close a puzzle";
+    case GovernanceKind::CashSeriesOpen: return "open a cash series";
+    case GovernanceKind::CashFreeze: return "freeze or unfreeze a cash kind";
+    case GovernanceKind::CashClose: return "close a cash kind";
+    }
+    return "?";
+}
+
+// One line on what a proposal does, beyond its kind.
+std::string proposalSummary(const GovernanceProposal& p) {
+    std::ostringstream o;
+    switch (p.kind) {
+    case GovernanceKind::ParamChange:
+        for (std::size_t i = 0; i < p.changes.size(); ++i) {
+            const auto* spec = findParam(p.changes[i].id);
+            o << (i ? "; " : "") << (spec ? spec->name : "parameter " + std::to_string(p.changes[i].id)) << ": "
+              << u128Text(p.changes[i].old_value) << " to " << u128Text(p.changes[i].new_value);
+        }
+        break;
+    case GovernanceKind::PuzzleOpen:
+        o << "prize " << primeText(p.puzzle.prize) << " P, p of " << p.puzzle.p.get_str().size() << " digits";
+        break;
+    case GovernanceKind::CashSeriesOpen:
+        o << "series " << p.cash_series.series << ", " << (p.cash_series.role == CashRole::Stamp ? "stamps" : "value notes") << ", "
+          << p.cash_series.denominations.size() << (p.cash_series.denominations.size() == 1 ? " denomination" : " denominations");
+        break;
+    case GovernanceKind::CashFreeze:
+    case GovernanceKind::CashClose:
+        o << "kind " << p.cash_kind_series << "/" << p.cash_kind_denomination;
+        break;
+    case GovernanceKind::RingPause:
+        o << "ring " << p.ring << (p.pause ? ", pause" : ", unpause");
+        break;
+    case GovernanceKind::EmergencyPause:
+        o << (p.ring ? "ring " + std::to_string(p.ring) : std::string("all rings"));
+        break;
+    default: break;
+    }
+    return o.str();
+}
+
+int governance() {
+    int rc = 0;
+    const auto a = askFor<query::GovernanceAnswer>(query::GovernanceRequest{}, rc);
+    if (!a) return rc;
+    const auto v = askFor<query::ValidatorsAnswer>(query::ValidatorsRequest{}, rc);
+    if (!v) return rc;
+    const std::uint64_t quorum = (2 * v->validators.size() + 2) / 3;  // ceil(2n/3), as the engine's quorum
+    struct Seen {
+        GovernanceProposal proposal;
+        std::vector<std::pair<std::string, std::uint64_t>> voters;  // key id, height
+    };
+    std::vector<Hash256> order;
+    std::map<Hash256, Seen> seen;
+    for (const auto& x : a->votes) {
+        GovernanceTx g;
+        std::string error;
+        if (!decode(x.tx, g, Limits{}, error) || g.kind != GovernanceTxKind::Vote) continue;
+        const Hash256 id = proposalId(g.proposal);
+        auto [it, fresh] = seen.try_emplace(id);
+        if (fresh) {
+            it->second.proposal = g.proposal;
+            order.push_back(id);
+        }
+        it->second.voters.emplace_back(keyId(g.signer_key), x.height);
+    }
+    std::map<Hash256, const query::ProposalEntry*> open;
+    for (const auto& p : a->proposals) open[p.id] = &p;
+    // When a decided proposal took effect: its own height if it names one (parameter changes), else the
+    // block of the vote that reached the quorum plus the notice in force there (parameter 8).
+    std::vector<std::pair<std::uint64_t, u128>> notice;
+    for (const auto& p : a->params)
+        if (p.id == static_cast<std::uint32_t>(Param::GovernanceNotice)) notice = p.history;
+    auto noticeAt = [&](std::uint64_t h) {
+        u128 n = 0;
+        for (const auto& [from, value] : notice)
+            if (from <= h) n = value;
+        return static_cast<std::uint64_t>(n);
+    };
+    auto inForce = [&](const Hash256& id, const Seen& s) -> std::uint64_t {
+        const auto it = open.find(id);
+        if (it != open.end()) return it->second->effective_height;
+        if (s.proposal.effective_height) return s.proposal.effective_height;
+        if (s.voters.size() < quorum) return 0;
+        const std::uint64_t h = s.voters[quorum - 1].second;
+        return h + noticeAt(h);
+    };
+    auto status = [&](const Hash256& id, const Seen& s) -> std::string {
+        const auto it = open.find(id);
+        if (it != open.end()) return it->second->scheduled ? "scheduled" : "open";
+        return s.voters.size() >= quorum ? "decided" : "not passed";
+    };
+    if (json()) {
+        std::cout << "{\"height\":" << a->height << ",\"quorum\":" << quorum << ",\"validators\":" << v->validators.size()
+                  << ",\"votes_truncated\":" << (a->votes_truncated ? "true" : "false") << ",\"params\":[";
+        for (std::size_t i = 0; i < a->params.size(); ++i) {
+            const auto& p = a->params[i];
+            const auto* spec = findParam(p.id);
+            std::cout << (i ? "," : "") << "{\"id\":" << p.id << ",\"name\":" << js(std::string(spec ? spec->name : "?"))
+                      << ",\"value\":\"" << (p.history.empty() ? "" : u128Text(p.history.back().second)) << "\",\"since\":"
+                      << (p.history.empty() ? 0 : p.history.back().first) << ",\"history\":[";
+            for (std::size_t k = 0; k < p.history.size(); ++k)
+                std::cout << (k ? "," : "") << "[" << p.history[k].first << ",\"" << u128Text(p.history[k].second) << "\"]";
+            std::cout << "]}";
+        }
+        std::cout << "],\"proposals\":[";
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            const auto& s = seen[order[i]];
+            std::cout << (i ? "," : "") << "{\"id\":" << js(order[i]) << ",\"kind\":" << js(std::string(governanceKindName(s.proposal.kind)))
+                      << ",\"summary\":" << js(proposalSummary(s.proposal)) << ",\"effective\":" << inForce(order[i], s)
+                      << ",\"expiry\":" << s.proposal.expiry_height << ",\"status\":" << js(status(order[i], s)) << ",\"changes\":[";
+            for (std::size_t k = 0; k < s.proposal.changes.size(); ++k) {
+                const auto& c = s.proposal.changes[k];
+                const auto* spec = findParam(c.id);
+                std::cout << (k ? "," : "") << "{\"id\":" << c.id << ",\"name\":" << js(std::string(spec ? spec->name : "?"))
+                          << ",\"from\":\"" << u128Text(c.old_value) << "\",\"to\":\"" << u128Text(c.new_value) << "\"}";
+            }
+            std::cout << "],\"voters\":[";
+            for (std::size_t k = 0; k < s.voters.size(); ++k)
+                std::cout << (k ? "," : "") << "{\"key\":" << js(s.voters[k].first) << ",\"height\":" << s.voters[k].second << "}";
+            std::cout << "]}";
+        }
+        std::cout << "],\"validators_list\":[";
+        for (std::size_t i = 0; i < v->validators.size(); ++i)
+            std::cout << (i ? "," : "") << "{\"key\":" << js(v->validators[i].key_id) << ",\"payout\":" << js(v->validators[i].payout) << "}";
+        std::cout << "]}\n";
+        return 0;
+    }
+    std::cout << "height " << a->height << ", " << v->validators.size() << " validators, quorum " << quorum << "\n";
+    std::cout << "proposals voted on chain" << (a->votes_truncated ? " (older votes left out)" : "") << ":\n";
+    if (order.empty()) std::cout << "  none\n";
+    for (const auto& id : order) {
+        const auto& s = seen[id];
+        std::cout << "  " << hex(id).substr(0, 16) << " " << governanceKindName(s.proposal.kind) << ": " << proposalSummary(s.proposal) << "\n"
+                  << "      " << status(id, s) << ", effective at " << inForce(id, s) << ", " << s.voters.size() << " vote(s):";
+        for (const auto& [key, height] : s.voters) std::cout << " " << key << " (h " << height << ")";
+        std::cout << "\n";
+    }
+    std::cout << "parameters changed since genesis:\n";
+    bool any = false;
+    for (const auto& p : a->params)
+        if (p.history.size() > 1) {
+            any = true;
+            const auto* spec = findParam(p.id);
+            std::cout << "  " << p.id << " " << (spec ? spec->name : "?") << ":";
+            for (const auto& [height, value] : p.history) std::cout << " " << u128Text(value) << " (from " << height << ")";
+            std::cout << "\n";
+        }
+    if (!any) std::cout << "  none\n";
+    return 0;
+}
+
 int validators() {
     int rc = 0;
     const auto a = askFor<query::ValidatorsAnswer>(query::ValidatorsRequest{}, rc);
@@ -1040,6 +1214,7 @@ int main(int argc, char** argv) {
         if (command == "validators") return validators();
         if (command == "pool") return pool();
         if (command == "supply") return supply();
+        if (command == "governance") return governance();
         if (command == "miners") return miners();
         if (command == "export") return exportBlocks();
         if (command == "checkpoint") return checkpoints();

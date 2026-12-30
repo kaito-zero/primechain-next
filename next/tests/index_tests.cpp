@@ -381,11 +381,12 @@ void codecTest() {
                 "the query socket accepts it from its header");
     }
     require(seen.size() == 12, "every request type has a sample");
-    // Test 5 (codec): every query type (53-67, 69 and 74) is refused from its header on every other side.
+    // Test 5 (codec): every query type (53-67, 69, 74 and 75) is refused from its header on every other side.
     std::vector<std::uint8_t> local_types;
     for (std::uint8_t t = wire::kFirstQueryType; t <= wire::kLastQueryType; ++t) local_types.push_back(t);
     local_types.push_back(wire::kPuzzlesQueryType);
     local_types.push_back(wire::kSupplyQueryType);
+    local_types.push_back(wire::kGovernanceQueryType);
     for (const std::uint8_t t : local_types) {
         const wire::TypeInfo* info = wire::typeInfo(t);
         require(info && info->sides == wire::kLocalQuery, "type " + std::to_string(t) + " is local only");
@@ -449,6 +450,12 @@ void codecTest() {
     query::ItemAnswer refused_item = applied;
     refused_item.refused = true;
     refused_item.reason = "capital below parameter 83";
+    query::GovernanceAnswer gov;  // the governance page's answer, every field filled
+    gov.height = 3083;
+    gov.params = {{1, {{0, 1000000}}}, {87, {{0, 0}, {1400, 48}, {9000, (static_cast<u128>(1) << 100) + 7}}}};
+    gov.votes = {{1390, Bytes{1, 2, 3}}, {1391, Bytes(5000, 9)}};
+    gov.votes_truncated = true;
+    gov.proposals = {query::ProposalEntry{sha3(Bytes{4}), 1, 1500, 1600, 1, 2, false}, query::ProposalEntry{sha3(Bytes{5}), 6, 3078, 3100, 0, 2, true}};
     query::SupplyAnswer supply;  // the explorer dashboard's answer, every field filled
     supply.height = 4242;
     supply.lines = {{query::EventKind::PrimeReward, MoneyCause::None, 0, Amount::fromRaw(123456789), 7},
@@ -460,7 +467,8 @@ void codecTest() {
     supply.cash = {{1, 1000, false, Amount::fromRaw(200000), 6, false, false}, {2, 10, true, Amount{}, 4, true, true}};
     std::vector<query::Answer> answers = {query::Answer(pratt), query::Answer(query::LatestAnswer{}), query::Answer(query::StatusAnswer{}),
                                           query::Answer(notes), query::Answer(banks), query::Answer(applied), query::Answer(refused_item),
-                                          query::Answer(supply), query::Answer(query::SupplyAnswer{})};
+                                          query::Answer(supply), query::Answer(query::SupplyAnswer{}), query::Answer(gov),
+                                          query::Answer(query::GovernanceAnswer{})};
     for (const auto& a : answers) {
         query::Answer back;
         std::string error;
@@ -638,6 +646,14 @@ void rebuildTest(std::uint64_t blocks) {
                 in_supply = *in_supply.add(l.total);
         require(in_supply != Amount{} && in_supply == by_miners, "block rewards in the supply = the miners' rewards");
         require(sup.fed_fund == w.engine->mainBalance(fedFundAddress()), "the Fed fund is the ledger's");
+    }
+    {  // The governance page: every parameter with the engine's own history; the votes the chain holds (none here).
+        const auto gov = ask<query::GovernanceAnswer>(w, query::GovernanceRequest{}, "governance");
+        require(gov.height == tip && gov.params.size() == w.engine->parameters().history().size(), "one entry per parameter");
+        for (const auto& p : gov.params) require(p.history == w.engine->parameters().history().at(p.id), "a parameter's history");
+        std::uint64_t on_chain = 0;
+        for (const auto& b : w.engine->blocks()) on_chain += b.governance.size();
+        require(gov.votes.size() == on_chain && !gov.votes_truncated, "every vote on chain");
     }
     require(refused(w, query::LatestRequest{1001}) && refused(w, query::HistoryRequest{who, std::nullopt, 0, 0, 1001}),
             "a page above 1,000 is refused");

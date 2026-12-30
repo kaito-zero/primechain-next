@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Publishes the explorer dashboard's data (docs/explorer-dashboard.md) as chain.json, economy.json and
-rings.json on primechainlabs.com (read only).
+"""Publishes the explorer dashboard's data (docs/explorer-dashboard.md, docs/governance-page.md) as
+chain.json, economy.json, rings.json and governance.json on primechainlabs.com (read only).
 
 Run every 2 minutes (systemd timer) on a host with a synced follower. It asks the follower
 (`primechain-next-explorer latest|miners|supply --json`, `primechain-next-wallet banks|rings --json`),
@@ -23,6 +23,7 @@ RUN_AS = os.environ.get("PC_RUN_AS", "pcnext")  # empty: run the tools as this u
 STATE = os.environ.get("PC_STATE", "/var/lib/pcnext-publish/dashboard.history")
 KEY = os.environ.get("PC_UPLOAD_KEY", "/root/.ssh/primechain_midlincoln_records_rsa")
 DEST = os.environ.get("PC_UPLOAD_DEST", "midlincoln@162.144.144.127:public_html/primechainlabs.com/")
+VALIDATORS = os.environ.get("PC_VALIDATORS", "192.81.209.230:9339,137.184.129.231:9339,134.209.215.17:9339").split(",")
 DRY = os.environ.get("PC_DRY_RUN", "")  # a directory: write the files there and upload nothing
 
 FULL_SECONDS = 48 * 3600   # every sample for this long
@@ -42,6 +43,16 @@ def follower(tool, *args, lines=False):
     if lines:
         return [json.loads(l) for l in text.splitlines() if l.strip()]
     return json.loads(text)
+
+
+def node(endpoint):
+    """A validator's public port: answering, height, build (primechain-next-miner status)."""
+    try:
+        text = run([f"{BIN}/primechain-next-miner", "status", "--network", NETWORK, "--connect", endpoint], timeout=20)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return {"endpoint": endpoint.split(":")[0], "answering": False}
+    fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+    return {"endpoint": endpoint.split(":")[0], "answering": True, "height": int(fields.get("height", 0)), "build": fields.get("build", "")}
 
 
 def micro(text):
@@ -169,7 +180,14 @@ def main() -> int:
                    "issued": p(micro(r["issued"])), "fed_held": p(micro(r["fed_held"])), "rows": r["rows"]} for r in supply["rings"]],
     }
 
-    files = {"chain.json": chain, "economy.json": economy, "rings.json": rings}
+    g = follower("primechain-next-explorer", "governance")
+    governance = {
+        "network": network, "height": height, "updated": updated,
+        "quorum": g["quorum"], "validators": g["validators_list"], "nodes": [node(e) for e in VALIDATORS],
+        "params": g["params"], "proposals": g["proposals"], "votes_truncated": g["votes_truncated"],
+    }
+
+    files = {"chain.json": chain, "economy.json": economy, "rings.json": rings, "governance.json": governance}
     outdir = DRY or tempfile.mkdtemp()
     paths = []
     for name, data in files.items():

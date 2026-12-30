@@ -115,6 +115,8 @@ public:
         std::uint64_t count{0};
     };
     const std::map<CreditKey, CreditSum>& credits() const { return credits_; }
+    // The governance page: where every GOVERNANCE transaction sits, (height, position), in block order.
+    const std::vector<std::pair<std::uint64_t, std::uint64_t>>& governanceItems() const { return governance_; }
 
 private:
     bool readEntry(std::uint64_t offset, BlockEntry& out, std::uint64_t& next, std::string& error) const;
@@ -133,6 +135,7 @@ private:
     std::vector<std::uint64_t> range_offsets_;  // ranges.ix offsets, in order of start
     std::uint64_t event_count_{0};
     std::map<CreditKey, CreditSum> credits_;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> governance_;
     void addCredit(const query::Event& e);
 };
 

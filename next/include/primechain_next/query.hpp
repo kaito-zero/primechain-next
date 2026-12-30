@@ -38,6 +38,7 @@ constexpr std::size_t kMaxClients = 16;
 constexpr std::uint64_t kDefaultPage = 100;
 constexpr std::uint64_t kMaxPage = 1000;
 constexpr std::size_t kMaxAnswerBytes = 4u << 20;
+constexpr std::size_t kMaxGovernanceVoteBytes = 3u << 20;  // the votes of one GOVERNANCE answer, at most
 constexpr std::size_t kMaxRequestBytes = 1024;
 constexpr std::size_t kMaxReasonBytes = 256;
 
@@ -188,12 +189,17 @@ struct PuzzlesRequest {
 struct SupplyRequest {
     bool operator==(const SupplyRequest&) const = default;
 };
+// The governance page (docs/governance-page.md): every parameter's history, every vote on chain, the open
+// and scheduled proposals. No fields.
+struct GovernanceRequest {
+    bool operator==(const GovernanceRequest&) const = default;
+};
 // In type order: alternative i is type 53 + i for i <= 9; NotesRequest (alternative 10) is type 65,
 // BanksRequest (alternative 11) type 66, RingsRequest (12) type 67, PuzzlesRequest (13) type 69,
-// SupplyRequest (14) type 74.
+// SupplyRequest (14) type 74, GovernanceRequest (15) type 75.
 using Request = std::variant<HistoryRequest, ItemRequest, BlockRequest, LatestRequest, RewardsRequest, PoolRequest,
                              FactorRequest, PrattRequest, ValidatorsRequest, StatusRequest, NotesRequest, BanksRequest,
-                             RingsRequest, PuzzlesRequest, SupplyRequest>;
+                             RingsRequest, PuzzlesRequest, SupplyRequest, GovernanceRequest>;
 wire::Type typeOf(const Request& request);
 bool isRequestType(std::uint8_t type);
 Bytes encodeRequest(const Request& request);
@@ -464,11 +470,29 @@ struct SupplyAnswer {
     std::vector<SupplyCash> cash;   // by series, denomination
     bool operator==(const SupplyAnswer&) const = default;
 };
+struct GovernanceParam {
+    std::uint32_t id{0};
+    std::vector<std::pair<std::uint64_t, u128>> history;  // (in force from height, value), oldest first
+    bool operator==(const GovernanceParam&) const = default;
+};
+struct GovernanceVote {
+    std::uint64_t height{0};  // the block that holds it
+    Bytes tx;                 // the GOVERNANCE transaction as in the block (proposal and signer key)
+    bool operator==(const GovernanceVote&) const = default;
+};
+struct GovernanceAnswer {
+    std::uint64_t height{0};
+    std::vector<GovernanceParam> params;   // by id
+    std::vector<GovernanceVote> votes;     // in block order; the newest that fit in kMaxGovernanceVoteBytes
+    bool votes_truncated{false};           // older votes were left out
+    std::vector<ProposalEntry> proposals;  // pending (with votes on chain), then scheduled (as VALIDATORS)
+    bool operator==(const GovernanceAnswer&) const = default;
+};
 // In the order of the requests: alternative i answers type 53 + i (NotesAnswer: 65, BanksAnswer: 66, RingsAnswer: 67,
-// PuzzlesAnswer: 69, SupplyAnswer: 74).
+// PuzzlesAnswer: 69, SupplyAnswer: 74, GovernanceAnswer: 75).
 using Answer = std::variant<HistoryAnswer, ItemAnswer, BlockAnswer, LatestAnswer, RewardsAnswer, PoolAnswer, FactorAnswer,
                             PrattAnswer, ValidatorsAnswer, StatusAnswer, NotesAnswer, BanksAnswer, RingsAnswer,
-                            PuzzlesAnswer, SupplyAnswer>;
+                            PuzzlesAnswer, SupplyAnswer, GovernanceAnswer>;
 wire::Type requestTypeOf(const Answer& answer);
 Bytes encodeAnswer(const Answer& answer);  // the QUERY_ANSWER body: the request's type, then the answer
 bool decodeAnswer(const Bytes& body, Answer& out, std::string& error);

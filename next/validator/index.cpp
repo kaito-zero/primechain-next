@@ -367,6 +367,7 @@ void Index::close() {
     range_offsets_.clear();
     event_count_ = 0;
     credits_.clear();
+    governance_.clear();
 }
 
 bool Index::open(const std::string& dir, std::string& error, bool repair) {
@@ -479,6 +480,7 @@ bool Index::open(const std::string& dir, std::string& error, bool repair) {
                 return false;
             }
             items_.emplace(prefix64(t.hash), offset);
+            if (t.kind == query::ItemKind::Governance) governance_.emplace_back(t.height, t.position);
             return true;
         }))
         return false;
@@ -657,6 +659,8 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
     for (std::size_t i = 0; i < events.size(); ++i) by_address_[events[i].address].push_back(event_offsets[i]);
     event_count_ += events.size();
     for (const auto& e : events) addCredit(e);
+    for (const auto& t : tx_entries)
+        if (t.kind == query::ItemKind::Governance) governance_.emplace_back(t.height, t.position);
     range_offsets_.insert(range_offsets_.end(), range_offsets.begin(), range_offsets.end());
     if (time != 0) {
         std::uint8_t record[kTimeRecord];

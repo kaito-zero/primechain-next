@@ -141,6 +141,7 @@ struct RequestWriter {
     void operator()(const RingsRequest& q) const { w.varint(q.after); }
     void operator()(const PuzzlesRequest& q) const { w.hash(q.after); }
     void operator()(const SupplyRequest&) const {}
+    void operator()(const GovernanceRequest&) const {}
 };
 
 // ---------------------------------------------------------------- answers
@@ -289,6 +290,35 @@ struct AnswerWriter {
             w.amount(x.vault);
         }
         w.u8(a.more ? 1 : 0);
+    }
+    void operator()(const GovernanceAnswer& a) const {
+        w.varint(a.height);
+        w.varint(a.params.size());
+        for (const auto& x : a.params) {
+            w.varint(x.id);
+            w.varint(x.history.size());
+            for (const auto& [height, value] : x.history) {
+                w.varint(height);
+                w.varint(static_cast<std::uint64_t>(value >> 64));  // a parameter value: high, then low half
+                w.varint(static_cast<std::uint64_t>(value));
+            }
+        }
+        w.varint(a.votes.size());
+        for (const auto& x : a.votes) {
+            w.varint(x.height);
+            w.bytes(x.tx);
+        }
+        w.u8(a.votes_truncated ? 1 : 0);
+        w.varint(a.proposals.size());
+        for (const auto& p : a.proposals) {
+            w.hash(p.id);
+            w.u8(p.kind);
+            w.varint(p.effective_height);
+            w.varint(p.expiry_height);
+            w.varint(p.votes);
+            w.varint(p.quorum);
+            w.u8(p.scheduled ? 1 : 0);
+        }
     }
     void operator()(const SupplyAnswer& a) const {
         w.varint(a.height);
@@ -699,6 +729,39 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         out = std::move(a);
         return true;
     }
+    case 15: {
+        GovernanceAnswer a;
+        std::uint64_t n = 0;
+        if (!r.varint(a.height) || !readCount(r, n) || n > kMaxPage) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            GovernanceParam x;
+            std::uint64_t id = 0, m = 0;
+            if (!r.varint(id) || id > 0xffffffffu || !readCount(r, m) || m > kMaxPage) return false;
+            x.id = static_cast<std::uint32_t>(id);
+            for (std::uint64_t k = 0; k < m; ++k) {
+                std::uint64_t height = 0, high = 0, low = 0;
+                if (!r.varint(height) || !r.varint(high) || !r.varint(low)) return false;
+                x.history.emplace_back(height, (static_cast<u128>(high) << 64) | low);
+            }
+            a.params.push_back(std::move(x));
+        }
+        if (!readCount(r, n) || n > kMaxPage * 10) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            GovernanceVote x;
+            if (!r.varint(x.height) || !r.bytes(x.tx, kMaxGovernanceVoteBytes)) return false;
+            a.votes.push_back(std::move(x));
+        }
+        if (!readFlag(r, a.votes_truncated) || !readCount(r, n) || n > kMaxPage) return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            ProposalEntry p;
+            if (!r.hash(p.id) || !r.u8(p.kind) || !r.varint(p.effective_height) || !r.varint(p.expiry_height) ||
+                !r.varint(p.votes) || !r.varint(p.quorum) || !readFlag(r, p.scheduled))
+                return false;
+            a.proposals.push_back(std::move(p));
+        }
+        out = std::move(a);
+        return true;
+    }
     case 14: {
         SupplyAnswer a;
         std::uint64_t n = 0;
@@ -887,6 +950,7 @@ wire::Type typeAt(std::size_t index) {
     if (index == 12) return wire::Type::RingsRequest;
     if (index == 13) return wire::Type::PuzzlesRequest;
     if (index == 14) return wire::Type::SupplyRequest;
+    if (index == 15) return wire::Type::GovernanceRequest;
     return static_cast<wire::Type>(wire::kFirstQueryType + index);
 }
 int indexOfType(std::uint8_t type) {
@@ -895,6 +959,7 @@ int indexOfType(std::uint8_t type) {
     if (type == static_cast<std::uint8_t>(wire::Type::RingsRequest)) return 12;
     if (type == static_cast<std::uint8_t>(wire::Type::PuzzlesRequest)) return 13;
     if (type == static_cast<std::uint8_t>(wire::Type::SupplyRequest)) return 14;
+    if (type == static_cast<std::uint8_t>(wire::Type::GovernanceRequest)) return 15;
     if (type >= wire::kFirstQueryType && type <= static_cast<std::uint8_t>(wire::Type::QueryStatusRequest))
         return type - wire::kFirstQueryType;
     return -1;
@@ -1004,6 +1069,10 @@ bool decodeRequest(wire::Type type, const Bytes& body, Request& out, std::string
     }
     case 14:
         out = SupplyRequest{};
+        ok = true;
+        break;
+    case 15:
+        out = GovernanceRequest{};
         ok = true;
         break;
     default: break;

@@ -506,13 +506,9 @@ bool answerPratt(const QueryEnv& env, Heights& heights, const query::PrattReques
     return true;
 }
 
-bool answerValidators(const QueryEnv& env, const query::ValidatorsRequest&, Answer& out, std::string&) {
-    const Engine& engine = *env.engine;
-    query::ValidatorsAnswer a;
-    for (const auto& v : engine.validators()) a.validators.push_back(query::ValidatorEntry{keyId(v.consensus_key), v.payout_address});
-    a.set_digest = engine.validatorSetDigest();
-    a.epoch_length = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(engine.parameter(Param::EpochLength)));
-    a.epoch = engine.height() / a.epoch_length;
+// Pending proposals (with votes on chain), then scheduled ones: the VALIDATORS and GOVERNANCE answers.
+std::vector<query::ProposalEntry> proposalsOf(const Engine& engine) {
+    std::vector<query::ProposalEntry> out;
     const std::uint64_t quorum = Engine::quorum(engine.validators().size());
     for (const auto& [proposal, votes] : engine.proposalTallies()) {
         query::ProposalEntry p;
@@ -522,7 +518,7 @@ bool answerValidators(const QueryEnv& env, const query::ValidatorsRequest&, Answ
         p.expiry_height = proposal.expiry_height;
         p.votes = votes;
         p.quorum = quorum;
-        a.proposals.push_back(p);
+        out.push_back(p);
     }
     for (const auto& [effective, proposal] : engine.scheduledProposals()) {
         query::ProposalEntry p;
@@ -532,8 +528,49 @@ bool answerValidators(const QueryEnv& env, const query::ValidatorsRequest&, Answ
         p.expiry_height = proposal.expiry_height;
         p.quorum = quorum;
         p.scheduled = true;
-        a.proposals.push_back(p);
+        out.push_back(p);
     }
+    return out;
+}
+
+bool answerValidators(const QueryEnv& env, const query::ValidatorsRequest&, Answer& out, std::string&) {
+    const Engine& engine = *env.engine;
+    query::ValidatorsAnswer a;
+    for (const auto& v : engine.validators()) a.validators.push_back(query::ValidatorEntry{keyId(v.consensus_key), v.payout_address});
+    a.set_digest = engine.validatorSetDigest();
+    a.epoch_length = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(engine.parameter(Param::EpochLength)));
+    a.epoch = engine.height() / a.epoch_length;
+    a.proposals = proposalsOf(engine);
+    out = std::move(a);
+    return true;
+}
+
+// The governance page: every parameter's history (from the engine), every vote on chain (from the blocks
+// the index names, newest kept when they pass kMaxGovernanceVoteBytes), and the open proposals.
+bool answerGovernance(const QueryEnv& env, Heights& heights, const query::GovernanceRequest&, Answer& out, std::string& reason) {
+    const Engine& engine = *env.engine;
+    query::GovernanceAnswer a;
+    a.height = engine.height();
+    for (const auto& [id, history] : engine.parameters().history()) a.params.push_back(query::GovernanceParam{id, history});
+    const auto& items = env.index->governanceItems();
+    std::size_t bytes = 0;
+    for (auto it = items.rbegin(); it != items.rend(); ++it) {
+        const Loaded* l = heights.get(it->first, reason);
+        if (!l) return false;
+        if (it->second >= l->block.governance.size()) {
+            reason = "the index names a vote the stored block does not hold (height " + std::to_string(it->first) + ")";
+            return false;
+        }
+        Bytes tx = encode(l->block.governance[static_cast<std::size_t>(it->second)]);
+        if (bytes + tx.size() > query::kMaxGovernanceVoteBytes || a.votes.size() >= query::kMaxPage * 10) {
+            a.votes_truncated = true;
+            break;
+        }
+        bytes += tx.size();
+        a.votes.push_back(query::GovernanceVote{it->first, std::move(tx)});
+    }
+    std::reverse(a.votes.begin(), a.votes.end());
+    a.proposals = proposalsOf(engine);
     out = std::move(a);
     return true;
 }
@@ -745,6 +782,7 @@ bool answerQuery(const QueryEnv& env, const query::Request& request, Answer& out
     if (const auto* q = std::get_if<query::ValidatorsRequest>(&request)) return answerValidators(env, *q, out, reason);
     if (const auto* q = std::get_if<query::NotesRequest>(&request)) return answerNotes(env, *q, out, reason);
     if (const auto* q = std::get_if<query::SupplyRequest>(&request)) return answerSupply(env, *q, out, reason);
+    if (const auto* q = std::get_if<query::GovernanceRequest>(&request)) return answerGovernance(env, heights, *q, out, reason);
     if (const auto* q = std::get_if<query::BanksRequest>(&request)) return answerBanks(env, *q, out, reason);
     if (const auto* q = std::get_if<query::RingsRequest>(&request)) return answerRings(env, *q, out, reason);
     if (const auto* q = std::get_if<query::PuzzlesRequest>(&request)) return answerPuzzles(env, *q, out, reason);

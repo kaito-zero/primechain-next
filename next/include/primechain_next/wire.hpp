@@ -92,6 +92,8 @@ enum class Type : std::uint8_t {
     CashPage = 73,
     // The explorer dashboard: the chain's money in one answer (local query, query.hpp SupplyRequest).
     SupplyRequest = 74,
+    // The governance page: parameters, votes, proposals (local query, query.hpp GovernanceRequest).
+    GovernanceRequest = 75,
     // The bank protocol, phase 1 (bank_protocol.hpp; reference-bank.md): a bank's own service, side kBankService
     // only. Not wire::Message alternatives: bank_protocol.hpp encodes and decodes their bodies.
     BankHelloRequest = 80,
@@ -109,8 +111,10 @@ enum class Type : std::uint8_t {
 constexpr std::uint8_t kFirstQueryType = 53, kLastQueryType = 67;
 constexpr std::uint8_t kPuzzlesQueryType = 69;  // a local query type outside 53-67
 constexpr std::uint8_t kSupplyQueryType = 74;   // the explorer dashboard's supply (docs/explorer-dashboard.md)
+constexpr std::uint8_t kGovernanceQueryType = 75;  // the governance page (docs/governance-page.md)
 inline bool isLocalQueryType(std::uint8_t t) {
-    return (t >= kFirstQueryType && t <= kLastQueryType) || t == kPuzzlesQueryType || t == kSupplyQueryType;
+    return (t >= kFirstQueryType && t <= kLastQueryType) || t == kPuzzlesQueryType || t == kSupplyQueryType ||
+           t == kGovernanceQueryType;
 }
 constexpr std::uint8_t kFirstBankType = 80, kLastBankType = 90;
 

@@ -159,6 +159,8 @@ public:
     void encode(Writer& w) const;
     bool decode(Reader& r, std::string& error);
     bool operator==(const ParameterTable& other) const { return history_ == other.history_; }
+    // Every parameter's values, oldest first (for the governance page; read only).
+    const std::map<std::uint32_t, std::vector<std::pair<std::uint64_t, u128>>>& history() const { return history_; }
 
 private:
     std::map<std::uint32_t, std::vector<std::pair<std::uint64_t, u128>>> history_;  // id -> (from height, value)
