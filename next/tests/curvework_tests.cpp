@@ -1,6 +1,6 @@
 // Tests for curve work (docs/curve-work.md): BPSW, the block seed, field primes, accepted blocks
 // from PARI vectors, refusals of tampered items, and check timings.
-//   primechain-curvework-tests unit | vectors | refusals | finder | bench
+//   primechain-curvework-tests unit | vectors | refusals | finder | staged | bench
 #include "primechain_next/curvework.hpp"
 
 #include <chrono>
@@ -133,6 +133,45 @@ void finder() {
     CHECK(!parseFinderOutput("item 1 t 5 x 2 y 3 N 7^x\n", read, error));
 }
 
+// An item that passes every cheap check and fails only at [N]P: the first 128 bit vector's first item
+// with its trace moved by 2 and q + 1 - t factored again (PARI).
+Item junkAtKill() {
+    Item it = itemsOf(kVectors[6])[0];
+    it.trace = Integer("10545920697565635200");
+    it.traceNegative = false;
+    it.factors = {{Integer(2), 2}, {Integer(13), 1}, {Integer(6229), 1}, {Integer(702851), 1},
+                  {Integer("879967182221974444086343691"), 1}};
+    return it;
+}
+
+void staged() {
+    // checkBlock runs each stage for every item before the next stage: a cheap failure anywhere is
+    // found before any [N]P, and a bad [N]P anywhere before any order computation.
+    const Vec& v = kVectors[6];
+    const Seed c = seedFromHex(v.curveSeedHex);
+    const Integer q(v.q);
+    const Params params{v.bits, 4};
+    const std::vector<Item> real = itemsOf(v);
+    std::string error;
+    CHECK(!checkItem(c, q, junkAtKill(), error) && error.find("[N]P is not the identity") != std::string::npos);
+    // junk at [N]P first, a point off the curve last: the off-curve point is what refuses the block
+    std::vector<Item> items = real;
+    items[0] = junkAtKill();
+    items[3].y += 1;
+    CHECK(!checkBlock(c, q, params, items, error) && error.find("not on the curve") != std::string::npos);
+    // three real items and the junk one last: refused at its [N]P
+    const std::vector<Item> mixed = {real[1], real[2], real[3], junkAtKill()};
+    CHECK(!checkBlock(c, q, params, mixed, error) && error.find("[N]P is not the identity") != std::string::npos);
+    // the costs
+    auto time = [&](const std::vector<Item>& its) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 200; ++i) checkBlock(c, q, params, its, error);
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 200;
+    };
+    std::printf("128 bits, 4 items: real %.3f ms; 3 real and junk last %.3f ms; junk first %.3f ms\n", time(real),
+                time(mixed), time({junkAtKill(), real[1], real[2], real[3]}));
+}
+
 void vectors() {
     for (const Vec& v : kVectors) {
         CHECK(fieldPrime(seedFromHex(v.fieldSeedHex), v.bits) == Integer(v.q));
@@ -236,6 +275,7 @@ int main(int argc, char** argv) {
     else if (mode == "vectors") vectors();
     else if (mode == "refusals") refusals();
     else if (mode == "finder") finder();
+    else if (mode == "staged") staged();
     else if (mode == "bench") bench();
     else { std::printf("unknown mode %s\n", mode.c_str()); return 2; }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
