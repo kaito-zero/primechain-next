@@ -56,12 +56,16 @@ For the submission (`checkBlock`, given the height's q): q has the agreed size, 
 items, no index twice, no trace twice (distinct traces are distinct isogeny classes over F_q, so one
 counted curve cannot be offered several times through isogenous copies).
 
-The cheap conditions come first: the block-level ones for all items, then within an item the curve,
-the Hasse bound and the product of the factors, and only then BPSW on the factors and the scalar
-multiplications. That refuses most malformed items cheaply, but an item can be right up to the last
-scalar multiplication, so the full cost can always be forced. Hence the rule for the engine: check
-the curve work only for the submission that is going to be used, never for every submission that
-arrives.
+The checks run in three stages, each for every item before the next: the cheap conditions (the curve,
+the point, the Hasse bound, the factors' shape and product, then BPSW on the factors), then [N]P for
+every item (one scalar multiplication each), then the order computations (several more). Junk can only
+pass the first stage and then fails at its [N]P, since only the true group order kills P, so a bad item
+behind real ones costs one multiplication per item rather than full checks. Measured at 128 bits on one
+core (`primechain-curvework-tests staged`): four real items 6.3 ms; three real items and a junk one
+last 1.0 ms (4.9 ms checking item by item); a junk one first 0.4 ms (0.26 ms item by item, since the
+cheap stage now runs for all four first). The full cost can still be forced with real items, which is
+real point counting for the sender. Hence the rule for the engine: check the curve work only for the
+submission that is going to be used, never for every submission that arrives.
 
 The checker needs only GMP and SHA3, which the validator already links.
 
@@ -92,7 +96,9 @@ a few seconds of a miner and up to about 30 ms of a validator, once per height.
   curve, a point used with another index, a changed exponent, a composite factor, a repeated trace, a
   repeated index, a missing item, another field size, the items under another miner's curve seed,
   the items in another field, exponents of 10^6, 5 x 10^7, 2^31 and 2^32 - 1 on the largest factor and
-  a factor larger than N are each refused. The group runs in about 50 ms under a 500 MB memory cap;
+  a factor larger than N are each refused.
+- `next_curvework_staged`: a cheap failure in the last item is found before a bad [N]P in the first,
+  and three real items with a junk one last are refused at the junk item's [N]P. The group runs in about 50 ms under a 500 MB memory cap;
   without the exponent bound it dies there with GMP's allocation failure.
 - The field prime keeps its size: a seed that walks past 2^4 wraps and gives 11, and 360 other seeds
   from 4 to 128 bits all give a prime of exactly the asked size.

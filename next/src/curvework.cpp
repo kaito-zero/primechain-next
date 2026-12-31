@@ -201,9 +201,21 @@ void curveCoefficients(const Seed& curve_seed, std::uint64_t index, const Intege
     b = modq(derive(curve_seed, "b", index, bits), q);
 }
 
-bool checkItem(const Seed& curve_seed, const Integer& q, const Item& item, std::string& error) {
+namespace {
+
+// Three stages, so a submission's items can be checked stage by stage: every item's cheap conditions
+// (microseconds), then every item's [N]P (one scalar multiplication each), then every item's order
+// (several more). Junk fails in the first two, so a bad item behind real ones costs one
+// multiplication per item in front of it, not a full check.
+struct Staged {
+    Integer a, N, w;
+};
+
+// Stage 1: the curve, the point, the Hasse bound, the factors (shape, product, then BPSW).
+bool cheapStage(const Seed& curve_seed, const Integer& q, const Item& item, Staged& st, std::string& error) {
     const std::string at = "item " + std::to_string(item.index) + ": ";
-    Integer a, b;
+    Integer& a = st.a;
+    Integer b;
     curveCoefficients(curve_seed, item.index, q, a, b);
     if (modq(4 * a * a * a + 27 * b * b, q) == 0) { error = at + "singular curve"; return false; }
     if (item.x < 0 || item.x >= q || item.y < 0 || item.y >= q) { error = at + "point out of range"; return false; }
@@ -244,22 +256,46 @@ bool checkItem(const Seed& curve_seed, const Integer& q, const Item& item, std::
     if (prod != N) { error = at + "factors do not multiply to q + 1 - t"; return false; }
     for (const Factor& f : item.factors)  // BPSW only once the product is right
         if (!isProbablePrime(f.prime)) { error = at + "factor " + f.prime.get_str() + " is not prime"; return false; }
-    const Curve c{q, a};
+    st.N = N;
+    st.w = w;
+    return true;
+}
+
+// Stage 2: [N]P is the identity.
+bool killStage(const Integer& q, const Item& item, const Staged& st, std::string& error) {
+    const Curve c{q, st.a};
+    if (c.mul(Jac{item.x, item.y, 1}, st.N).Z != 0) {
+        error = "item " + std::to_string(item.index) + ": [N]P is not the identity";
+        return false;
+    }
+    return true;
+}
+
+// Stage 3: the order of P from the factorization has exactly one multiple in the Hasse interval.
+bool orderStage(const Integer& q, const Item& item, const Staged& st, std::string& error) {
+    const Curve c{q, st.a};
     const Jac P{item.x, item.y, 1};
-    if (c.mul(P, N).Z != 0) { error = at + "[N]P is not the identity"; return false; }
-    // order of P from the factorization
-    Integer o = N;
+    Integer o = st.N;
     for (const Factor& f : item.factors) {
         for (std::uint32_t k = 0; k < f.exponent; ++k) {
             const Integer cand = o / f.prime;
             if (c.mul(P, cand).Z == 0) o = cand; else break;
         }
     }
-    // exactly one multiple of the order in [q + 1 - w, q + 1 + w]
-    const Integer lo = q + 1 - w, hi = q + 1 + w;
+    const Integer lo = q + 1 - st.w, hi = q + 1 + st.w;
     Integer above = hi / o, below = (lo - 1) / o;
-    if (above - below != 1) { error = at + "the order of P does not pin down the group order"; return false; }
+    if (above - below != 1) {
+        error = "item " + std::to_string(item.index) + ": the order of P does not pin down the group order";
+        return false;
+    }
     return true;
+}
+
+}  // namespace
+
+bool checkItem(const Seed& curve_seed, const Integer& q, const Item& item, std::string& error) {
+    Staged st;
+    return cheapStage(curve_seed, q, item, st, error) && killStage(q, item, st, error) && orderStage(q, item, st, error);
 }
 
 bool checkBlock(const Seed& curve_seed, const Integer& q, const Params& params, const std::vector<Item>& items,
@@ -274,8 +310,13 @@ bool checkBlock(const Seed& curve_seed, const Integer& q, const Params& params, 
         const bool neg = it.traceNegative && it.trace != 0;
         if (!traces.insert({neg, it.trace}).second) { error = "repeated trace (same isogeny class)"; return false; }
     }
-    for (const Item& it : items)
-        if (!checkItem(curve_seed, q, it, error)) return false;
+    std::vector<Staged> st(items.size());  // then each stage for every item before the next stage
+    for (std::size_t i = 0; i < items.size(); ++i)
+        if (!cheapStage(curve_seed, q, items[i], st[i], error)) return false;
+    for (std::size_t i = 0; i < items.size(); ++i)
+        if (!killStage(q, items[i], st[i], error)) return false;
+    for (std::size_t i = 0; i < items.size(); ++i)
+        if (!orderStage(q, items[i], st[i], error)) return false;
     return true;
 }
 
