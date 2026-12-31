@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Other prime projects · PrimeChain Labs</title>
+<meta name="description" content="The prime searching, factoring and curve tabulation projects PrimeChain Next has learned from: GIMPS, PrimeGrid, the Prime Gap List, factordb, the Cunningham Project, LMFDB and others.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site"><div class="bar">
+  <a class="brand" href="index.html">PrimeChain <span>Labs</span></a>
+  <nav>
+    <a href="main-chain.html">Main chain</a>
+    <a href="rings.html">Rings</a>
+    <a href="fed.html">Money &amp; Fed</a>
+    <a href="monetary-policy.html">Monetary policy</a>
+    <a href="lending.html">Lending</a>
+    <a href="banks.html">Banks</a>
+    <a href="cash-fx.html">Cash &amp; FX</a>
+    <a href="puzzles.html">Puzzles</a>
+    <a href="security.html">Security</a>
+    <a href="software.html">Software</a>
+    <a href="explorer.html">Live</a>
+    <a href="status.html">Status</a>
+    <a href="frontier/index.html">Frontier</a>
+  </nav>
+</div></header>
+<main>
+<h1>Other projects in this field</h1>
+<p class="lead">PrimeChain Next is not the first project to put computers to work on primes. Most of what
+we know about proving results, recording who found them and keeping a table complete was learned from the
+projects below. This page is a reading list and an acknowledgement.</p>
+<p class="small">We have no connection with any of them, and none of them endorses this project. Links are
+given because the work is worth reading.</p>
+
+<h2 id="finding">Finding primes</h2>
+<p><strong><a href="https://www.mersenne.org/">GIMPS</a></strong>, the Great Internet Mersenne Prime Search,
+with its forum at <a href="https://www.mersenneforum.org/">mersenneforum.org</a>. Since 1996 volunteers have
+searched for primes of the form 2<sup>p</sup> − 1. Fifty-two are known; the largest, found in 2024, has
+over 41 million digits. Their page
+<a href="https://www.mersenne.org/why_join/">Why join GIMPS?</a> is the clearest account anywhere of why
+people give computing time to mathematics for nothing: a definite result, results that are permanent, and
+credit to the individual who found them. Those are the three things this chain is built to provide.</p>
+<p><strong><a href="https://www.primegrid.com/">PrimeGrid</a></strong> runs many prime searches with
+volunteers: the Proth, Sierpiński and Riesel problems, twin primes, generalised Fermat numbers. It is
+the nearest example of how a volunteer community is actually organised, with its own leaderboards and
+badges.</p>
+<p><strong><a href="https://t5k.org/">The Prime Pages</a></strong> keep the list of the five thousand largest
+known primes, each one proved. Chris Caldwell built and ran the list from 1994 to 2023 at
+primes.utm.edu; it now lives at t5k.org under Reginald McLean and Rytis Slatkevičius. It is the oldest
+public record of who found which prime, and the reason certificates are a habit in this field.</p>
+
+<h2 id="gaps">Gaps: the nearest work to ours</h2>
+<p><strong><a href="https://primegap-list-project.github.io/">The Prime Gap List project</a></strong> keeps
+the record first occurrence gaps between primes. Thomas Nicely maintained the reference list for nearly
+twenty years; since 2019 a group from mersenneforum has curated it through a public repository. Their own
+pages note that an exhaustive scan is the only known way to certify a first occurrence.</p>
+<p>That sentence describes this chain. Every block closes a gap completely: a divisor for each composite
+between two primes, and a Pratt certificate for the prime that closes it. The chain is slow and its numbers
+are small, but within its frontier nothing is skipped and nothing is taken on trust. See
+<a href="main-chain.html#one-block">one block per prime</a>. The
+<a href="https://t5k.org/notes/GapsTable.html">table of known maximal gaps</a> shows how far the record
+hunt has reached by comparison.</p>
+
+<h2 id="factoring">Factoring and public records</h2>
+<p><strong><a href="https://factordb.com/">factordb</a></strong> is the public database of factorizations:
+anyone may submit a factor, and what is found stays. It is the field's existing answer to the question this
+project also asks, where checked results should live. The difference is where the trust sits: factordb
+depends on one server and one keeper, a chain on neither.</p>
+<p><strong><a href="https://escatter11.fullerton.edu/nfs/">NFS@home</a></strong> factors large numbers with
+the number field sieve across volunteers' machines.</p>
+<p><strong><a href="https://homes.cerias.purdue.edu/~ssw/cun/index.html">The Cunningham Project</a></strong>
+has been factoring b<sup>n</sup> ± 1 for small bases since 1925, and is kept today by Sam Wagstaff. A
+hundred years of one table, filled in from the easy end: the longest running effort of this kind.</p>
+
+<h2 id="curves">Curves, certificates and tables</h2>
+<p><strong><a href="https://www.lmfdb.org/">LMFDB</a></strong>, the L-functions and Modular Forms Database,
+holds complete tables of elliptic curves ordered by conductor, built up over forty years from John Cremona's
+work. Tabulating curves by conductor was one of the candidates measured for our
+<a href="additional-work.html">additional work</a>. It was set aside, but the shape of it is familiar: a
+table built upward, whose value is that it is complete.</p>
+<p><strong><a href="https://www.lix.polytechnique.fr/~morain/Prgms/ecpp.english.html">ECPP</a></strong>,
+elliptic curve primality proving, and <strong><a href="https://www.ellipsa.eu/public/primo/primo.html">Primo</a></strong>,
+Marcel Martin's implementation, prove a number prime and leave a certificate that anyone can check for a
+small fraction of the cost of the proof. That asymmetry is the principle every rule in this protocol is
+built on, and ECPP remains the most interesting candidate for additional work that we have not used.</p>
+
+<h2 id="tools">The tools we build on</h2>
+<p><strong><a href="https://pari.math.u-bordeaux.fr/">PARI/GP</a></strong> counts points with the SEA
+algorithm in our reference curve finder, which produced the test vectors for curve work.
+<strong><a href="https://gmplib.org/">GMP</a></strong> does every exact integer calculation in the engine, so
+no number in a block is ever approximate.</p>
+
+<h2 id="chains">Earlier chains that mined primes</h2>
+<p>Primecoin (2013) rewards Cunningham chains of primes, Riecoin prime constellations, and Gapcoin prime
+gaps. They are the direct predecessors of this project and deserve the credit for the idea that a chain's
+work can be arithmetic rather than hashing.</p>
+<p>Two things are done differently here. They accept probable primes from Fermat tests, where every prime in
+this chain carries a <a href="main-chain.html#one-block">Pratt certificate</a> and every composite an explicit
+divisor, so nothing rests on probability. And their difficulty follows a target, where this chain has no
+target and no clock: a block closes when its work is done, and the
+<a href="governance.html">voted parameters</a> are what make the work harder or easier.</p>
+</main>
+<footer class="site"><div class="bar">
+  PrimeChain Next is in testnet. Testnet coins have no value. Code:
+  <a href="https://github.com/midlincoln/primechain-next">github.com/midlincoln/primechain-next</a>
+</div></footer>
+</body>
+</html>
