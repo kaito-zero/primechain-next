@@ -303,7 +303,7 @@ target_link_libraries(primechain-next-validator PRIVATE primechain_next)
 target_compile_definitions(primechain-next-validator PRIVATE PRIMECHAIN_NEXT_BUILD="${PRIMECHAIN_NEXT_BUILD}")
 target_compile_options(primechain-next-validator PRIVATE -Wall -Wextra -Wpedantic)
 # A3.2 N3: the reference miner and wallet (rule 3): the shared library and the public-port client only.
-add_library(primechain_next_client STATIC next/clients/client.cpp next/clients/cash_wallet.cpp)
+add_library(primechain_next_client STATIC next/clients/client.cpp next/clients/cash_wallet.cpp next/clients/json_out.cpp)
 set_target_properties(primechain_next_client PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_include_directories(primechain_next_client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/next/clients)
 target_link_libraries(primechain_next_client PUBLIC primechain_next_shared)
@@ -326,6 +326,12 @@ add_executable(primechain-next-explorer next/clients/explorer.cpp)
 set_target_properties(primechain-next-explorer PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-explorer PRIVATE primechain_next_client)
 target_compile_options(primechain-next-explorer PRIVATE -Wall -Wextra -Wpedantic)
+# The wallet gateway (docs/wallet-gateway.md): HTTP/JSON for thin clients, over a follower's query
+# socket and a node's public port. Holds no key; relays signed submissions without reading them.
+add_executable(primechain-next-gateway next/clients/gateway.cpp)
+set_target_properties(primechain-next-gateway PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-gateway PRIVATE primechain_next_client)
+target_compile_options(primechain-next-gateway PRIVATE -Wall -Wextra -Wpedantic)
 # The curve service (docs/curve-service.md): recomputes and keeps the curve work's fields and curves
 # outside the validators and the follower.
 add_executable(primechain-next-curves next/clients/curves.cpp)
