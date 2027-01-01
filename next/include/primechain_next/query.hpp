@@ -194,12 +194,24 @@ struct SupplyRequest {
 struct GovernanceRequest {
     bool operator==(const GovernanceRequest&) const = default;
 };
+// One answer for a balance (docs/account-totals.md). The public port answers ACCOUNT_REQUEST with a page
+// of holdings at a time, so a balance over many primes costs one round trip per thousand; this asks the
+// follower's index instead, which carries the totals. `holdings` false asks for the totals alone, which is
+// what a wallet's first screen needs. It is deliberately not called AccountRequest: wire::AccountRequest
+// is the public-port one and the two would be confused forever.
+struct SummaryRequest {
+    Address address;
+    bool holdings{false};         // also return one page of holdings
+    std::optional<Asset> after;   // where that page starts (none: the first holding)
+    std::uint64_t page{0};        // holdings per answer (0: kDefaultPage, at most kMaxPage)
+    bool operator==(const SummaryRequest&) const = default;
+};
 // In type order: alternative i is type 53 + i for i <= 9; NotesRequest (alternative 10) is type 65,
 // BanksRequest (alternative 11) type 66, RingsRequest (12) type 67, PuzzlesRequest (13) type 69,
-// SupplyRequest (14) type 74, GovernanceRequest (15) type 75.
+// SupplyRequest (14) type 74, GovernanceRequest (15) type 75, SummaryRequest (16) type 76.
 using Request = std::variant<HistoryRequest, ItemRequest, BlockRequest, LatestRequest, RewardsRequest, PoolRequest,
                              FactorRequest, PrattRequest, ValidatorsRequest, StatusRequest, NotesRequest, BanksRequest,
-                             RingsRequest, PuzzlesRequest, SupplyRequest, GovernanceRequest>;
+                             RingsRequest, PuzzlesRequest, SupplyRequest, GovernanceRequest, SummaryRequest>;
 wire::Type typeOf(const Request& request);
 bool isRequestType(std::uint8_t type);
 Bytes encodeRequest(const Request& request);
@@ -488,11 +500,35 @@ struct GovernanceAnswer {
     std::vector<ProposalEntry> proposals;  // pending (with votes on chain), then scheduled (as VALIDATORS)
     bool operator==(const GovernanceAnswer&) const = default;
 };
+// One answer for a balance (docs/account-totals.md).
+struct RingTotal {
+    std::uint64_t ring{0};
+    Amount total;
+    std::uint64_t count{0};  // assets of that ring the address owns more than nothing of
+    bool operator==(const RingTotal&) const = default;
+};
+struct Holding {
+    Asset asset;
+    Amount amount;
+    bool operator==(const Holding&) const = default;
+};
+struct SummaryAnswer {
+    std::uint64_t height{0};
+    Hash256 tip{};
+    Address address;
+    std::vector<RingTotal> rings;  // by ring number; absent rings are owned in no part
+    std::uint64_t nonce{0};        // the last nonce used (the next transfer uses nonce + 1)
+    bool key_registered{false};
+    std::uint64_t piece_fee{0};
+    std::vector<Holding> holdings;  // empty unless the request asked; in asset order
+    bool more{false};               // another page follows: ask again with after = the last asset
+    bool operator==(const SummaryAnswer&) const = default;
+};
 // In the order of the requests: alternative i answers type 53 + i (NotesAnswer: 65, BanksAnswer: 66, RingsAnswer: 67,
-// PuzzlesAnswer: 69, SupplyAnswer: 74, GovernanceAnswer: 75).
+// PuzzlesAnswer: 69, SupplyAnswer: 74, GovernanceAnswer: 75, SummaryAnswer: 76).
 using Answer = std::variant<HistoryAnswer, ItemAnswer, BlockAnswer, LatestAnswer, RewardsAnswer, PoolAnswer, FactorAnswer,
                             PrattAnswer, ValidatorsAnswer, StatusAnswer, NotesAnswer, BanksAnswer, RingsAnswer,
-                            PuzzlesAnswer, SupplyAnswer, GovernanceAnswer>;
+                            PuzzlesAnswer, SupplyAnswer, GovernanceAnswer, SummaryAnswer>;
 wire::Type requestTypeOf(const Answer& answer);
 Bytes encodeAnswer(const Answer& answer);  // the QUERY_ANSWER body: the request's type, then the answer
 bool decodeAnswer(const Bytes& body, Answer& out, std::string& error);

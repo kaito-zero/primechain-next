@@ -334,6 +334,51 @@ A ask(const World& w, const query::Request& r, const std::string& what) {
     return std::get<A>(a);
 }
 
+// docs/account-totals.md: the index's own totals must equal the ledger, address by address and ring by
+// ring, and the holdings must page through in order, exactly once, with nothing missed and nothing twice.
+// w.sums is the reference because checkSums has already tested it against the ledger itself.
+void checkSummary(World& w, const std::string& what) {
+    std::map<Address, std::map<std::uint64_t, std::pair<u128, std::uint64_t>>> want;  // ring -> total, count
+    std::map<Address, std::map<query::Asset, u128>> want_held;
+    for (const auto& [key, sum] : w.sums) {
+        if (sum <= 0) continue;
+        auto& ring = want[key.second][key.first.ring];
+        ring.first += static_cast<u128>(sum);
+        ring.second += 1;
+        want_held[key.second][key.first] = static_cast<u128>(sum);
+    }
+    for (const auto& [who, rings] : want) {
+        const auto a = ask<query::SummaryAnswer>(w, query::SummaryRequest{who, false, std::nullopt, 0}, what + ": summary");
+        require(a.height == w.engine->height() && a.tip == w.engine->tip() && a.address == who,
+                what + ": the summary's height, tip and address");
+        require(a.nonce == w.engine->nonce(who) && a.key_registered == w.engine->hasKey(who) &&
+                    a.piece_fee == w.engine->minFee(),
+                what + ": nonce, key and fee come from the engine");
+        require(a.holdings.empty() && !a.more, what + ": no holdings unless they were asked for");
+        std::map<std::uint64_t, std::pair<u128, std::uint64_t>> got;
+        for (const auto& x : a.rings) got[x.ring] = {x.total.raw(), x.count};
+        require(got == rings, what + ": the totals of " + who.substr(0, 12) + " equal the ledger");
+        // Seven to a page, so an account of any size is paged many times over.
+        std::map<query::Asset, u128> paged;
+        std::optional<query::Asset> after;
+        std::uint64_t rounds = 0;
+        for (;;) {
+            const auto page = ask<query::SummaryAnswer>(w, query::SummaryRequest{who, true, after, 7}, what + ": holdings");
+            require(page.holdings.size() <= 7, what + ": a page is no longer than asked for");
+            for (const auto& h : page.holdings) {
+                require(!after || *after < h.asset, what + ": a holding comes after the cursor");
+                require(paged.emplace(h.asset, h.amount.raw()).second, what + ": no holding is paged twice");
+            }
+            if (!page.holdings.empty()) after = page.holdings.back().asset;
+            require(page.more || page.holdings.size() <= 7, what + ": more is honest");
+            if (!page.more) break;
+            require(page.holdings.size() == 7, what + ": a page that says more is full");
+            require(++rounds < 100000, what + ": paging ends");
+        }
+        require(paged == want_held[who], what + ": the pages are the whole account of " + who.substr(0, 12));
+    }
+}
+
 bool refused(const World& w, const query::Request& r) {
     query::Answer a;
     std::string reason;
@@ -387,6 +432,7 @@ void codecTest() {
     local_types.push_back(wire::kPuzzlesQueryType);
     local_types.push_back(wire::kSupplyQueryType);
     local_types.push_back(wire::kGovernanceQueryType);
+    local_types.push_back(wire::kSummaryQueryType);
     for (const std::uint8_t t : local_types) {
         const wire::TypeInfo* info = wire::typeInfo(t);
         require(info && info->sides == wire::kLocalQuery, "type " + std::to_string(t) + " is local only");
@@ -534,6 +580,7 @@ void rebuildTest(std::uint64_t blocks) {
     growChain(w, blocks);
     std::vector<query::Event> none;
     checkSums(w, none, true);  // every pair at the tip
+    checkSummary(w, "rebuild " + std::to_string(blocks));
     const auto t1 = std::chrono::steady_clock::now();
     std::string error;
     require(w.index.sync(error), "sync: " + error);
@@ -548,6 +595,20 @@ void rebuildTest(std::uint64_t blocks) {
         require(reopened.open(w.root + "/index", error) && reopened.height() == w.engine->height() &&
                     reopened.eventCount() == w.index.eventCount(),
                 "the index reopens at the tip: " + error);
+        // docs/account-totals.md: the totals are rebuilt from events.ix when the index opens, so an index
+        // that was opened must agree with the one that was kept current block by block.
+        for (const auto& [key, sum] : w.sums) {
+            if (sum <= 0) continue;
+            const Address& who = key.second;
+            const auto* kept = w.index.ringSums(who);
+            const auto* fresh = reopened.ringSums(who);
+            require(kept && fresh && kept->size() == fresh->size(), "reopened: the same rings for " + who.substr(0, 12));
+            for (const auto& [ring, one] : *kept) {
+                const auto it = fresh->find(ring);
+                require(it != fresh->end() && it->second.total == one.total && it->second.count == one.count,
+                        "reopened: ring " + std::to_string(ring) + " of " + who.substr(0, 12) + " is the same");
+            }
+        }
     }
     // Queries, against the engine.
     const std::uint64_t tip = w.engine->height();

@@ -94,6 +94,7 @@ const std::vector<TypeInfo> kTypes = {
     {Type::PuzzlesRequest, "PUZZLES_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
     {Type::SupplyRequest, "SUPPLY_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
     {Type::GovernanceRequest, "GOVERNANCE_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
+    {Type::SummaryRequest, "SUMMARY_REQUEST", kLocalQuery, LimitSource::Fixed, kQueryRequestBytes},
     {Type::BankHelloRequest, "BANK_HELLO_REQUEST", kBankService, LimitSource::Fixed, 64},
     {Type::BankHello, "BANK_HELLO", kBankService, LimitSource::Fixed, 64u << 10},
     {Type::BankPricesRequest, "BANK_PRICES_REQUEST", kBankService, LimitSource::Fixed, 64},
@@ -666,6 +667,7 @@ bool decodeTyped(Type type, const Bytes& body, Message& out, const Limits& limit
     case Type::NotesRequest: case Type::BanksRequest: case Type::RingsRequest: case Type::PuzzlesRequest:
     case Type::SupplyRequest:
     case Type::GovernanceRequest:
+    case Type::SummaryRequest:
         return fail("a local query message (decoded by query.hpp)");  // T1a: never a wire::Message
     case Type::BankHelloRequest: case Type::BankHello: case Type::BankPricesRequest: case Type::BankPrices:
     case Type::BankQuoteRequest: case Type::BankQuote: case Type::BankFxOrder: case Type::BankOrderAck:

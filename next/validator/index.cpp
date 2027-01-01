@@ -367,6 +367,8 @@ void Index::close() {
     range_offsets_.clear();
     event_count_ = 0;
     credits_.clear();
+    balances_.clear();
+    sums_.clear();
     governance_.clear();
 }
 
@@ -493,6 +495,7 @@ bool Index::open(const std::string& dir, std::string& error, bool repair) {
             by_address_[e.address].push_back(offset);
             ++event_count_;
             addCredit(e);
+            addBalance(e);
             return true;
         }))
         return false;
@@ -659,6 +662,7 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
     for (std::size_t i = 0; i < events.size(); ++i) by_address_[events[i].address].push_back(event_offsets[i]);
     event_count_ += events.size();
     for (const auto& e : events) addCredit(e);
+    for (const auto& e : events) addBalance(e);
     for (const auto& t : tx_entries)
         if (t.kind == query::ItemKind::Governance) governance_.emplace_back(t.height, t.position);
     range_offsets_.insert(range_offsets_.end(), range_offsets.begin(), range_offsets.end());
@@ -679,6 +683,62 @@ void Index::addCredit(const query::Event& e) {
     const std::optional<Amount> sum = c.total.add(e.amount);
     if (sum) c.total = *sum;
     ++c.count;
+}
+
+// docs/account-totals.md. One event moves one (address, asset) balance; the ring total and the count
+// of assets owned follow from what that balance was before and what it is after. An asset spent down to
+// nothing is erased, so memory tracks the holdings that exist.
+void Index::addBalance(const query::Event& e) {
+    if (e.amount == Amount{}) return;
+    const AssetId x{e.asset.ring, e.asset.q, e.asset.index};
+    std::map<AssetId, Amount>& held = balances_[e.address];
+    const auto it = held.find(x);
+    const Amount before = it == held.end() ? Amount{} : it->second;
+    // A balance cannot go below zero: add() has already checked these events against the ledger, so a
+    // failure here would be damage rather than arithmetic. Saturate rather than wrap.
+    const std::optional<Amount> moved = e.negative ? before.sub(e.amount) : before.add(e.amount);
+    const Amount after = moved ? *moved : (e.negative ? Amount{} : Amount::max());
+
+    RingSum& sum = sums_[e.address][x.ring];
+    if (before != Amount{}) {
+        const std::optional<Amount> less = sum.total.sub(before);
+        sum.total = less ? *less : Amount{};
+        if (sum.count > 0) --sum.count;
+    }
+    if (after != Amount{}) {
+        const std::optional<Amount> more = sum.total.add(after);
+        if (more) sum.total = *more;
+        ++sum.count;
+        if (it == held.end())
+            held.emplace(x, after);
+        else
+            it->second = after;
+    } else if (it != held.end()) {
+        held.erase(it);
+    }
+    if (held.empty()) balances_.erase(e.address);
+}
+
+const std::map<std::uint64_t, Index::RingSum>* Index::ringSums(const Address& address) const {
+    const auto it = sums_.find(address);
+    return it == sums_.end() ? nullptr : &it->second;
+}
+
+void Index::holdingsOf(const Address& address, const std::optional<AssetId>& after, std::size_t limit,
+                       std::vector<std::pair<AssetId, Amount>>& out, bool& more) const {
+    out.clear();
+    more = false;
+    const auto it = balances_.find(address);
+    if (it == balances_.end() || limit == 0) return;
+    const std::map<AssetId, Amount>& held = it->second;
+    auto first = after ? held.upper_bound(*after) : held.begin();
+    for (; first != held.end(); ++first) {
+        if (out.size() >= limit) {
+            more = true;
+            return;
+        }
+        out.emplace_back(first->first, first->second);
+    }
 }
 
 bool Index::truncate(std::uint64_t height, std::string& error) {
@@ -892,7 +952,11 @@ std::uint64_t Index::bytes() const {
 
 std::uint64_t Index::memoryBytes() const {
     // 8 bytes per event offset, about 48 per address and per item (hash table nodes), 8 per range and mark.
-    return event_count_ * 8 + by_address_.size() * 48 + items_.size() * 48 + range_offsets_.size() * 8 + block_marks_.size() * 8;
+    std::uint64_t holdings = 0;
+    for (const auto& [address, held] : balances_) holdings += held.size();
+    // A holding is an AssetId (ring, an Integer q, an index) and an Amount in a node of a std::map.
+    return event_count_ * 8 + by_address_.size() * 48 + items_.size() * 48 + range_offsets_.size() * 8 +
+           block_marks_.size() * 8 + holdings * 96 + sums_.size() * 80;
 }
 
 // ---------------------------------------------------------------- align, extend, rebuild

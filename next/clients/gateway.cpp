@@ -4,7 +4,7 @@
 // A thin client can reach a node's public port, where it can ask for an account a page at a time and
 // little else. Everything a wallet screen wants -- status, history with a running balance, a block --
 // is answered only over a follower's local query socket. This program joins the two: it asks the
-// follower (and, for accounts and submissions, a node), and answers HTTP.
+// follower (and, for submissions only, a node), and answers HTTP.
 //
 // Three rules, from the design note:
 //   * It holds no key and signs nothing. A client signs; this relays the finished bytes.
@@ -69,7 +69,7 @@ int usage() {
                  "  --listen HOST:PORT    where to listen (default 127.0.0.1:8640; a proxy in front does TLS)\n"
                  "  --query PATH          a follower's query.sock (index = true)\n"
                  "  --network ID          the network id, e.g. pcnext-testnet-9\n"
-                 "  --connect HOST:PORT   a node's public port, for accounts and submissions (repeatable)\n"
+                 "  --connect HOST:PORT   a node's public port, for submissions (repeatable; reads need none)\n"
                  "  --timeout S           how long one upstream request may take (default 15)\n"
                  "  --max-connections N   requests served at once (default 16)\n"
                  "  --max-body N          largest request body in bytes (default 4194304)\n"
@@ -108,7 +108,7 @@ std::optional<A> askFor(const query::Request& r, Reply& error_out) {
 // shared between threads, and a loopback connection costs nothing.
 bool openNode(Connection& conn, Reply& error_out) {
     if (nodes.empty()) {
-        error_out = fail(501, "this gateway was started without --connect, so it cannot reach a node");
+        error_out = fail(501, "this gateway was started without --connect, so it cannot submit");
         return false;
     }
     std::string error;
@@ -183,74 +183,77 @@ Reply handleStatus() {
 // holdings and 1.7 s of paging -- a phone must never be asked to carry that to show a balance. The
 // holdings themselves are a separate, paged route below.
 Reply handleAccount(const Address& address) {
+    // docs/account-totals.md: the follower's index carries the totals, so a balance is one answer.
+    // Before this it meant walking the public port a thousand holdings at a time: 46 round trips and
+    // about four seconds for the founder's own address, growing with every ring prime issued.
+    query::SummaryRequest r;
+    r.address = address;
     Reply error_out;
-    Connection conn(network);
-    if (!openNode(conn, error_out)) return error_out;
-    std::string error;
-    const auto a = conn.account(address, timeout_s, error);
-    if (!a) return fail(502, "the node did not answer with the account: " + error);
+    const auto a = askFor<query::SummaryAnswer>(r, error_out);
+    if (!a) return error_out;
 
-    std::map<std::uint64_t, Amount> by_ring;
-    std::map<std::uint64_t, std::uint64_t> count_by_ring;
-    for (const auto& h : a->holdings) {
-        const auto sum = by_ring[h.ring].add(h.amount);
-        if (sum) by_ring[h.ring] = *sum;
-        ++count_by_ring[h.ring];
+    std::uint64_t holding_count = 0;
+    Amount main;
+    for (const auto& x : a->rings) {
+        holding_count += x.count;
+        if (x.ring == 0) main = x.total;
     }
 
     std::ostringstream o;
+    // The same fields as before, so nothing that already reads this has to change. `truncated` is
+    // always false now: there is nothing left to truncate.
     o << "{\"address\":" << js(a->address) << ",\"height\":" << a->height << ",\"tip\":" << js(a->tip)
       << ",\"nonce\":" << a->nonce << ",\"next_nonce\":" << (a->nonce + 1)
       << ",\"key_registered\":" << (a->key_registered ? "true" : "false")
-      << ",\"truncated\":" << (a->truncated ? "true" : "false") << ",\"piece_fee\":" << a->piece_fee
-      << ",\"holding_count\":" << a->holdings.size() << ",\"total\":" << js(by_ring.count(0) ? by_ring[0] : Amount{})
-      << ",\"by_ring\":[";
+      << ",\"truncated\":false,\"piece_fee\":" << a->piece_fee
+      << ",\"holding_count\":" << holding_count << ",\"total\":" << js(main) << ",\"by_ring\":[";
     bool first = true;
-    for (const auto& [ring, total] : by_ring) {
-        o << (first ? "" : ",") << "{\"ring\":" << ring << ",\"total\":" << js(total) << ",\"count\":"
-          << count_by_ring[ring] << "}";
+    for (const auto& x : a->rings) {
+        o << (first ? "" : ",") << "{\"ring\":" << x.ring << ",\"total\":" << js(x.total)
+          << ",\"count\":" << x.count << "}";
         first = false;
     }
     o << "]}\n";
     return jsonReply(o.str());
 }
 
-// One page of holdings, as the node pages them: `after` is "ring,asset,index" from a previous answer's
-// next_after. Nothing is re-walked, so paging costs one round trip per page rather than a whole account.
-Reply handleHoldings(const Address& address, const std::string& after) {
-    std::optional<wire::AccountCursor> cursor;
+// One page of holdings, in asset order: `after` is "ring,asset,index" from a previous answer's
+// next_after. Also from the index now, so a page costs one round trip and nothing is walked twice.
+Reply handleHoldings(const Address& address, const std::string& after, std::uint64_t page) {
+    query::SummaryRequest r;
+    r.address = address;
+    r.holdings = true;
+    r.page = page;
     if (!after.empty()) {
         const auto parts = split(after, ',');
         if (parts.size() != 3) return fail(400, "after wants \"ring,asset,index\"");
-        wire::AccountCursor c;
+        query::Asset c;
         try {
             c.ring = std::stoull(parts[0]);
-            c.asset = Integer(parts[1]);
+            c.q = Integer(parts[1]);
             c.index = static_cast<std::uint32_t>(std::stoul(parts[2]));
         } catch (const std::exception&) {
             return fail(400, "after wants \"ring,asset,index\" as whole numbers");
         }
-        cursor = c;
+        r.after = c;
     }
     Reply error_out;
-    Connection conn(network);
-    if (!openNode(conn, error_out)) return error_out;
-    std::string error;
-    const auto a = conn.accountPage(address, cursor, timeout_s, error);
-    if (!a) return fail(502, "the node did not answer with the page: " + error);
+    const auto a = askFor<query::SummaryAnswer>(r, error_out);
+    if (!a) return error_out;
 
     std::ostringstream o;
     o << "{\"address\":" << js(a->address) << ",\"height\":" << a->height << ",\"tip\":" << js(a->tip)
-      << ",\"truncated\":" << (a->truncated ? "true" : "false") << ",\"holdings\":[";
+      << ",\"truncated\":" << (a->more ? "true" : "false") << ",\"holdings\":[";
     for (std::size_t i = 0; i < a->holdings.size(); ++i) {
         const auto& h = a->holdings[i];
-        o << (i ? "," : "") << "{\"ring\":" << h.ring << ",\"asset\":" << js(h.asset) << ",\"index\":" << h.index
-          << ",\"amount\":" << js(h.amount) << "}";
+        o << (i ? "," : "") << "{\"ring\":" << h.asset.ring << ",\"asset\":" << js(h.asset.q)
+          << ",\"index\":" << h.asset.index << ",\"amount\":" << js(h.amount) << "}";
     }
     o << "]";
-    if (!a->holdings.empty() && a->truncated) {
-        const auto& last = a->holdings.back();
-        o << ",\"next_after\":" << js(std::to_string(last.ring) + "," + last.asset.get_str() + "," + std::to_string(last.index));
+    if (!a->holdings.empty() && a->more) {
+        const auto& last = a->holdings.back().asset;
+        o << ",\"next_after\":"
+          << js(std::to_string(last.ring) + "," + last.q.get_str() + "," + std::to_string(last.index));
     }
     o << "}\n";
     return jsonReply(o.str());
@@ -485,7 +488,10 @@ Reply route(const std::string& method, const std::string& target, const std::str
         if (seg.size() == 5 && seg[4] == "history")
             return handleHistory(address, paramNumber(q, "before", 0), paramNumber(q, "limit", 0));
         if (seg.size() == 5 && seg[4] == "holdings")
-            return handleHoldings(address, q.count("after") ? q.at("after") : "");
+            // 1,000 a page by default, as the public port used to give, so a client that paged
+            // through an account before sees the same page size now.
+            return handleHoldings(address, q.count("after") ? q.at("after") : "",
+                                  paramNumber(q, "limit", query::kMaxPage));
         return fail(404, "no such route under an account");
     }
     return fail(404, "no such route");

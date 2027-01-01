@@ -115,6 +115,21 @@ public:
         std::uint64_t count{0};
     };
     const std::map<CreditKey, CreditSum>& credits() const { return credits_; }
+    // One answer for a balance (docs/account-totals.md): the amount every address owns of every asset,
+    // and the totals per ring, kept in memory and updated one event at a time, exactly as credits_ is,
+    // and rebuilt from events.ix on open so a truncate (which reopens) follows. These are not an
+    // estimate of the balances: add() refuses a height whose events do not sum to the ledger's own
+    // change for each (asset, address), so the sums below are checked against the ledger every block.
+    struct RingSum {
+        Amount total;
+        std::uint64_t count{0};  // how many assets of that ring it owns more than nothing of
+    };
+    // nullptr: no events for that address at all (which is not the same as owning nothing).
+    const std::map<std::uint64_t, RingSum>* ringSums(const Address& address) const;
+    // One page of holdings in asset order, after `after` (none: from the first one). `more` says
+    // whether another follows, so a caller knows to ask again without asking for an empty page.
+    void holdingsOf(const Address& address, const std::optional<AssetId>& after, std::size_t limit,
+                    std::vector<std::pair<AssetId, Amount>>& out, bool& more) const;
     // The governance page: where every GOVERNANCE transaction sits, (height, position), in block order.
     const std::vector<std::pair<std::uint64_t, std::uint64_t>>& governanceItems() const { return governance_; }
 
@@ -135,8 +150,13 @@ private:
     std::vector<std::uint64_t> range_offsets_;  // ranges.ix offsets, in order of start
     std::uint64_t event_count_{0};
     std::map<CreditKey, CreditSum> credits_;
+    // Only assets owned above zero: an asset spent down to nothing is dropped, so this grows with
+    // the holdings that exist and not with the holdings that ever existed.
+    std::unordered_map<Address, std::map<AssetId, Amount>> balances_;
+    std::unordered_map<Address, std::map<std::uint64_t, RingSum>> sums_;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> governance_;
     void addCredit(const query::Event& e);
+    void addBalance(const query::Event& e);
 };
 
 // Cuts `index` back to what `source`'s store holds: to source.height(), then to the highest height whose

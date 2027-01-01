@@ -763,6 +763,41 @@ bool answerStatus(const QueryEnv& env, Answer& out) {
     return true;
 }
 
+// One answer for a balance (docs/account-totals.md). The public port walks an account a thousand holdings
+// at a time, which is one round trip per page and a wallet waiting seconds for one number. The follower's
+// index carries the totals, so this is one answer; the holdings page is optional and comes from the same
+// place, in asset order, so a client that wants both pays one round trip for the first screen.
+bool answerSummary(const QueryEnv& env, const query::SummaryRequest& q, Answer& out, std::string& reason) {
+    const Engine& engine = *env.engine;
+    if (q.address.empty()) {
+        reason = "no address";
+        return false;
+    }
+    query::SummaryAnswer a;
+    a.height = engine.height();
+    a.tip = engine.tip();
+    a.address = q.address;
+    a.nonce = engine.nonce(q.address);
+    a.key_registered = engine.hasKey(q.address);
+    a.piece_fee = engine.minFee();
+    // An address with no events at all is not an error: it owns nothing, and `rings` is empty.
+    if (const auto* sums = env.index->ringSums(q.address))
+        for (const auto& [ring, sum] : *sums)
+            if (sum.count != 0 || sum.total != Amount{}) a.rings.push_back(query::RingTotal{ring, sum.total, sum.count});
+    if (q.holdings) {
+        std::size_t limit = q.page == 0 ? query::kDefaultPage : static_cast<std::size_t>(q.page);
+        if (limit > query::kMaxPage) limit = query::kMaxPage;
+        std::optional<AssetId> after;
+        if (q.after) after = AssetId{q.after->ring, q.after->q, q.after->index};
+        std::vector<std::pair<AssetId, Amount>> page;
+        env.index->holdingsOf(q.address, after, limit, page, a.more);
+        for (const auto& [asset, amount] : page)
+            a.holdings.push_back(query::Holding{query::Asset{asset.ring, asset.q, asset.i}, amount});
+    }
+    out = std::move(a);
+    return true;
+}
+
 }  // namespace
 
 bool answerQuery(const QueryEnv& env, const query::Request& request, Answer& out, std::string& reason) {
@@ -786,6 +821,7 @@ bool answerQuery(const QueryEnv& env, const query::Request& request, Answer& out
     if (const auto* q = std::get_if<query::BanksRequest>(&request)) return answerBanks(env, *q, out, reason);
     if (const auto* q = std::get_if<query::RingsRequest>(&request)) return answerRings(env, *q, out, reason);
     if (const auto* q = std::get_if<query::PuzzlesRequest>(&request)) return answerPuzzles(env, *q, out, reason);
+    if (const auto* q = std::get_if<query::SummaryRequest>(&request)) return answerSummary(env, *q, out, reason);
     return answerStatus(env, out);
 }
 

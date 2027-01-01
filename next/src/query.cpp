@@ -142,6 +142,13 @@ struct RequestWriter {
     void operator()(const PuzzlesRequest& q) const { w.hash(q.after); }
     void operator()(const SupplyRequest&) const {}
     void operator()(const GovernanceRequest&) const {}
+    void operator()(const SummaryRequest& q) const {
+        w.text(q.address);
+        w.u8(q.holdings ? 1 : 0);
+        w.u8(q.after ? 1 : 0);
+        if (q.after) encode(w, *q.after);
+        w.varint(q.page);
+    }
 };
 
 // ---------------------------------------------------------------- answers
@@ -453,6 +460,26 @@ struct AnswerWriter {
                 w.amount(left);
             }
         }
+    }
+    void operator()(const SummaryAnswer& a) const {
+        w.varint(a.height);
+        w.hash(a.tip);
+        w.text(a.address);
+        w.varint(a.rings.size());
+        for (const auto& x : a.rings) {
+            w.varint(x.ring);
+            w.amount(x.total);
+            w.varint(x.count);
+        }
+        w.varint(a.nonce);
+        w.u8(a.key_registered ? 1 : 0);
+        w.varint(a.piece_fee);
+        w.varint(a.holdings.size());
+        for (const auto& h : a.holdings) {
+            encode(w, h.asset);
+            w.amount(h.amount);
+        }
+        w.u8(a.more ? 1 : 0);
     }
 };
 
@@ -808,6 +835,28 @@ bool decodeAnswerBody(std::size_t index, Reader& r, const Bytes& body, Answer& o
         out = std::move(a);
         return true;
     }
+    case 16: {
+        SummaryAnswer a;
+        std::uint64_t n = 0;
+        if (!r.varint(a.height) || !r.hash(a.tip) || !r.text(a.address, kMaxText) || !readCount(r, n) || n > kMaxPage)
+            return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            RingTotal x;
+            if (!r.varint(x.ring) || !r.amount(x.total) || !r.varint(x.count)) return false;
+            a.rings.push_back(x);
+        }
+        if (!r.varint(a.nonce) || !readFlag(r, a.key_registered) || !r.varint(a.piece_fee) || !readCount(r, n) ||
+            n > kMaxPage)
+            return false;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            Holding h;
+            if (!decode(r, h.asset) || !r.amount(h.amount)) return false;
+            a.holdings.push_back(std::move(h));
+        }
+        if (!readFlag(r, a.more)) return false;
+        out = std::move(a);
+        return true;
+    }
     }
     return false;
 }
@@ -943,7 +992,7 @@ bool decode(Reader& r, BlockSummary& b) {
 
 namespace {
 // Alternatives 0-9 are types 53-62; alternative 10 (notes, M2) is type 65 and 11 (banks, M3) type 66 (63 and
-// 64 are the answer and refusal).
+// 64 are the answer and refusal). 16 (an address's totals) is type 76.
 wire::Type typeAt(std::size_t index) {
     if (index == 10) return wire::Type::NotesRequest;
     if (index == 11) return wire::Type::BanksRequest;
@@ -951,6 +1000,7 @@ wire::Type typeAt(std::size_t index) {
     if (index == 13) return wire::Type::PuzzlesRequest;
     if (index == 14) return wire::Type::SupplyRequest;
     if (index == 15) return wire::Type::GovernanceRequest;
+    if (index == 16) return wire::Type::SummaryRequest;
     return static_cast<wire::Type>(wire::kFirstQueryType + index);
 }
 int indexOfType(std::uint8_t type) {
@@ -960,6 +1010,7 @@ int indexOfType(std::uint8_t type) {
     if (type == static_cast<std::uint8_t>(wire::Type::PuzzlesRequest)) return 13;
     if (type == static_cast<std::uint8_t>(wire::Type::SupplyRequest)) return 14;
     if (type == static_cast<std::uint8_t>(wire::Type::GovernanceRequest)) return 15;
+    if (type == static_cast<std::uint8_t>(wire::Type::SummaryRequest)) return 16;
     if (type >= wire::kFirstQueryType && type <= static_cast<std::uint8_t>(wire::Type::QueryStatusRequest))
         return type - wire::kFirstQueryType;
     return -1;
@@ -1075,6 +1126,19 @@ bool decodeRequest(wire::Type type, const Bytes& body, Request& out, std::string
         out = GovernanceRequest{};
         ok = true;
         break;
+    case 16: {
+        SummaryRequest q;
+        bool has_after = false;
+        ok = r.text(q.address, kMaxText) && readFlag(r, q.holdings) && readFlag(r, has_after);
+        if (ok && has_after) {
+            Asset a;
+            ok = decode(r, a);
+            q.after = std::move(a);
+        }
+        ok = ok && r.varint(q.page);
+        if (ok) out = std::move(q);
+        break;
+    }
     default: break;
     }
     if (!ok) {

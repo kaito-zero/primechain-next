@@ -1,7 +1,7 @@
 # One answer for a balance (design note, 2027-01-01)
 
-Status: **design note. Nothing built.** It asks for one decision, at the end. Nothing here changes
-a consensus rule, the wire format or the public port.
+Status: **shape B agreed and built, 2027-01-01.** Nothing here changes a consensus rule, the wire
+format or the public port: it is an addition to the follower's index and one new local query.
 
 ## The problem, in numbers
 
@@ -113,7 +113,44 @@ The index is already required to be byte-identical to a rebuild, and the tests i
    leave a total behind.
 3. A follower started from genesis and one started from a snapshot must agree.
 
-## The decision
+## The decision, and what was built
 
-Which shape: **A** (totals only, smallest), **B** (per-asset balances in memory, recommended), or
-**C** (the same on disk)?
+**B**, agreed 2027-01-01.
+
+- `Index::balances_`, an address's amount of every asset it owns above zero, and `Index::sums_`, the
+  total and the count per ring. Both are updated one event at a time by `Index::addBalance`, beside
+  `addCredit`, and rebuilt from `events.ix` when the index opens, so a rollback follows because
+  `truncate` reopens. An asset spent down to nothing is erased, so memory follows the holdings that
+  exist rather than the holdings that ever existed.
+- `query::SummaryRequest` and `SummaryAnswer`, wire type **76**, answered by `answerSummary` in
+  `query_socket.cpp`. `holdings` false asks for the totals alone; true adds one page, in asset order,
+  from the same place.
+- The gateway's `/v1/account/{address}` and `/v1/account/{address}/holdings` now come from the index.
+  The JSON fields are unchanged, so nothing that already reads them has to change; `truncated` is
+  always false because nothing is truncated any more. `--connect` is now needed **only to submit**.
+
+### On testnet 9, 2027-01-01
+
+The follower and gateway on val2 were put on the new binaries and restarted. The index rebuilt its
+totals from `events.ix` as it opened, in the same 10 ms the store check already took, so the rebuild
+costs nothing noticeable at 63,569 blocks.
+
+**A balance went from 3.9 s to 0.144 s**, and most of what is left is the TLS handshake and the hop
+between machines. The answer is the same answer: running the old binary beside the new one on a second
+port, the walked answer and the index answer at height 63,583 were **byte for byte identical** --
+total 14,421,082,697, ring 0 count 24,774, ring 1 count 24,690, 49,464 holdings -- and so was the first
+holdings page (55,203 bytes, the same `next_after`). Paging over the live chain has no overlap, page 2
+begins strictly after page 1, and each page is in asset order.
+
+The memory it costs: the index's own estimate of what it holds went from 4.7 MB to 52.5 MB, and the
+follower's cgroup peak is **119 MB against its 400 MB cap**. (`ps` shows 250 MB RSS, but that counts
+the state store's file-backed map, which is shared rather than the follower's own.) So there is room,
+and option C is not needed yet -- but this is the number to watch, and the trigger for it.
+
+History, blocks, latest, the error cases and a real signed submission were all checked again
+afterwards and are unchanged.
+
+Proved in `next/tests/index_tests.cpp`: for every address, the index's ring totals and counts must
+equal the sums the test has already checked against the ledger itself; the holdings must page through
+in order, seven at a time, exactly once, with nothing missed and nothing twice; and an index reopened
+from `events.ix` must carry the same totals as the one kept current block by block.
