@@ -155,6 +155,23 @@ verdict unchanged, and a frame signed for testnet 8 refused with 400 before it r
 One snag worth recording: nginx 1.24 on Ubuntu 24.04 wants `listen 443 ssl http2;`. The `http2 on;`
 form is 1.25 and later, and nginx refuses to load with it.
 
+Two gaps in the first version of this were then closed the same day.
+
+**Rate limits.** Nothing stopped a client making a validator do disk reads as fast as it liked. Reads
+are now capped at 10 a second per address with a burst of 30, and submissions at 1 a second with a
+burst of 5, both answering **429 in JSON** rather than nginx's HTML page, with at most 8 connections at
+once from one address. Checked: 80 reads down one connection gave 31 answers and 49 refusals, twelve
+submissions in a row gave six and six, and a real paged holdings walk of twelve pages passed without a
+single refusal, which is the case that had to keep working. The zones live in
+`conf.d/pcnext-gateway-limits.conf` because `limit_req_zone` belongs to the http context. They hold
+client addresses in memory for the length of the window and write nothing down.
+
+**A certificate check.** certbot renews twice a day on its own; what was missing was any sign that the
+renewal is still happening, since a silent failure would surface as a dead API in April.
+`pcnext-gateway-cert-check.timer` runs weekly, writes the days remaining to
+`/var/lib/pcnext-gateway/cert-status`, and fails loudly in the journal under 21 days. It read 89 days
+on the day it was installed.
+
 The balance is now **3.9 s** for the founder's address, which holds 45,838 primes -- up from 3.1 s at
 32,445 on 31 December. It grows with the account, as expected, which is the argument for daemon-side
 totals below.
@@ -166,11 +183,11 @@ totals below.
 - Should the daemon carry account totals, so a balance is one answer instead of 33? (The 3 s above.)
 - A short cache for account summaries, if many clients ask at once -- weighed against showing a stale
   balance right after a payment.
-- **No rate limit on the public endpoint.** Anyone may ask val2 for holdings pages or post 4 MiB
-  bodies as fast as they like. A bad client cannot affect consensus, but it can waste a validator's
-  disk reads. `limit_req` in nginx is the obvious place; the rates want choosing rather than guessing.
-- Nothing watches the certificate. If renewal fails the API stops dead in 90 days and the only notice
-  is a client error. A weekly check from val1 on the expiry date would cover it.
+- Nothing *tells anybody* when the certificate check complains. The check below writes to the journal
+  and to a status file on val2, which is only read if someone looks. The honest fixes are to report
+  the days remaining on `/v1/health`, or to add the number to the status the site already publishes.
+- Whether the read rate of 10/s per address is right. It was chosen to let a paged holdings walk
+  through untouched while stopping a flood; a client with a very large account could still meet it.
 
 ## The files on val2, for rebuilding it
 
@@ -256,7 +273,37 @@ server {
     gzip_min_length 512;
     gzip_proxied any;
 
+    # A client that misbehaves can make a validator do disk reads, so both
+    # reads and submissions are capped per address. A wallet asking for a
+    # balance walks many holdings pages in a row, hence the wide burst on
+    # reads; a wallet submits rarely, hence the narrow one on submit.
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn pcnext_conn 8;
+
+    # Everything else here answers JSON, so the refusal does too.
+    error_page 429 = @too_many;
+    location @too_many {
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        return 429 "{\"error\":\"too many requests\"}";
+    }
+
     location / {
+        limit_req zone=pcnext_api burst=30 nodelay;
+
+        proxy_pass http://127.0.0.1:8640;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+
+    location = /v1/submit {
+        limit_req zone=pcnext_submit burst=5 nodelay;
+
         proxy_pass http://127.0.0.1:8640;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -266,6 +313,87 @@ server {
         proxy_send_timeout 30s;
     }
 }
+```
+
+`/etc/nginx/conf.d/pcnext-gateway-limits.conf`:
+
+```
+# Rate limits for the wallet gateway. These must live in the http context,
+# which is why they are here and not in sites-available/pcnext-gateway.
+#
+# The keys are client addresses held in shared memory for the length of the
+# window only. Nothing is written to disk and nothing is logged.
+
+limit_req_zone  $binary_remote_addr zone=pcnext_api:10m    rate=10r/s;
+limit_req_zone  $binary_remote_addr zone=pcnext_submit:10m rate=1r/s;
+limit_conn_zone $binary_remote_addr zone=pcnext_conn:10m;
+```
+
+`/opt/pcnext/bin/gateway-cert-check.sh`:
+
+```sh
+#!/bin/sh
+# How many days are left on the gateway certificate.
+#
+# certbot renews on its own twice a day, so this is not the renewal. It is the
+# check that the renewal is in fact happening: a silent failure would otherwise
+# show up as a dead API ninety days later.
+#
+# Writes the number of days to /var/lib/pcnext-gateway/cert-status and says so
+# in the journal, loudly when the margin is thin.
+
+set -eu
+
+CERT=/etc/letsencrypt/live/api.primechainlabs.com/cert.pem
+STATUS=/var/lib/pcnext-gateway/cert-status
+WARN_DAYS=21
+
+if [ ! -r "$CERT" ]; then
+    echo "gateway certificate $CERT is missing or unreadable" >&2
+    printf "error missing %s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+    exit 1
+fi
+
+END=$(openssl x509 -enddate -noout -in "$CERT" | cut -d= -f2)
+END_EPOCH=$(date -d "$END" +%s)
+NOW_EPOCH=$(date -u +%s)
+DAYS=$(( (END_EPOCH - NOW_EPOCH) / 86400 ))
+
+printf "%s %s %s\n" "$DAYS" "$(date -u -d "$END" +%Y-%m-%dT%H:%M:%SZ)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+
+if [ "$DAYS" -lt "$WARN_DAYS" ]; then
+    echo "gateway certificate expires in $DAYS days ($END): renewal may have stopped working" >&2
+    exit 1
+fi
+
+echo "gateway certificate expires in $DAYS days ($END)"
+```
+
+`/etc/systemd/system/pcnext-gateway-cert-check.service`:
+
+```
+[Unit]
+Description=Check how many days are left on the wallet gateway certificate
+
+[Service]
+Type=oneshot
+Nice=19
+ExecStart=/opt/pcnext/bin/gateway-cert-check.sh
+```
+
+`/etc/systemd/system/pcnext-gateway-cert-check.timer`:
+
+```
+[Unit]
+Description=Weekly check of the wallet gateway certificate
+
+[Timer]
+OnCalendar=Mon 06:20 UTC
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target
 ```
 
 The certificate was issued with:
