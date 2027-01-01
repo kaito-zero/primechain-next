@@ -149,6 +149,56 @@ What this does **not** prove: Android is bionic, not glibc, so GMP and OpenSSL s
 from source against the NDK sysroot (step C). It does mean that when they are, the engine on top of
 them is not the thing in doubt.
 
+## Step A, done 2027-01-01: the phone core and its C boundary
+
+`next/mobile/pcnext_mobile.h` is the boundary, and it is plain C on purpose: JNI calls it as it
+stands, and a Swift binding later needs nothing new. No C++ type crosses it, every buffer carries its
+capacity, and every amount will be a decimal string, because an amount is a 128-bit unsigned number
+and neither Java nor Kotlin has one.
+
+The first version carries what balance, receive and history need, which is Kaito's own order of work:
+
+    pcnext_abi_version   pcnext_build         pcnext_last_error
+    pcnext_seed_new      pcnext_seed_to_words pcnext_words_to_seed
+    pcnext_address_from_seed                  pcnext_address_check
+    pcnext_wipe
+
+Balance and history are the gateway's JSON, which Kotlin parses; the core is needed only for the
+seed, the words and the address. **Send is deliberately not here yet** -- see below.
+
+Every function is a thin cover over the same `keys.hpp` the desktop wallet uses, so a phone and a
+laptop restored from the same 24 words reach the same address by construction rather than by
+agreement. `next/mobile/mobile_tests.cpp` (ctest `mobile_core`, 43 checks) proves exactly that, and
+also: the words round-trip; a phrase typed with stray spaces, tabs, newlines and capitals still
+restores, because making somebody retype 24 words over a double space is not a kindness; three words,
+an unknown word and two swapped words are each refused with a reason and write nothing; a buffer too
+small is refused with a guard byte proving nothing was written past its end; every null pointer is
+answered rather than crashed on; and a success clears the last error, so no screen can show a stale
+one. The all-`abandon` phrase is pinned to the address it yields, so a change in derivation fails a
+test instead of quietly sending a restored wallet to an empty address.
+
+It passes on x86 and, cross-built, **on aarch64 under emulation with the same pinned address**.
+
+### Why send is not in the first core
+
+Reading the wallet's planner settled this. A payment is not "sign a transfer": our amounts live per
+prime, so sending one sum takes partial amounts from several holdings, largest first; the fee is the
+rate times the number of pieces, found by iteration because adding an output raises the fee which may
+need another output; and the fee must come from a single holding that covers it alone. The wallet
+also subtracts the coins of transactions it has sent but not yet seen included, so two sends never
+plan the same coins -- a rule learned from a drill, not from theory.
+
+Written a second time in Kotlin, that becomes a second source of truth for money. So when send comes,
+the planner is **extracted from the wallet into the shared library** and both callers use it. That
+touches code the founder's own wallet uses, so it is its own step with its own proof, not a thing to
+slip in beside a UI.
+
+### What cannot be checked here
+
+There is no JDK on any machine of ours, so the JNI wrapper cannot be compiled, only written -- and a
+JNI signature is exactly where a blind mistake hides. Either a headless JDK goes on val1 to
+compile-check that layer, or Kaito is the first to compile it and fixes what does not build.
+
 ## Distribution
 
 Start with an APK on primechainlabs.com with its sha256 published beside it, which costs nothing
