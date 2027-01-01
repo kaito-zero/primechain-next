@@ -336,20 +336,33 @@ option(PRIMECHAIN_WITH_JNI "build the phone app's JNI library (needs jni.h)" OFF
 if(ANDROID)
     set(PC_HAVE_JNI ON)
 elseif(PRIMECHAIN_WITH_JNI)
-    find_package(JNI QUIET)
-    if(NOT JNI_FOUND)
-        message(FATAL_ERROR "PRIMECHAIN_WITH_JNI is on but no jni.h was found")
+    # Not find_package(JNI): that insists on AWT, which a headless JDK does not ship and which a
+    # build machine has no reason to. This library needs neither AWT nor libjvm, because every call
+    # it makes goes through the JNIEnv function table rather than a symbol, so the headers alone are
+    # enough to compile and link it.
+    find_path(PC_JNI_INCLUDE jni.h HINTS $ENV{JAVA_HOME}/include /usr/lib/jvm/default-java/include)
+    find_path(PC_JNI_MD_INCLUDE jni_md.h HINTS ${PC_JNI_INCLUDE}/linux ${PC_JNI_INCLUDE})
+    if(NOT PC_JNI_INCLUDE OR NOT PC_JNI_MD_INCLUDE)
+        message(FATAL_ERROR "PRIMECHAIN_WITH_JNI is on but jni.h was not found; set JAVA_HOME")
     endif()
     set(PC_HAVE_JNI ON)
 else()
     set(PC_HAVE_JNI OFF)
 endif()
 if(PC_HAVE_JNI)
-    add_library(pcnext SHARED next/mobile/pcnext_jni.cpp)
+    # On Android this is the real thing, the .so the app loads. Elsewhere it is built static and
+    # only to be compiled: linking it as a shared object would need every static library under it
+    # rebuilt position-independent, and the validator's arithmetic should not pay for a check.
+    # Compiling is where a JNI mistake lives anyway -- a wrong signature or a missing include.
+    if(ANDROID)
+        add_library(pcnext SHARED next/mobile/pcnext_jni.cpp)
+    else()
+        add_library(pcnext STATIC next/mobile/pcnext_jni.cpp)
+    endif()
     set_target_properties(pcnext PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     target_link_libraries(pcnext PRIVATE primechain_next_mobile)
     if(NOT ANDROID)
-        target_include_directories(pcnext PRIVATE ${JNI_INCLUDE_DIRS})
+        target_include_directories(pcnext PRIVATE ${PC_JNI_INCLUDE} ${PC_JNI_MD_INCLUDE})
     endif()
     target_compile_options(pcnext PRIVATE -Wall -Wextra -Wpedantic)
     message(STATUS "JNI found: the phone app's libpcnext will be built")

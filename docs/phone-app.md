@@ -193,11 +193,32 @@ the planner is **extracted from the wallet into the shared library** and both ca
 touches code the founder's own wallet uses, so it is its own step with its own proof, not a thing to
 slip in beside a UI.
 
-### What cannot be checked here
+### The JNI layer runs here, 2027-01-01
 
-There is no JDK on any machine of ours, so the JNI wrapper cannot be compiled, only written -- and a
-JNI signature is exactly where a blind mistake hides. Either a headless JDK goes on val1 to
-compile-check that layer, or Kaito is the first to compile it and fixes what does not build.
+A headless JDK went on val1 so the wrapper could be compiled rather than only written, and that was
+worth doing: it had two faults, both of which would otherwise have landed on somebody else's first
+evening. `std::uint8_t` was used without `<cstdint>`, so it did not compile at all; and a shared
+object needs position-independent code, which our static libraries are not built with.
+
+The second was not fixed by turning position-independent code on across the tree -- that would change
+how the validator's arithmetic is compiled in order to buy a check. Off Android the JNI target is
+built static, which is where a JNI mistake lives anyway, and on Android it is the real `.so`, where
+everything is position-independent regardless. The build also looks for `jni.h` itself instead of
+using CMake's `find_package(JNI)`, which insists on AWT that a headless JDK does not ship and this
+library does not want.
+
+Then it was run, not merely built. `next/mobile/jni-check` holds the Java form of the Kotlin object
+and a program that calls the whole surface; linked into a real 334 KB `libpcnext.so` it gives
+**`jni check: PASS (16 checks)`** and reaches the same pinned address as the C++ tests and as the
+aarch64 build. Exceptions arrive carrying the core's own reason, a short seed and a null are refused
+as argument errors, and `wipe` zeroes the array Java holds.
+
+The library needs **no JVM symbols at all** -- every call goes through the `JNIEnv` function table,
+which `nm -D --undefined-only` confirms -- which is why these sources will load under Android's
+runtime without anything further.
+
+So the handoff is a proved one: the class name, every signature, and the address all agree before any
+screen exists. What still cannot be done here is build or run an APK; that is Kaito's side, as agreed.
 
 ## Distribution
 
