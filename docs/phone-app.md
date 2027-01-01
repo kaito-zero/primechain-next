@@ -188,10 +188,42 @@ need another output; and the fee must come from a single holding that covers it 
 also subtracts the coins of transactions it has sent but not yet seen included, so two sends never
 plan the same coins -- a rule learned from a drill, not from theory.
 
-Written a second time in Kotlin, that becomes a second source of truth for money. So when send comes,
-the planner is **extracted from the wallet into the shared library** and both callers use it. That
-touches code the founder's own wallet uses, so it is its own step with its own proof, not a thing to
-slip in beside a UI.
+Written a second time in Kotlin, that becomes a second source of truth for money. So the planner was
+**extracted from the wallet into the shared library** instead, on 2027-01-01, before any send screen
+exists. See below.
+
+### The planner extraction, 2027-01-01
+
+It turned out to be a move rather than a rewrite. `plan()` was already a free function taking
+holdings, payments, a rate, limits, nonces and a sender; the only thing tying it to a wallet was a
+call to `opt("network")` for the network id, which is now a parameter. It lives in
+`primechain_next/payment_plan.hpp` and `next/src/payment_plan.cpp`, in the shared library, so the
+phone core can reach it without sockets or a store. The wallet changed by 13 lines added and 116
+removed, and keeps its own short names (`using Line = PaymentLine`) so the places that use them read
+as they did.
+
+The proof is the point. The old planner has been choosing which primes to spend on a live chain for
+weeks, so what matters is not that the new one looks right but that it behaves **identically**.
+`next/tests/payment_plan_tests.cpp` therefore carries a frozen verbatim copy of the original, taken
+from the committed wallet, and runs both on the same random accounts, comparing every field of every
+transfer: inputs, outputs, receivers, fee, fee asset, nonce, network and which payment lines each
+transfer covers.
+
+The first run passed but covered too little: most rounds ran out of funds and plans reached only four
+transfers. Widened until plans span twelve, which is where the bookkeeping that carries spent
+holdings from one transfer into the next is exercised, it gives **4,000 rounds, 2,667 plans, 65,620
+checks, every plan byte-identical**, and identical refusals where funds fall short. It also checks
+what must hold whoever planned it: inputs equal outputs plus the fee, one input per asset in
+increasing order, a payment never split across transfers nor paid twice, both limits respected, and
+no ring holding ever spent.
+
+Unit tests cannot prove the wallet still wires it up, so a drill ran on testnet 9. A throwaway key
+was funded with 200 P (211 primes, since a prime holds about 0.95), and the rebuilt wallet planned 12
+P out of 13 of them with a fee of 130u from a single holding, signed it, and had it included at
+height 66,835. The arithmetic closes to the unit: 200,000,000 less 12,000,000 sent less 130 fee is
+187,999,870, which is what the sender holds.
+
+So send can now be added to the phone core on top of a planner that is shared rather than copied.
 
 ### The JNI layer runs here, 2027-01-01
 

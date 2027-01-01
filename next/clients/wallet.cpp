@@ -15,6 +15,7 @@
 #include "primechain_next/crypto.hpp"
 #include "primechain_next/codec.hpp"
 #include "primechain_next/keys.hpp"
+#include "primechain_next/payment_plan.hpp"
 #include "primechain_next/keyfile.hpp"
 #include "primechain_next/merkle.hpp"
 #include "primechain_next/rings.hpp"
@@ -338,115 +339,11 @@ int watch() {
 
 // ---------------------------------------------------------------- T1b: paying from a mix of primes
 
-struct Line {                // one payment: an address and an amount (a line of a send-many file)
-    Address to;
-    Amount amount;
-    std::size_t number{0};   // the line number in the file (0: not from a file)
-};
-struct Planned {
-    Transfer t;
-    std::vector<std::size_t> lines;  // the file lines it pays
-};
-
-// Plans transfers that pay `lines` from main-chain holdings, fewest assets first (largest holdings
-// first), a line never split between transfers, at most `max_outputs` outputs and `max_inputs` assets per
-// transfer. Transfer i gets nonces[i]. Empty with `error` if funds are short.
-// The fee is `rate` for each piece: each output, one prime to one receiver, and `extra` more (a note or a bank
-// transaction: 2). It comes from one holding (the engine takes it in one asset), so how many outputs there are
-// and what is left to pay with depend on each other: a transfer is planned again until its fee covers it.
-std::vector<Planned> plan(const std::vector<wire::AccountHolding>& hs, const std::vector<Line>& lines, const Amount& rate,
-                          std::size_t max_outputs, std::size_t max_inputs, const std::vector<std::uint64_t>& nonces, const Address& me,
-                          const std::string& asset_only, std::string& error, std::size_t extra = 0) {
-    std::vector<wire::AccountHolding> pool;
-    for (const auto& h : hs)
-        if (h.ring == 0 && h.amount != Amount(0) && (asset_only.empty() || h.asset.get_str() == asset_only)) pool.push_back(h);
-    std::stable_sort(pool.begin(), pool.end(), [](const auto& x, const auto& y) { return y.amount < x.amount; });
-    // What transfers already planned took, by place in the pool: only what is touched, as an account may hold
-    // 200,000 primes.
-    std::map<std::size_t, Amount> spent;
-    std::size_t start = 0;  // everything before it is spent
-    struct Open {
-        std::map<std::size_t, Amount> taken;  // by place in the pool, the fee included
-        std::vector<TransferOutput> outputs;
-        std::size_t payer{0};                 // the holding that pays the fee
-        Amount fee;
-        std::vector<const Line*> lines;
-    };
-    auto left = [&](const std::map<std::size_t, Amount>& taken, std::size_t i) {
-        Amount a = pool[i].amount;
-        if (const auto it = spent.find(i); it != spent.end()) a = *a.sub(it->second);
-        if (const auto it = taken.find(i); it != taken.end()) a = *a.sub(it->second);
-        return a;
-    };
-    // One transfer that pays these lines, with a fee for at least `pieces`.
-    auto build = [&](const std::vector<const Line*>& paid, std::size_t pieces) -> std::optional<Open> {
-        for (;;) {
-            Open o;
-            o.lines = paid;
-            const auto fee = rate.mul(pieces);
-            if (!fee) { error = "the fee is too large"; return std::nullopt; }
-            o.fee = *fee;
-            o.payer = start;  // the largest holding left that covers it
-            while (o.payer < pool.size() && (left(o.taken, o.payer) < o.fee || left(o.taken, o.payer) == Amount(0))) ++o.payer;
-            if (o.payer >= pool.size()) { error = "no single holding left covers the fee"; return std::nullopt; }
-            o.taken[o.payer] = o.fee;
-            std::size_t at = start;
-            for (const Line* line : paid) {
-                Amount want = line->amount;
-                while (want != Amount(0)) {
-                    while (at < pool.size() && left(o.taken, at) == Amount(0)) ++at;
-                    if (at >= pool.size()) { error = "the holdings do not cover the payments and fees"; return std::nullopt; }
-                    const Amount have = left(o.taken, at), t = have < want ? have : want;
-                    o.taken[at] = *o.taken[at].add(t);
-                    want = *want.sub(t);
-                    o.outputs.push_back({pool[at].asset, t, line->to});
-                }
-            }
-            if (o.outputs.size() + extra <= pieces) return o;
-            pieces = o.outputs.size() + extra;
-        }
-    };
-    std::vector<Planned> out;
-    std::optional<Open> cur;
-    auto close = [&]() {
-        Planned p;
-        p.t.network_id = opt("network");
-        p.t.sender = me;
-        std::map<Integer, Amount> inputs;  // increasing asset order
-        for (const auto& [i, amount] : cur->taken) {
-            inputs[pool[i].asset] = amount;
-            spent[i] = *spent[i].add(amount);
-        }
-        while (start < pool.size() && left({}, start) == Amount(0)) ++start;
-        for (const auto& [asset, amount] : inputs) p.t.inputs.push_back({asset, amount});
-        p.t.outputs = cur->outputs;
-        p.t.fee_asset = pool[cur->payer].asset;
-        p.t.fee = cur->fee;
-        p.t.nonce = nonces.at(out.size());
-        for (const Line* line : cur->lines) p.lines.push_back(line->number);
-        out.push_back(std::move(p));
-        cur.reset();
-    };
-    for (const auto& line : lines) {
-        for (;;) {
-            std::vector<const Line*> paid = cur ? cur->lines : std::vector<const Line*>{};
-            paid.push_back(&line);
-            auto o = build(paid, (cur ? cur->outputs.size() : 0) + 1 + extra);
-            if (o && o->outputs.size() <= max_outputs && o->taken.size() <= max_inputs) {
-                cur = std::move(o);
-                break;
-            }
-            if (!cur) {  // alone in its transfer
-                if (o) error = "one payment needs more than the limits of a transfer";
-                return {};
-            }
-            close();  // does not fit: the line goes in a new transfer
-        }
-    }
-    error.clear();
-    if (cur) close();
-    return out;
-}
+// The planner moved to the shared library on 2027-01-01 so the phone plans a payment the same way
+// (primechain_next/payment_plan.hpp, docs/phone-app.md). The wallet keeps its own short names for
+// it, so everything below reads as it did.
+using Line = PaymentLine;
+using Planned = PlannedTransfer;
 
 void printPlan(const std::vector<Planned>& p, std::ostream& os) {
     for (const auto& x : p) {
@@ -733,8 +630,8 @@ int transfer() {
     const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "transfer: " << error << "\n"; return 2; }
     const SentLog log = readSentLog();
-    auto p = plan(a->holdings, {Line{to, amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, log, 1), me, opt("asset"),
-                  error);
+    auto p = planPayment(a->holdings, {Line{to, amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, log, 1), me, opt("asset"),
+                  opt("network"), error);
     if (p.empty()) { std::cerr << "transfer: " << error << "\n"; return 1; }
     for (auto& x : p) x.t.memo.assign(memo.begin(), memo.end());
     std::cout << "transfer " << primeText(amount) << " P to " << to << ":\n";
@@ -773,8 +670,8 @@ int bulkSend() {
     if (!connect(conn, error)) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
     const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
-    auto p = plan(a->holdings, {Line{opt("to"), amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, readSentLog(), 1), me,
-                  "", error);
+    auto p = planPayment(a->holdings, {Line{opt("to"), amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, readSentLog(), 1), me,
+                  "", opt("network"), error);
     if (p.empty()) { std::cerr << "bulk-send: " << error << "\n"; return 1; }
     std::cout << "bulk-send " << primeText(amount) << " P to " << opt("to") << " in " << p.size() << " transfer(s):\n";
     printPlan(p, std::cout);
@@ -884,8 +781,8 @@ int sendMany() {
     std::vector<Planned> p;
     int rc = 0;
     if (!todo.empty()) {
-        p = plan(a->holdings, todo, rateOf(fee, *a), number("max-outputs", 100), number("max-inputs", 256), freeNonces(*a, log, todo.size()), me, opt("asset"),
-                 error);
+        p = planPayment(a->holdings, todo, rateOf(fee, *a), number("max-outputs", 100), number("max-inputs", 256), freeNonces(*a, log, todo.size()), me, opt("asset"),
+                 opt("network"), error);
         if (p.empty()) { std::cerr << "send-many: " << error << "\n"; return 1; }
         const std::string memo = opt("memo");  // the same memo on every transfer of the run
         for (auto& x : p) x.t.memo.assign(memo.begin(), memo.end());
@@ -1294,7 +1191,7 @@ bool planMoney(const wire::Account& a, const Amount& amount, const Amount& rate,
         fee_asset = best->asset;
         return true;
     }
-    auto p = plan(a.holdings, {Line{"-", amount, 0}}, rate, kMaxNoteMoney, kMaxNoteMoney + 1, {1}, a.address, opt("asset"), error, 2);
+    auto p = planPayment(a.holdings, {Line{"-", amount, 0}}, rate, kMaxNoteMoney, kMaxNoteMoney + 1, {1}, a.address, opt("asset"), opt("network"), error, 2);
     if (p.size() != 1) {
         if (error.empty()) error = "the holdings do not cover " + primeText(amount) + " P";
         return false;

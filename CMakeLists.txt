@@ -67,6 +67,7 @@ add_library(primechain_next_shared
     next/src/ec.cpp
     next/src/curvework.cpp
     next/src/cash.cpp
+    next/src/payment_plan.cpp
 )
 # T1b: hybrid keys call ML-DSA-65 key generation from a seed directly.
 set_source_files_properties(next/src/keys.cpp next/src/crypto.cpp PROPERTIES COMPILE_DEFINITIONS MLD_CONFIG_PARAMETER_SET=65)
@@ -99,6 +100,11 @@ add_executable(primechain-next-wire-tests next/tests/wire_tests.cpp)
 set_target_properties(primechain-next-wire-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-wire-tests PRIVATE primechain_next_shared)
 target_compile_options(primechain-next-wire-tests PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(primechain-next-payment-plan-tests next/tests/payment_plan_tests.cpp)
+set_target_properties(primechain-next-payment-plan-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-payment-plan-tests PRIVATE primechain_next_shared)
+target_compile_options(primechain-next-payment-plan-tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME next_payment_plan COMMAND primechain-next-payment-plan-tests)
 add_test(NAME next_wire COMMAND primechain-next-wire-tests unit)
 add_test(NAME next_wire_refusals COMMAND primechain-next-wire-tests refusals)
 add_test(NAME next_wire_bank COMMAND primechain-next-wire-tests bank)
