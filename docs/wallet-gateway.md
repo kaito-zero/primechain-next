@@ -180,7 +180,10 @@ totals below.
 
 - Does the gateway run on val2 beside the existing follower, or does a thin-client gateway deserve
   its own machine once there is one?
-- Should the daemon carry account totals, so a balance is one answer instead of 33? (The 3 s above.)
+- Should the daemon carry account totals, so a balance is one answer instead of 46? Designed in
+  [`account-totals.md`](account-totals.md) (2027-01-01): the answer is that it belongs in the
+  follower's index, not in consensus state, because ring awards are derived and never written. One
+  decision open there.
 - A short cache for account summaries, if many clients ask at once -- weighed against showing a stale
   balance right after a payment.
 - Nothing *tells anybody* when the certificate check complains. The check below writes to the journal
