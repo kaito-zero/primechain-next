@@ -119,6 +119,36 @@ Two limits, stated up front because they shape who does what:
   it and telling me what happened. That is slow enough that the native core should be tested on
   its own, on Linux, against the live gateway, before it is ever wrapped in an app.
 
+## Step B, done 2027-01-01: the engine runs on 64-bit ARM
+
+Before the NDK, the cheap question: is our code ARM-clean at all? It is, and it can be tested here,
+which I had wrongly assumed needed a device.
+
+On val1: `g++-aarch64-linux-gnu` and `qemu-user-static` from apt. For GMP and OpenSSL the arm64
+packages are **extracted into a plain sysroot**, `/home/primechain/arm64-sysroot` (31 MB), rather than
+enabling a foreign architecture in apt -- that would change the package state of a validator for good,
+and a directory can simply be deleted. The CMake toolchain file is `aarch64.cmake` in that directory;
+`-DPRIMECHAIN_WITHOUT_PLONKY3=ON` keeps Rust out, which is the non-validator case a phone is anyway.
+
+    cmake .. -DCMAKE_TOOLCHAIN_FILE=/home/primechain/arm64-sysroot/aarch64.cmake \
+             -DPRIMECHAIN_WITHOUT_PLONKY3=ON -DCMAKE_BUILD_TYPE=Release
+    qemu-aarch64-static -L /usr/aarch64-linux-gnu \
+      -E LD_LIBRARY_PATH=/home/primechain/arm64-sysroot/usr/lib/aarch64-linux-gnu ./<test>
+
+The engine, the shared library and three test suites cross-built with **no errors**, and under qemu:
+
+- `wire unit`: PASS, 963 checks, 59 types
+- `wire refusals`: **PASS, 3,167,752 checks over 879,716 frames**, every refusal kind exercised
+- `wire alloc`: PASS, 323 checks
+
+The refusals run is the one that matters: it parses deliberately corrupted bytes, which is exactly
+where the difference that prompted this step would show. **`char` is unsigned on ARM and signed on
+x86** -- confirmed by a smoke test -- and nothing in the frame decoder depends on it.
+
+What this does **not** prove: Android is bionic, not glibc, so GMP and OpenSSL still have to be built
+from source against the NDK sysroot (step C). It does mean that when they are, the engine on top of
+them is not the thing in doubt.
+
 ## Distribution
 
 Start with an APK on primechainlabs.com with its sha256 published beside it, which costs nothing
