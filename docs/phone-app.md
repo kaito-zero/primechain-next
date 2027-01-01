@@ -2,8 +2,9 @@
 
 Status: **proposal only. No code, nothing agreed.** The founder asked for the phone app to be
 written up as a proposal for kaito-zero; this is that write-up. The gateway it depends on is
-built (step 1, see [`wallet-gateway.md`](wallet-gateway.md)); everything below is still a sketch
-and the open questions at the end need answers before any of it starts.
+built and live at `https://api.primechainlabs.com/v1/` (steps 1 and 2, see
+[`wallet-gateway.md`](wallet-gateway.md)); everything below is still a sketch and the open
+questions at the end need answers before any of it starts.
 
 ## Why a phone app rather than another web page
 
@@ -19,10 +20,10 @@ there, the interfaces are right.
 
 ## The three pieces
 
-1. **The gateway** (`primechain-next-gateway`) -- built and proved on testnet 9. Turns
-   query-socket answers into one HTTP answer per screen, and relays signed submissions. Step 2
-   (a public name and a certificate) is a hard dependency: since Android 9 an app may not make
-   cleartext HTTP requests, so there is no phone app before there is HTTPS.
+1. **The gateway** (`primechain-next-gateway`) -- built, proved on testnet 9, and serving over
+   TLS at `https://api.primechainlabs.com/v1/`. Turns query-socket answers into one HTTP answer
+   per screen, and relays signed submissions. The certificate was not optional: since Android 9
+   an app may not make cleartext HTTP requests at all.
 2. **A native core with a small JNI surface** -- our existing C++ compiled for Android, exposing
    keys, signing and frame encoding to Kotlin. My part.
 3. **The Android app itself** -- Kotlin UI, network, storage, screens. The part proposed for
@@ -128,8 +129,8 @@ rather than trusting my memory, and a wallet may draw a stricter review than an 
 
 ## Order of work
 
-1. Gateway step 2: name, certificate, proxy, and the gateway as a service on val2. Nothing
-   starts before this.
+1. ~~Gateway step 2: name, certificate, proxy, and the gateway as a service on val2.~~ Done
+   2027-01-01; the app has something real to talk to.
 2. Cross-build OpenSSL, GMP and our shared library for arm64, and prove the result by running
    the existing wire and key tests on-device or in an emulator. This is the risk; do it before
    any UI exists.

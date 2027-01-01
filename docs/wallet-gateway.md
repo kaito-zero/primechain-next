@@ -1,8 +1,9 @@
 # The wallet gateway (design sketch)
 
-Status: **step 1 built and proved on testnet 9, 2026-12-31.** `primechain-next-gateway`, with health,
-status, account, holdings, history, latest, block and submit. Not yet installed as a service, and no
-public name or certificate yet (step 2).
+Status: **steps 1 and 2 built and proved on testnet 9, 2026-12-31 and 2027-01-01.**
+`primechain-next-gateway` serves health, status, account, holdings, history, latest, block and submit,
+and runs as a service on val2 behind nginx at **https://api.primechainlabs.com/v1/**. Step 3, the
+remaining read endpoints, is not started.
 
 ## Why it has to exist
 
@@ -115,12 +116,162 @@ signature verified and only the funds were missing. A frame signed for another n
 frame, a non-submission type and an oversized body are each refused by the gateway without reaching
 the node. The log was checked for the address and does not contain it.
 
+## What step 2 built (2027-01-01)
+
+The gateway is now a service on val2 behind nginx, reachable at **https://api.primechainlabs.com/v1/**.
+
+- **DNS.** primechainlabs.com is served by `ns1.worldnic.com` and `ns2.worldnic.com`, so the live zone
+  is held at Network Solutions and the cPanel zone editor on the web host is **not** authoritative for
+  it -- a record added only in cPanel would be ignored. One A record, `api` -> 137.184.129.231, added
+  at Network Solutions by the founder.
+- **Firewall.** val2's ufw had no rule for 80 or 443, which is why the name resolved but nothing
+  answered. Both opened. Port 80 carries only the ACME proof and a redirect, and stays open because
+  Let's Encrypt re-proves the name at every renewal.
+- **Certificate.** Let's Encrypt by `certonly --webroot -w /var/www/html`, key type **ECDSA P-384**
+  rather than certbot's default P-256, since NIST deprecated curves below 384 bits on 30 December 2026.
+  The ACME account carries **no email address**: nothing of the founder's goes to an outside service.
+  The trade is no expiry warnings by mail, which the renewal timer is meant to make unnecessary.
+  `certbot renew --dry-run` passes, so the webroot path works and renewal is not a surprise in March.
+- **Service.** `pcnext-gateway.service`, running as user `pcnext` -- the follower's own user, which is
+  what gives it the query socket at mode 0660 without widening anything. `MemoryMax=200M`,
+  `Restart=on-failure`, `ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`,
+  `RestrictAddressFamilies=AF_UNIX AF_INET`. It listens on 127.0.0.1:8640 and nothing else.
+- **nginx**, `sites-available/pcnext-gateway`: port 80 redirects, port 443 terminates TLS (1.2 and
+  1.3) and proxies to the gateway. `client_max_body_size 5m`, so the gateway's own 4 MiB limit is the
+  one that speaks rather than nginx's default 1 MiB. HSTS at 180 days.
+- **gzip on JSON**, which matters more than it sounds: a holdings page is **55,204 bytes plain and
+  5,492 gzipped**, a tenfold saving on exactly the answer a phone fetches again and again.
+- **No request logging for this name, on either port.** A wallet address is part of the request path,
+  so nginx logging it would undo the care the gateway takes not to. `access_log off` in both server
+  blocks. Checked afterwards by asking for the founder's own account over plain HTTP and over TLS: the
+  address appears in neither nginx log nor the journal, and the gateway's own line reads
+  `GET /v1/account/_ -> 200`.
+
+Proved from val1 over the public internet: health; status (height 61,207, build b9d1b0bef530); the
+account summary (377 bytes); a holdings page with and without gzip; a block; a 404; a 405; and
+**submit** -- the same signed transfer as in step 1, sent as hex and as raw bytes, returning the node's
+verdict unchanged, and a frame signed for testnet 8 refused with 400 before it reached the node.
+
+One snag worth recording: nginx 1.24 on Ubuntu 24.04 wants `listen 443 ssl http2;`. The `http2 on;`
+form is 1.25 and later, and nginx refuses to load with it.
+
+The balance is now **3.9 s** for the founder's address, which holds 45,838 primes -- up from 3.1 s at
+32,445 on 31 December. It grows with the account, as expected, which is the argument for daemon-side
+totals below.
+
 ## Open questions
 
-- nginx in front, or TLS inside the process with OpenSSL (which we already link)? Proposed: nginx,
-  because it is far less code we have to get right.
 - Does the gateway run on val2 beside the existing follower, or does a thin-client gateway deserve
   its own machine once there is one?
 - Should the daemon carry account totals, so a balance is one answer instead of 33? (The 3 s above.)
 - A short cache for account summaries, if many clients ask at once -- weighed against showing a stale
   balance right after a payment.
+- **No rate limit on the public endpoint.** Anyone may ask val2 for holdings pages or post 4 MiB
+  bodies as fast as they like. A bad client cannot affect consensus, but it can waste a validator's
+  disk reads. `limit_req` in nginx is the obvious place; the rates want choosing rather than guessing.
+- Nothing watches the certificate. If renewal fails the API stops dead in 90 days and the only notice
+  is a client error. A weekly check from val1 on the expiry date would cover it.
+
+## The files on val2, for rebuilding it
+
+`/etc/systemd/system/pcnext-gateway.service`:
+
+```
+[Unit]
+Description=PrimeChain Next wallet gateway (HTTP/JSON for thin clients, testnet 9; nginx in front does TLS)
+After=network-online.target pcnext-follower.service
+Wants=pcnext-follower.service
+
+[Service]
+Type=simple
+User=pcnext
+Group=pcnext
+WorkingDirectory=/var/lib/pcnext
+ExecStart=/opt/pcnext/bin/primechain-next-gateway \
+    --listen 127.0.0.1:8640 \
+    --query /var/lib/pcnext/follower/query.sock \
+    --network pcnext-testnet-9 \
+    --connect 127.0.0.1:9339
+Restart=on-failure
+RestartSec=5
+MemoryMax=200M
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/nginx/sites-available/pcnext-gateway`, symlinked into `sites-enabled`:
+
+```
+# TLS front for the wallet gateway. The gateway itself listens on 127.0.0.1:8640
+# and is never reachable from outside except through here.
+
+server {
+    listen 80;
+    listen [::]:80;
+    access_log off;
+
+    server_name api.primechainlabs.com;
+
+    # Let us Encrypt renews over plain HTTP; everything else goes to TLS.
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name api.primechainlabs.com;
+
+    ssl_certificate     /etc/letsencrypt/live/api.primechainlabs.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.primechainlabs.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:pcnext_tls:5m;
+    ssl_session_timeout 1h;
+
+    add_header Strict-Transport-Security "max-age=15552000" always;
+
+    # A wallet address appears in the request path, so nothing here is logged.
+    # The gateway takes the same care; see docs/wallet-gateway.md.
+    access_log off;
+
+    client_max_body_size 5m;
+
+    gzip on;
+    gzip_types application/json;
+    gzip_min_length 512;
+    gzip_proxied any;
+
+    location / {
+        proxy_pass http://127.0.0.1:8640;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+}
+```
+
+The certificate was issued with:
+
+```
+certbot certonly --webroot -w /var/www/html -d api.primechainlabs.com \
+    --key-type ecdsa --elliptic-curve secp384r1 \
+    --agree-tos --register-unsafely-without-email --non-interactive
+```
