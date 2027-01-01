@@ -20,7 +20,9 @@ public final class Check {
         System.loadLibrary("pcnext");
         System.out.println("jni check");
 
-        check(PcNext.abiVersion() == 1, "the ABI version is 1");
+        // Must track PCNEXT_ABI_VERSION in pcnext_mobile.h. Version 2 added planPayment and
+        // signPayment; an app built against an older core should refuse to run rather than guess.
+        check(PcNext.abiVersion() == 2, "the ABI version is 2");
         check(PcNext.build() != null && !PcNext.build().isEmpty(), "the build is named");
 
         // A wallet made through JNI.
@@ -79,6 +81,51 @@ public final class Check {
         boolean wiped = true;
         for (byte b : seed) if (b != 0) wiped = false;
         check(wiped, "wipe zeroes the array Java holds");
+
+        // Paying, through JNI. Twenty primes of 0.95 P and one ring holding that must not be touched.
+        long[] rings = new long[21];
+        String[] assets = new String[21];
+        int[] indexes = new int[21];
+        String[] amounts = new String[21];
+        for (int i = 0; i < 20; ++i) {
+            rings[i] = 0;
+            assets[i] = Integer.toString(40433 + i * 2);
+            indexes[i] = 0;
+            amounts[i] = "950000";
+        }
+        rings[20] = 1;
+        assets[20] = "99991";
+        indexes[20] = 0;
+        amounts[20] = "5000000";
+
+        String to = "pchy2_8e376d88d739fb09cdab94b8e60ce3121cada7a1";
+        String plan = PcNext.planPayment(rings, assets, indexes, amounts, to, "12000000", "10", 1);
+        check(plan != null && plan.contains("\"amount\":\"12000000\""), "the plan pays what was asked");
+        check(plan != null && plan.contains("\"fee\":\"130\""), "the fee is the rate times the pieces");
+        check(plan != null && !plan.contains("99991"), "the plan leaves the ring holding alone");
+
+        byte[] payer = PcNext.seedNew();
+        byte[] frame = PcNext.signPayment(payer, "pcnext-testnet-9", rings, assets, indexes, amounts, to,
+                                          "12000000", "10", 1, false, null);
+        check(frame != null && frame.length > 1000, "a signed payment comes back as bytes");
+        byte[] registered = PcNext.signPayment(payer, "pcnext-testnet-9", rings, assets, indexes, amounts, to,
+                                               "12000000", "10", 2, true, "invoice 7");
+        check(registered != null && registered.length < frame.length,
+              "a registered key makes a smaller payment than an unregistered one");
+
+        try {
+            PcNext.planPayment(rings, assets, indexes, amounts, to, "999000000", "10", 1);
+            check(false, "more than the holdings should have thrown");
+        } catch (IllegalStateException e) {
+            check(true, "money that is not there is refused");
+        }
+        try {
+            PcNext.planPayment(new long[2], assets, indexes, amounts, to, "12000000", "10", 1);
+            check(false, "mismatched arrays should have thrown");
+        } catch (IllegalArgumentException e) {
+            check(true, "holdings arrays of different lengths are refused");
+        }
+        PcNext.wipe(payer);
 
         System.out.println("jni check: " + (failures == 0 ? "PASS" : "FAIL") + " (" + checks + " checks)");
         if (failures != 0) System.exit(1);

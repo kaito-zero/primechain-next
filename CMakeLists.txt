@@ -332,6 +332,11 @@ set_target_properties(primechain-next-mobile-tests PROPERTIES CXX_STANDARD 20 CX
 target_link_libraries(primechain-next-mobile-tests PRIVATE primechain_next_mobile)
 target_compile_options(primechain-next-mobile-tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME mobile_core COMMAND primechain-next-mobile-tests)
+# Stands in for the app, so the core can be proved against a live chain before any Kotlin exists.
+add_executable(primechain-next-mobile-drill next/mobile/drill/mobile_drill.cpp)
+set_target_properties(primechain-next-mobile-drill PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-mobile-drill PRIVATE primechain_next_mobile)
+target_compile_options(primechain-next-mobile-drill PRIVATE -Wall -Wextra -Wpedantic)
 # The JNI layer. Android's Gradle builds it against the NDK, which carries jni.h in its sysroot; on
 # a machine with a JDK it is built only to be compile-checked, so a signature mistake is caught here
 # rather than on somebody's first evening with the app. Where neither exists the target is skipped

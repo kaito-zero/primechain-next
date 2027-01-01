@@ -223,7 +223,48 @@ P out of 13 of them with a fee of 130u from a single holding, signed it, and had
 height 66,835. The arithmetic closes to the unit: 200,000,000 less 12,000,000 sent less 130 fee is
 187,999,870, which is what the sender holds.
 
-So send can now be added to the phone core on top of a planner that is shared rather than copied.
+So send was added to the phone core on top of a planner that is shared rather than copied. See below.
+
+### Paying, 2027-01-01 (ABI version 2)
+
+Two calls, and the split between them is the point: `pcnext_plan_payment` describes what would be
+spent and **takes no seed at all**, so a screen that asks before sending cannot touch the key;
+`pcnext_sign_payment` plans the same way, signs, and returns the exact bytes to POST to `/v1/submit`.
+Holdings cross as a small struct with the prime and the amount as decimal strings, because an amount
+is 128 bits wide and a prime will not fit a 64-bit integer for ever.
+
+Neither chooses which primes to spend: both call `planPayment`, the wallet's own planner, so the
+phone and the desktop cannot drift apart. A payment is never split across transfers, so a plan is
+always exactly one transfer; if that ever stopped being true the core stops rather than signing one
+transfer and leaving the rest of the payment unsent.
+
+`mobile_tests.cpp` is now **99 checks**. The ones worth naming decode the signed frame the way a
+validator does and check the signature against the payload, that inputs equal outputs plus the fee,
+that every input is a main-chain prime and no ring holding is touched, that an unregistered key
+travels with the payment and a registered one does not, and that altering the nonce breaks the
+signature -- without which none of the rest would mean anything. A buffer too small reports the size
+needed rather than writing past it.
+
+The JNI layer carries both calls (`jni check: PASS (23 checks)`). Holdings cross it as four parallel
+arrays rather than as objects, because building a Java class from C++ means finding its fields by
+name at run time, so a rename on the Kotlin side would fail at somebody's first payment instead of at
+build time.
+
+### The drill that proves it, on testnet 9
+
+`next/mobile/drill` is a stand-in for the app: it holds a seed, takes the holdings the gateway gave,
+and asks the core to plan or to sign. It does no networking, exactly as the core leaves networking to
+the app.
+
+A wallet made by the core from 32 random bytes was funded with 30 P, and then, in the order the app
+will do it: the gateway was asked for the account and its holdings over HTTPS; the core planned 5 P
+out of 6 primes with a fee of 60 **without the seed**; the core signed a 5,899-byte frame; the frame
+went to `api.primechainlabs.com` and came back `accepted`; it was included at height 67,219. The
+arithmetic closes to the unit: 30,000,000 less 5,000,000 paid less 60 fee is 24,999,940, which is
+what the wallet holds. The key registered itself on that first payment, so later ones do not carry
+it.
+
+So every layer between a seed and an included payment is proved before any screen exists.
 
 ### The JNI layer runs here, 2027-01-01
 

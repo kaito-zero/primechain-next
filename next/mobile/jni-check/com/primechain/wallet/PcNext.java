@@ -14,4 +14,13 @@ public final class PcNext {
     public static native String addressFromSeed(byte[] seed);
     public static native boolean addressValid(String address);
     public static native void wipe(byte[] seed);
+
+    // Holdings cross as four arrays of the same length, not as objects: a renamed field on this side
+    // would otherwise fail at the first payment rather than at build time.
+    public static native String planPayment(long[] rings, String[] assets, int[] indexes, String[] amounts,
+                                            String to, String amount, String pieceFee, long nextNonce);
+
+    public static native byte[] signPayment(byte[] seed, String network, long[] rings, String[] assets,
+                                            int[] indexes, String[] amounts, String to, String amount,
+                                            String pieceFee, long nextNonce, boolean keyRegistered, String memo);
 }

@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "primechain_next/keys.hpp"
+#include "primechain_next/model.hpp"
+#include "primechain_next/parameters.hpp"
+#include "primechain_next/wire.hpp"
 
 namespace {
 
@@ -198,6 +201,127 @@ int main() {
             std::printf("  (the known phrase was refused: %s)\n", pcnext_last_error());
             check(false, "the known 24-word phrase is accepted");
         }
+    }
+
+    // ------------------------------------------------------------ paying
+    //
+    // The question a payment test has to answer is not "did it return something" but "are these
+    // bytes a payment this chain would accept". So the frame is decoded back and its signature
+    // checked, which is what a validator does with it.
+    {
+        std::uint8_t payer[PCNEXT_SEED_BYTES]{};
+        check(pcnext_seed_new(payer) == PCNEXT_OK, "a payer seed");
+        char payer_address[PCNEXT_ADDRESS_CAP];
+        check(pcnext_address_from_seed(payer, payer_address, sizeof payer_address) == PCNEXT_OK, "the payer address");
+        const std::string receiver = "pchy2_8e376d88d739fb09cdab94b8e60ce3121cada7a1";
+
+        // Holdings as the gateway prints them: a prime each, about 0.95 P, in the smallest unit.
+        std::vector<std::string> primes;
+        for (int i = 0; i < 20; ++i) primes.push_back(std::to_string(40433 + i * 2));
+        std::vector<pcnext_holding> held;
+        for (const std::string& q : primes) held.push_back(pcnext_holding{0, q.c_str(), 0, "950000"});
+        // One ring holding, which must never be spent.
+        const std::string ring_prime = "99991";
+        held.push_back(pcnext_holding{1, ring_prime.c_str(), 0, "5000000"});
+
+        // What it would spend, with no seed involved at all.
+        char plan[4096];
+        const int planned = pcnext_plan_payment(held.data(), held.size(), receiver.c_str(), "12000000", "10", 1, plan,
+                                                sizeof plan);
+        check(planned == PCNEXT_OK, "a payment is planned");
+        const std::string plan_text = planned == PCNEXT_OK ? plan : "";
+        check(plan_text.find("\"amount\":\"12000000\"") != std::string::npos, "the plan pays what was asked");
+        check(plan_text.find("\"fee\":\"130\"") != std::string::npos, "the fee is the rate times thirteen pieces");
+        check(plan_text.find(ring_prime) == std::string::npos, "the plan does not touch a ring holding");
+
+        // The same payment, signed and framed.
+        std::vector<std::uint8_t> frame(16384);
+        std::size_t frame_len = 0;
+        const int signed_ok = pcnext_sign_payment(payer, "pcnext-testnet-9", held.data(), held.size(),
+                                                  receiver.c_str(), "12000000", "10", 1, 0, nullptr, frame.data(),
+                                                  frame.size(), &frame_len);
+        check(signed_ok == PCNEXT_OK, "the payment is signed and framed");
+        check(frame_len > 0 && frame_len <= frame.size(), "the frame has a length");
+
+        if (signed_ok == PCNEXT_OK) {
+            // Decode it the way a validator would, and check what it says.
+            using namespace primechain::next;
+            const auto context = wire::makeContext("pcnext-testnet-9", wire::kPublicPort, defaultParameters());
+            wire::Message message;
+            std::string why;
+            const wire::Refusal refusal =
+                wire::decodeFrame(Bytes(frame.begin(), frame.begin() + frame_len), context, message, why);
+            check(refusal == wire::Refusal::None, "the frame decodes: " + why);
+            const Transfer* t = std::get_if<Transfer>(&message);
+            check(t != nullptr, "the frame carries a transfer");
+            if (t != nullptr) {
+                check(t->network_id == "pcnext-testnet-9", "the transfer names the network");
+                check(t->sender == payer_address, "the sender is the seed's own address");
+                check(t->nonce == 1, "the nonce is the one given");
+                check(!t->public_key.empty(), "an unregistered key travels with the payment");
+                check(t->memo.empty(), "no memo was asked for, so none is carried");
+
+                Amount in, out_total;
+                for (const auto& i : t->inputs) in = *in.add(i.amount);
+                for (const auto& o : t->outputs) {
+                    out_total = *out_total.add(o.amount);
+                    check(o.receiver == receiver, "every output pays the receiver");
+                }
+                check(out_total == Amount(12000000), "the outputs pay the amount asked");
+                check(in == *out_total.add(t->fee), "inputs equal outputs plus the fee");
+                for (const auto& i : t->inputs) check(i.ring == 0, "every input is a main-chain prime");
+
+                // The signature is the thing that makes it spendable: check it as a validator does.
+                check(verifyWithKey(t->public_key, transferSigningPayload(*t), t->signature),
+                      "the signature verifies against the payload");
+                check(addressOfKey(t->public_key) == t->sender, "the key in it is the sender's key");
+
+                // A tampered payload must not verify, or nothing above means anything.
+                Transfer altered = *t;
+                altered.nonce = 2;
+                check(!verifyWithKey(altered.public_key, transferSigningPayload(altered), altered.signature),
+                      "a changed nonce breaks the signature");
+            }
+        }
+
+        // A registered key is not carried again.
+        std::size_t len2 = 0;
+        std::vector<std::uint8_t> frame2(16384);
+        check(pcnext_sign_payment(payer, "pcnext-testnet-9", held.data(), held.size(), receiver.c_str(), "12000000",
+                                  "10", 5, 1, "invoice 7", frame2.data(), frame2.size(), &len2) == PCNEXT_OK,
+              "a payment from a registered key");
+        check(len2 > 0 && len2 < frame_len, "without the key it is a smaller frame");
+
+        // A buffer too small says how much is needed rather than writing past it.
+        std::size_t needed = 0;
+        std::uint8_t tiny[16];
+        check(pcnext_sign_payment(payer, "pcnext-testnet-9", held.data(), held.size(), receiver.c_str(), "12000000",
+                                  "10", 1, 0, nullptr, tiny, sizeof tiny, &needed) == PCNEXT_ERR_ARG,
+              "a small frame buffer is refused");
+        check(needed > sizeof tiny, "and it says how many bytes the payment needs");
+
+        // Money that is not there.
+        check(pcnext_plan_payment(held.data(), held.size(), receiver.c_str(), "999000000", "10", 1, plan,
+                                  sizeof plan) == PCNEXT_ERR_FUNDS,
+              "more than the holdings is refused");
+        check(std::string(pcnext_last_error()).find("cover") != std::string::npos ||
+                  std::string(pcnext_last_error()).find("holding") != std::string::npos,
+              "and says the holdings are short");
+
+        // Numbers that are not numbers, and an address from somewhere else.
+        check(pcnext_plan_payment(held.data(), held.size(), receiver.c_str(), "12abc", "10", 1, plan, sizeof plan) ==
+                  PCNEXT_ERR_NUMBER,
+              "an amount that is not a number is refused");
+        check(pcnext_plan_payment(held.data(), held.size(), receiver.c_str(), "0", "10", 1, plan, sizeof plan) ==
+                  PCNEXT_ERR_NUMBER,
+              "a zero amount is refused");
+        check(pcnext_plan_payment(held.data(), held.size(), "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", "12000000", "10", 1,
+                                  plan, sizeof plan) == PCNEXT_ERR_ADDRESS,
+              "another chain's address is refused");
+        check(pcnext_plan_payment(nullptr, 0, receiver.c_str(), "12000000", "10", 1, plan, sizeof plan) ==
+                  PCNEXT_ERR_FUNDS,
+              "no holdings at all is refused");
+        pcnext_wipe(payer, sizeof payer);
     }
 
     std::printf("mobile core: %s (%d checks)\n", failures == 0 ? "PASS" : "FAIL", checks);

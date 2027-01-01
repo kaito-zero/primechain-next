@@ -18,7 +18,7 @@ extern "C" {
 
 // This boundary's version. It rises when a function changes shape, so an app built against an
 // older core refuses to run rather than misreading a struct.
-#define PCNEXT_ABI_VERSION 1
+#define PCNEXT_ABI_VERSION 2
 
 #define PCNEXT_OK 0
 #define PCNEXT_ERR_ARG 1     // a null pointer, or a buffer too small (cap says how small)
@@ -26,6 +26,9 @@ extern "C" {
 #define PCNEXT_ERR_RANDOM 3  // the system refused randomness; do not carry on
 #define PCNEXT_ERR_KEY 4     // the seed did not yield a key (should not happen)
 #define PCNEXT_ERR_ADDRESS 5 // not an address of this chain
+#define PCNEXT_ERR_NUMBER 6  // an amount or a prime that is not a number this chain can hold
+#define PCNEXT_ERR_FUNDS 7   // the holdings do not cover the payment and its fee (last_error says)
+#define PCNEXT_ERR_FRAME 8   // the signed payment could not be framed for sending
 
 #define PCNEXT_SEED_BYTES 32
 #define PCNEXT_WORDS_CAP 256    // 24 words and their spaces, with room to spare
@@ -60,6 +63,38 @@ int pcnext_address_check(const char* address);
 
 // Zero a buffer in a way the compiler may not remove. Use it on every seed and word buffer.
 void pcnext_wipe(void* p, size_t n);
+
+// ---------------------------------------------------------------- paying
+
+// One prime the account holds, as the gateway's holdings page gives it. The asset and the amount
+// are decimal strings: a prime does not fit a 64-bit integer for ever, and an amount is a 128-bit
+// unsigned number, which neither Java nor Kotlin has.
+typedef struct {
+    uint64_t ring;        // 0 is the main chain; only main-chain holdings can be spent
+    const char* asset;    // the prime, in decimal
+    uint32_t index;
+    const char* amount;   // the amount held, in the smallest unit, in decimal
+} pcnext_holding;
+
+// Why a payment needs planning at all: an amount lives per prime, so paying one sum takes partial
+// amounts from several primes, and the fee is charged in one of them. The app does not choose; this
+// calls the same planner the desktop wallet calls, so the two cannot drift apart.
+//
+// `amount` and `piece_fee` are decimal, in the smallest unit; `piece_fee` is the account answer's
+// piece_fee. `next_nonce` is that answer's next_nonce. A payment is never split across transfers,
+// so a plan is always exactly one transfer.
+
+// Describes what would be spent, as JSON, for a screen that asks before sending. Signs nothing and
+// needs no seed, so a confirm screen never touches the key.
+int pcnext_plan_payment(const pcnext_holding* holdings, size_t count, const char* to, const char* amount,
+                        const char* piece_fee, uint64_t next_nonce, char* out, size_t cap);
+
+// Plans, signs and frames the payment: `out` receives the exact bytes to POST to /v1/submit, and
+// out_len how many. Pass key_registered from the account answer; when it is 0 the public key travels
+// with the payment, which the chain needs until the key is known to it. `memo` may be null.
+int pcnext_sign_payment(const uint8_t* seed, const char* network_id, const pcnext_holding* holdings, size_t count,
+                        const char* to, const char* amount, const char* piece_fee, uint64_t next_nonce,
+                        int key_registered, const char* memo, uint8_t* out, size_t cap, size_t* out_len);
 
 #ifdef __cplusplus
 }  // extern "C"
