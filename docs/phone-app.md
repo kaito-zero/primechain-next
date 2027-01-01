@@ -1,0 +1,149 @@
+# A phone wallet (proposal, 2027-01-01)
+
+Status: **proposal only. No code, nothing agreed.** The founder asked for the phone app to be
+written up as a proposal for kaito-zero; this is that write-up. The gateway it depends on is
+built (step 1, see [`wallet-gateway.md`](wallet-gateway.md)); everything below is still a sketch
+and the open questions at the end need answers before any of it starts.
+
+## Why a phone app rather than another web page
+
+We have a website, live pages and a command line wallet. The founder's reasoning for going to a
+phone next, in their words, is that a web demo "will be just another presentation", while an
+Android app "could last longer, and something to show to investors... we then could keep
+changing it". That is the case for it: a thing a person installs and keeps, not a page they look
+at once.
+
+It is also the honest test of the protocol. A phone is the weakest client we will ever have: no
+chain, no query socket, an unreliable link, and a user who owns real keys. If a wallet works
+there, the interfaces are right.
+
+## The three pieces
+
+1. **The gateway** (`primechain-next-gateway`) -- built and proved on testnet 9. Turns
+   query-socket answers into one HTTP answer per screen, and relays signed submissions. Step 2
+   (a public name and a certificate) is a hard dependency: since Android 9 an app may not make
+   cleartext HTTP requests, so there is no phone app before there is HTTPS.
+2. **A native core with a small JNI surface** -- our existing C++ compiled for Android, exposing
+   keys, signing and frame encoding to Kotlin. My part.
+3. **The Android app itself** -- Kotlin UI, network, storage, screens. The part proposed for
+   kaito-zero.
+
+## Why the crypto is not rewritten in Kotlin
+
+A Next address is a hybrid key: ML-DSA-65 plus Ed448, signed with both, with an exact byte
+layout for the signing payload. A second implementation of that in Java or Kotlin would be a
+second place for signing to go subtly wrong, and a signature that is wrong in the wrong way is
+not a bug report, it is somebody's coins. So the app calls our own code through the NDK.
+
+This is the same discipline kaito-zero already used for v1: primescan and primewallet shell out
+to the real binaries instead of reimplementing record parsing.
+
+## What has to be ported, and what does not
+
+`primechain_next_client` depends on `primechain_next_shared`, which needs exactly three native
+things:
+
+- **OpenSSL libcrypto** -- Ed448 and SHA3. Cross-builds for the NDK with its own
+  `Configure android-arm64`; this is well-trodden.
+- **GMP** -- `Integer` is `mpz_class` (`next/include/primechain_next/numbers.hpp:16`), so GMP is
+  reachable from nearly every header and cannot be dropped. It does cross-compile for the NDK
+  but this is the one part I expect to fight with, and I cannot test the result here.
+- **third_party/mldsa-native** -- plain C in our own tree, built with the rest.
+
+Not needed, which is worth saying because it removes two whole problems:
+
+- **lmdb** -- only the node's state store links it.
+- **plonky3 / Rust** -- only `primechain_stark_both` links it, and the client library does not.
+  So the cash layer is absent from a first app because of how the code is already split, not
+  because we decided to leave it out.
+
+## The JNI surface
+
+Deliberately small. Reads come from the gateway as JSON and are parsed in Kotlin; the native
+side only does what must not be reimplemented:
+
+- generate a key from fresh entropy, and from a 24 word phrase
+- the 24 word phrase for an existing key
+- the address of a key
+- the signing payload and signature for a transfer
+- the encoded wire frame for a submission
+- the network id and wire version the frame was built for
+
+Six or seven functions, each taking and returning bytes or strings. No chain logic, no parsing
+of answers, no state. That is small enough for one person to review.
+
+## Keys on the phone
+
+Android's own Keystore holds only the algorithms it knows, which do not include ML-DSA or
+Ed448, so our private key cannot live inside it. The arrangement instead:
+
+- the seed is stored encrypted, with an AES-GCM key that *is* in the hardware Keystore and is
+  released only on device credential or biometric unlock
+- the seed and derived key exist in app memory only while the wallet is unlocked
+- the same 24 word phrase as the desktop wallet, so a key moves between them
+- first run shows the phrase and makes the user confirm part of it before the wallet will
+  receive anything
+
+## Screens for a first version
+
+Balance; receive (address and QR); send (address, amount, fee, a confirmation that states
+plainly that the phone signs and the node decides); history with running balance; a status
+screen showing height, build, and which gateway answered.
+
+Out of a first version: mining, puzzles, cash, rings, banks, governance votes. Each of those is
+a later screen, not a reason to delay the first.
+
+## What the app may tell the user it knows
+
+The app displays what the gateway says. Every gateway answer carries the height and block hash
+it was computed at, and the status screen names the gateway that answered, so the user is never
+told the phone verified anything it did not.
+
+Spending never trusts the gateway: the phone signs, the gateway relays bytes it cannot alter
+without breaking the signature, and the node accepts or refuses. A dishonest gateway can lie
+about a balance or drop a submission; it cannot move coins.
+
+The app takes a **list** of gateway URLs, ours by default and user-editable, so a user who runs
+their own follower can point at it.
+
+## What we cannot do from here
+
+Two limits, stated up front because they shape who does what:
+
+- **No machine here can build an Android app.** The SDK and NDK want several gigabytes of disk
+  and real memory; val1, val2 and val3 have one core and 2 GB each, and val1's disk is 77%
+  full. The founder has raised getting a bigger machine; 8 GB of RAM is the floor I would
+  suggest if the build happens on our own hardware.
+- **I cannot test an APK.** No emulator, no device. Every iteration means somebody installing
+  it and telling me what happened. That is slow enough that the native core should be tested on
+  its own, on Linux, against the live gateway, before it is ever wrapped in an app.
+
+## Distribution
+
+Start with an APK on primechainlabs.com with its sha256 published beside it, which costs nothing
+and needs nobody's permission. The Play Store later: from memory it is a one-off developer fee
+of about 25 USD and a data safety declaration, and recent policy has required a closed test with
+a number of testers before a new personal account may publish -- all of that needs checking
+rather than trusting my memory, and a wallet may draw a stricter review than an ordinary app.
+
+## Order of work
+
+1. Gateway step 2: name, certificate, proxy, and the gateway as a service on val2. Nothing
+   starts before this.
+2. Cross-build OpenSSL, GMP and our shared library for arm64, and prove the result by running
+   the existing wire and key tests on-device or in an emulator. This is the risk; do it before
+   any UI exists.
+3. The JNI surface, with a plain Linux test program calling the same functions against the live
+   gateway, so the boundary is proved without Android in the way.
+4. The Kotlin app: receive and balance first, then history, then send.
+5. Gateway step 3, the remaining read endpoints, as the screens that need them arrive.
+
+## Open questions
+
+- Who builds the app: kaito-zero on his own machine, or do we buy a build box?
+- Minimum Android version. API 28 or later would let us rely on the Keystore and on cleartext
+  being off by default; older would widen the audience and cost work.
+- Do we register a Play developer account now, so the 14 day clocks in their policy start
+  early, or stay with a direct APK?
+- A name for it, and whether it lives in this repo or its own.
+- Does kaito-zero want the Kotlin side, and on what schedule?
