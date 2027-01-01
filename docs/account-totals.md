@@ -126,7 +126,7 @@ The index is already required to be byte-identical to a rebuild, and the tests i
   `query_socket.cpp`. `holdings` false asks for the totals alone; true adds one page, in asset order,
   from the same place.
 - The gateway's `/v1/account/{address}` and `/v1/account/{address}/holdings` now come from the index.
-  The JSON fields are unchanged, so nothing that already reads them has to change; `truncated` is
+  The JSON fields were unchanged at this step (renamed later the same day, docs/wallet-gateway.md); `truncated` is
   always false because nothing is truncated any more. `--connect` is now needed **only to submit**.
 
 ### On testnet 9, 2027-01-01

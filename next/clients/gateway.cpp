@@ -139,6 +139,17 @@ ParameterValues liveParameters() {
 
 std::vector<std::string> split(const std::string& s, char sep);
 
+// An answer whose writer starts with its height, with that block's hash put beside it. The hash is asked
+// for by that height, so the two belong together even if a block arrived in between.
+Reply tippedReply(const std::string& json, std::uint64_t height) {
+    query::BlockRequest r;
+    r.height = height;
+    Reply error_out;
+    const auto a = askFor<query::BlockAnswer>(r, error_out);
+    if (!a) return error_out;
+    return jsonReply(withTip(json, height, a->summary.hash) + "\n");
+}
+
 // ------------------------------------------------------------------ handlers
 
 Reply handleHealth() {
@@ -200,13 +211,13 @@ Reply handleAccount(const Address& address) {
     }
 
     std::ostringstream o;
-    // The same fields as before, so nothing that already reads this has to change. `truncated` is
-    // always false now: there is nothing left to truncate.
+    // `main_total` is the main chain alone; what the address holds in each ring is in `by_ring`, and
+    // `holding_count` covers them all.
     o << "{\"address\":" << js(a->address) << ",\"height\":" << a->height << ",\"tip\":" << js(a->tip)
       << ",\"nonce\":" << a->nonce << ",\"next_nonce\":" << (a->nonce + 1)
       << ",\"key_registered\":" << (a->key_registered ? "true" : "false")
-      << ",\"truncated\":false,\"piece_fee\":" << a->piece_fee
-      << ",\"holding_count\":" << holding_count << ",\"total\":" << js(main) << ",\"by_ring\":[";
+      << ",\"piece_fee\":" << a->piece_fee
+      << ",\"holding_count\":" << holding_count << ",\"main_total\":" << js(main) << ",\"by_ring\":[";
     bool first = true;
     for (const auto& x : a->rings) {
         o << (first ? "" : ",") << "{\"ring\":" << x.ring << ",\"total\":" << js(x.total)
@@ -218,7 +229,7 @@ Reply handleAccount(const Address& address) {
 }
 
 // One page of holdings, in asset order: `after` is "ring,asset,index" from a previous answer's
-// next_after. Also from the index now, so a page costs one round trip and nothing is walked twice.
+// next. Also from the index now, so a page costs one round trip and nothing is walked twice.
 Reply handleHoldings(const Address& address, const std::string& after, std::uint64_t page) {
     query::SummaryRequest r;
     r.address = address;
@@ -241,21 +252,21 @@ Reply handleHoldings(const Address& address, const std::string& after, std::uint
     const auto a = askFor<query::SummaryAnswer>(r, error_out);
     if (!a) return error_out;
 
+    const bool more = a->more && !a->holdings.empty();
+    std::string next;
+    if (more) {
+        const auto& last = a->holdings.back().asset;
+        next = std::to_string(last.ring) + "," + last.q.get_str() + "," + std::to_string(last.index);
+    }
     std::ostringstream o;
     o << "{\"address\":" << js(a->address) << ",\"height\":" << a->height << ",\"tip\":" << js(a->tip)
-      << ",\"truncated\":" << (a->more ? "true" : "false") << ",\"holdings\":[";
+      << pageJson(more, next) << ",\"holdings\":[";
     for (std::size_t i = 0; i < a->holdings.size(); ++i) {
         const auto& h = a->holdings[i];
         o << (i ? "," : "") << "{\"ring\":" << h.asset.ring << ",\"asset\":" << js(h.asset.q)
           << ",\"index\":" << h.asset.index << ",\"amount\":" << js(h.amount) << "}";
     }
-    o << "]";
-    if (!a->holdings.empty() && a->more) {
-        const auto& last = a->holdings.back().asset;
-        o << ",\"next_after\":"
-          << js(std::to_string(last.ring) + "," + last.q.get_str() + "," + std::to_string(last.index));
-    }
-    o << "}\n";
+    o << "]}\n";
     return jsonReply(o.str());
 }
 
@@ -268,24 +279,7 @@ Reply handleHistory(const Address& address, std::uint64_t before, std::uint64_t 
     const auto a = askFor<query::HistoryAnswer>(r, error_out);
     if (!a) return error_out;
 
-    std::ostringstream o;
-    o << "{\"address\":" << js(address) << ",\"index_height\":" << a->index_height
-      << ",\"more\":" << (a->more ? "true" : "false") << ",\"next_before\":" << a->next_before << ",\"events\":[";
-    for (std::size_t i = 0; i < a->entries.size(); ++i) {
-        const auto& e = a->entries[i];
-        o << (i ? "," : "") << "{\"height\":" << e.event.height << ",\"kind\":"
-          << js(std::string(query::eventKindName(e.event.kind))) << ",\"asset\":{\"ring\":" << e.event.asset.ring
-          << ",\"q\":" << js(e.event.asset.q) << ",\"index\":" << e.event.asset.index << ",\"text\":"
-          << js(query::assetText(e.event.asset)) << "}"
-          << ",\"negative\":" << (e.event.negative ? "true" : "false") << ",\"amount\":" << js(e.event.amount)
-          << ",\"balance\":" << js(e.balance);
-        if (e.event.ref == query::RefKind::Item) o << ",\"item\":" << js(e.event.item);
-        if (e.event.ref == query::RefKind::Range) o << ",\"range\":[" << js(e.event.start) << "," << js(e.event.end) << "]";
-        if (e.event.ref == query::RefKind::Prime) o << ",\"prime\":" << js(e.event.end);
-        o << memoJson(e.memo) << "}";
-    }
-    o << "]}\n";
-    return jsonReply(o.str());
+    return tippedReply(historyJson(address, *a), a->index_height);
 }
 
 Reply handleLatest(std::uint64_t count) {
@@ -453,6 +447,67 @@ std::uint64_t paramNumber(const std::map<std::string, std::string>& q, const std
     return std::stoull(it->second);
 }
 
+// ------------------------------------------------------------------ step 3: the remaining reads
+
+// The chain's money in one answer. The arithmetic is json_out.cpp's, the same the explorer prints, so
+// a dashboard reading this and an operator reading the explorer cannot be told different things.
+Reply handleSupply() {
+    Reply error_out;
+    const auto a = askFor<query::SupplyAnswer>(query::SupplyRequest{}, error_out);
+    if (!a) return error_out;
+    return tippedReply(supplyJson(*a), a->height);
+}
+
+// The rings, by number, paged: `after` is the last number of the previous page.
+Reply handleRings(std::uint64_t after) {
+    query::RingsRequest r;
+    r.after = after;
+    Reply error_out;
+    const auto a = askFor<query::RingsAnswer>(r, error_out);
+    if (!a) return error_out;
+    return tippedReply(ringsJson(*a), a->height);
+}
+
+// Every parameter in force, with its whole history, and the proposals on chain.
+Reply handleParameters() {
+    Reply error_out;
+    const auto a = askFor<query::GovernanceAnswer>(query::GovernanceRequest{}, error_out);
+    if (!a) return error_out;
+    return tippedReply(parametersJson(*a), a->height);
+}
+
+// An address's open notes (docs/reference-bank.md: notes belong to the wallet, beside holdings).
+Reply handleNotes(const Address& address, const std::string& after) {
+    query::NotesRequest r;
+    r.address = address;
+    if (!after.empty()) {
+        Bytes raw;
+        if (!unhex(after, raw) || raw.size() != 32) return fail(400, "after wants a note id, 32 bytes in hex");
+        std::copy(raw.begin(), raw.end(), r.after.begin());
+    }
+    Reply error_out;
+    const auto a = askFor<query::NotesAnswer>(r, error_out);
+    if (!a) return error_out;
+    return tippedReply(notesJson(*a), a->height);
+}
+
+// The banks. `address` empty asks for the list alone; given, the answer also carries that address's
+// deposits at each bank and the redemptions it is waiting on. The address comes from the path, not a
+// query parameter, so the no-address logging rule keeps covering it (loggedTarget).
+Reply handleBanks(const Address& address, const std::string& after, bool full) {
+    query::BanksRequest r;
+    r.address = address;
+    if (!after.empty()) {
+        Bytes raw;
+        if (!unhex(after, raw) || raw.size() != 32) return fail(400, "after wants a bank id, 32 bytes in hex");
+        std::copy(raw.begin(), raw.end(), r.after.begin());
+    }
+    Reply error_out;
+    const auto a = askFor<query::BanksAnswer>(r, error_out);
+    if (!a) return error_out;
+    return tippedReply(banksJson(*a, !address.empty(), full), a->height);
+}
+
 Reply route(const std::string& method, const std::string& target, const std::string& content_type, const std::string& body) {
     const auto cut = target.find('?');
     const std::string path = cut == std::string::npos ? target : target.substr(0, cut);
@@ -477,6 +532,19 @@ Reply route(const std::string& method, const std::string& target, const std::str
     if (seg.size() == 3 && head == "latest") return get ? handleLatest(paramNumber(q, "count", 0)) : fail(405, "GET only");
     if (seg.size() == 4 && head == "block")
         return get ? handleBlock(seg[3], q.count("full") && q.at("full") != "0") : fail(405, "GET only");
+    if (seg.size() == 3 && head == "supply") return get ? handleSupply() : fail(405, "GET only");
+    if (seg.size() == 3 && head == "parameters") return get ? handleParameters() : fail(405, "GET only");
+    if (seg.size() == 3 && head == "rings") {
+        if (!get) return fail(405, "GET only");
+        // A cursor must not fall back to the first page in silence: a client whose cursor got damaged
+        // would then read page one for ever instead of being told. A limit like `count` may default;
+        // a cursor may not, which is how /v1/account/{a}/holdings already treats its `after`.
+        if (q.count("after") && paramNumber(q, "after", ~0ull) == ~0ull) return fail(400, "after wants a ring number");
+        return handleRings(paramNumber(q, "after", 0));
+    }
+    if (seg.size() == 3 && head == "banks")
+        return get ? handleBanks("", q.count("after") ? q.at("after") : "", q.count("full") && q.at("full") != "0")
+                   : fail(405, "GET only");
     if (head == "submit" && seg.size() == 3)
         return method == "POST" ? handleSubmit(content_type, body) : fail(405, "POST only");
 
@@ -485,13 +553,20 @@ Reply route(const std::string& method, const std::string& target, const std::str
         if (!isUserAddress(address)) return fail(400, "that is not an address of this chain");
         if (!get) return fail(405, "GET only");
         if (seg.size() == 4) return handleAccount(address);
-        if (seg.size() == 5 && seg[4] == "history")
+        if (seg.size() == 5 && seg[4] == "history") {
+            if (q.count("before") && paramNumber(q, "before", ~0ull) == ~0ull)
+                return fail(400, "before wants the \"next\" of the previous page");
             return handleHistory(address, paramNumber(q, "before", 0), paramNumber(q, "limit", 0));
+        }
         if (seg.size() == 5 && seg[4] == "holdings")
             // 1,000 a page by default, as the public port used to give, so a client that paged
             // through an account before sees the same page size now.
             return handleHoldings(address, q.count("after") ? q.at("after") : "",
                                   paramNumber(q, "limit", query::kMaxPage));
+        if (seg.size() == 5 && seg[4] == "notes")
+            return handleNotes(address, q.count("after") ? q.at("after") : "");
+        if (seg.size() == 5 && seg[4] == "banks")
+            return handleBanks(address, q.count("after") ? q.at("after") : "", q.count("full") && q.at("full") != "0");
         return fail(404, "no such route under an account");
     }
     return fail(404, "no such route");

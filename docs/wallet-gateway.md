@@ -1,9 +1,9 @@
 # The wallet gateway (design sketch)
 
-Status: **steps 1 and 2 built and proved on testnet 9, 2026-12-31 and 2027-01-01.**
+Status: **steps 1, 2 and 3 built and tried against testnet 9, 2026-12-31 and 2027-01-01.**
 `primechain-next-gateway` serves health, status, account, holdings, history, latest, block and submit,
-and runs as a service on val2 behind nginx at **https://api.primechainlabs.com/v1/**. Step 3, the
-remaining read endpoints, is not started.
+and runs as a service on val2 behind nginx at **https://api.primechainlabs.com/v1/**. Step 3 (supply,
+rings, parameters, notes, banks) and the field names below are built but **not deployed yet**.
 
 ## Why it has to exist
 
@@ -49,20 +49,31 @@ Three things keep that honest:
 
 JSON only; no HTML (the website's live pages stay separate).
 
-| Method and path | Answers from |
+| Method and path | What it answers |
 |---|---|
 | `GET /v1/health` | the process itself |
-| `GET /v1/status` | `StatusRequest`: height, network, frontier, tip hash |
-| `GET /v1/account/{address}` | the node's `AccountRequest`, every page walked, returned once: main balance, ring awards, counts, and the truncation flag |
-| `GET /v1/account/{address}/history?before=&limit=` | `HistoryRequest`, paged with its own cursor |
-| `GET /v1/account/{address}/notes` | `NotesRequest` |
-| `GET /v1/block/{height-or-hash}?full=` | `BlockRequest` |
-| `GET /v1/latest?count=` | `LatestRequest` |
-| `GET /v1/rings` | `RingsRequest` |
-| `GET /v1/banks` | `BanksRequest` |
-| `GET /v1/supply` | `SupplyRequest` |
-| `GET /v1/parameters` | `GovernanceRequest` |
+| `GET /v1/status` | network, height, tip, genesis, build, both frontiers, curve work, the index |
+| `GET /v1/latest?count=` | the newest blocks, each with its height and hash |
+| `GET /v1/block/{height-or-hash}?full=1` | one block; `full` adds its contents |
+| `GET /v1/account/{address}` | `main_total`, `by_ring`, `holding_count` (every ring), `next_nonce`, `key_registered`, `piece_fee` |
+| `GET /v1/account/{address}/holdings?after=&limit=` | `ring`, `asset`, `index`, `amount` |
+| `GET /v1/account/{address}/history?before=&limit=` | events, newest first, with the running balance |
+| `GET /v1/account/{address}/notes?after=` | the address's open notes: paid, outstanding, overdue, next payment |
+| `GET /v1/account/{address}/banks?after=&full=1` | the banks, with this address's deposit at each and its redemptions |
+| `GET /v1/banks?after=&full=1` | the banks: state, terms, `deposit_addresses`, the desk's endpoint and key |
+| `GET /v1/rings?after=` | the rings and any lien, diversion or auction on them |
+| `GET /v1/supply` | the chain's money |
+| `GET /v1/parameters` | every parameter with its history, and the proposals |
 | `POST /v1/submit` | relays signed transaction bytes to the node, returns its verdict |
+
+Rules that hold everywhere (agreed by the founder 2027-01-01, before any client was written):
+
+- **Amounts and primes are strings**, in the smallest unit: `"1000000"` is 1 P. Rates are basis points.
+- **Every chain answer names its block**: `height` and `tip`. `latest` does it per block, `block` as `hash`.
+- **Paging is `more` and `next`.** When `more` is true, send `next` back unchanged as the route's cursor
+  (`before` for history, `after` elsewhere). A damaged cursor is a 400, never page one again.
+- **A prime is written flat**: `ring`, `asset`, `index`.
+- **An address appears only in the path**, never in a query parameter, because the log hides the path form.
 
 ## Shape
 
@@ -101,7 +112,7 @@ never be asked to carry to show a balance. So:
   summary**: totals and counts per ring, nonce, next nonce, whether the key is registered, the piece
   fee, height and tip. That is **375 bytes** for the same account.
 - `GET /v1/account/{address}/holdings?after=ring,asset,index` returns one page (1,000 holdings, about
-  55 KB) with `next_after`, using the node's own cursor, so paging costs one round trip per page and
+  55 KB) with `next`, using the node's own cursor, so paging costs one round trip per page and
   nothing is walked twice.
 
 **The balance costs 3 seconds.** Walking 33 pages over loopback takes about 3 s at 32,000 holdings, and
@@ -406,3 +417,50 @@ certbot certonly --webroot -w /var/www/html -d api.primechainlabs.com \
     --key-type ecdsa --elliptic-curve secp384r1 \
     --agree-tos --register-unsafely-without-email --non-interactive
 ```
+
+## What step 3 built (2027-01-01)
+
+`/v1/supply`, `/v1/rings`, `/v1/parameters`, `/v1/banks` and an address's `notes` and `banks`.
+
+**The supply answer is not written twice.** The explorer already produced exactly this JSON behind its
+`--json` flag, so the writer moved into `json_out.cpp` -- where the block and transfer writers already
+live for the same reason -- rather than being written a second time in the gateway. The arithmetic
+moved with it, as `supplyTotals`: what counts as newly issued (main-chain block rewards, the Fed tax,
+and each ring's awards) and what merely moves primes that exist already. That distinction is a claim
+about the chain's money, and an operator reading the explorer and a dashboard reading the gateway must
+not be told different things.
+
+**Proved by comparison, not by inspection.** The explorer built from the commit before the move was
+kept, and both binaries were run against the live follower until they reported the same height, then
+compared byte for byte before the field names were settled: `supply --json`, `supply` as text, `governance --json` and `governance` as
+text are all identical. The text paths matter as much as the JSON, because the aggregates they print
+now come from the shared function. The gateway's `/v1/supply` was then compared against the explorer's
+`supply --json` at the same height and was identical too. Since then it differs by one field: the gateway
+adds `tip`.
+
+**`/v1/parameters` is deliberately not the explorer's governance page.** It serves every parameter with
+the value in force and its whole history, plus the proposals on chain. The explorer also decodes every
+vote to show who voted for what, which needs the validator set for the quorum and is a page rather
+than a fact a wallet needs. That is a different answer, not a second copy of this one.
+
+**A bad cursor is refused rather than ignored.** `paramNumber` falls back to its default on anything
+that is not a number, which is right for a limit like `count` and wrong for a cursor: a client whose
+`after` got damaged would re-read the first page for ever instead of being told. So `/v1/rings` returns
+400 for a non-numeric, negative or over-long `after`, as `/v1/account/{a}/holdings` already did.
+
+**The names were settled while nothing depended on them.** `total` became `main_total`, because it counts
+the main chain only while `holding_count` beside it counts every ring. History said `index_height`, used
+its own paging names and nested its primes; it now reads like the rest. The block hash was missing from
+the new answers: the gateway asks for it by the answer's own height, so a block arriving in between
+cannot mismatch the two (180 of 180 agreed on the live chain).
+
+**Banks: the node's one `more` covers two lists.** It can mean the banks were cut or the redemptions
+were. The cursor pages banks, so `more` is true only when the page of banks is full, and
+`redemptions_more` says the other. Without an address the node lists every customer's redemptions, so
+`/v1/banks` leaves them out unless `full=1`. `deposit_addresses` is always there: paying one is how a
+customer opens an account.
+
+**The writers now have tests**, which they never had: 159 checks, including the supply sums against hand
+arithmetic (sent, received and fee lines are never issuance), optional blocks appearing only where they
+apply, the paging rule on a full page of banks against a full page of redemptions, a customer's answer
+carrying none of the bank's own books, and values past 64 bits.

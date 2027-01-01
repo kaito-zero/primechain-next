@@ -259,3 +259,27 @@ address instead of a Python error.
    list up to 64 role addresses); above a limit the bank sets, a second operator must approve (in the
    service at first). Later, possibly: a charter rule on chain ("above X, two signatures").
 
+## Where the customer side lives (decided by the founder, 2027-01-01)
+
+**The bank's customer side is part of the wallet, not a separate app.** It already was: "The customer
+side" above gives the wallet `banks`, `bank-prices`, `fx-order` and `fx-status`. The phone app
+inherits those rather than becoming a second application.
+
+The reason is the keys. A customer's bank relationship is bound to their address and signed by their
+key: deposits are money they hold, like holdings and notes, and opening an account, depositing,
+redeeming and ordering FX are ordinary signed transactions from the same key. A separate bank app
+would need the same seed, which means either copying a seed between two applications or the user
+keeping two wallets that are really one. Both are worse than one wallet with a banking screen.
+
+So the boundary is:
+
+| Piece | Whose keys | Where it runs |
+|---|---|---|
+| **Customer side** -- deposits, finding a bank, opening an account, redeeming, FX orders, notes | the user's own | the wallet, CLI and phone |
+| **Operator console** -- books, prices, approvals, pausing the desk | the bank's service and operations keys | beside the bank's own follower, reading its local index |
+
+The console is deliberately **not** a gateway client. Its Books piece reads the bank's state from the
+follower's index directly, which is better than any HTTP answer; the gateway exists for clients that
+are not on the machine. That is why `/v1/banks` is a customer endpoint (docs/wallet-gateway.md): which
+banks exist, how to reach their desks, their terms, and the asking address's own position -- with
+`?full=1` for everything a bank record holds, for whoever wants it.

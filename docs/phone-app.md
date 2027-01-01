@@ -365,3 +365,15 @@ somebody's coins in a way no test on one machine could catch.
 
 So the engine, the core, the key derivation and the paying path are all verified on the target
 architecture before any screen exists.
+
+## What the app covers (decided by the founder, 2027-01-01)
+
+The bank's **customer side belongs to the wallet**, so the phone app covers banking too: deposits,
+finding a bank, opening an account, redeeming, FX orders, and notes. All of it is signed with the
+user's own key, which is the reason -- a separate bank app would need the same seed.
+
+The bank's **operator console stays separate**: different keys, and it reads the bank's follower
+directly rather than through the gateway. See docs/reference-bank.md, "Where the customer side lives".
+
+Notes sit under the address, beside holdings and history, for the same reason: a note is the user's
+own obligation or claim.

@@ -217,14 +217,9 @@ int note() {
     const auto next = noteNextPayment(n);
     const Amount overdue = noteOverdueAmount(n, a->height);
     if (json()) {
-        std::cout << "{\"id\":" << js(id) << ",\"height\":" << a->height << ",\"issuer\":" << js(n.issuer) << ",\"holder\":" << js(n.holder)
-                  << ",\"issued\":" << n.issued << ",\"total\":" << js(total ? *total : Amount{}) << ",\"paid\":" << js(n.paid)
-                  << ",\"overdue\":" << js(overdue) << ",\"account_lien\":" << (account_lien ? "true" : "false") << ",\"payments\":[";
-        for (std::size_t j = 0; j < n.schedule.size(); ++j)
-            std::cout << (j ? "," : "") << "{\"height\":" << n.schedule[j].height << ",\"amount\":" << js(n.schedule[j].amount) << "}";
-        std::cout << "],\"recourse\":[";
-        for (std::size_t j = 0; j < n.recourse.size(); ++j) std::cout << (j ? "," : "") << js(n.recourse[j]);
-        std::cout << "]}\n";
+        // The same writer the gateway serves per note (json_out.hpp), so one note cannot be described
+        // two ways by two programs.
+        std::cout << noteJson(id, n, account_lien, a->height) << "\n";
         return 0;
     }
     std::cout << "note       " << hex(id) << "\nissuer     " << n.issuer << "\nholder     " << n.holder << "\nissued     height " << n.issued
@@ -545,15 +540,6 @@ int address() {
 
 // The governance page (docs/governance-page.md): parameters with their history, every proposal voted
 // on chain with its voters and outcome, the open ones.
-std::string u128Text(u128 v) {
-    if (v == 0) return "0";
-    std::string out;
-    while (v) {
-        out.insert(out.begin(), static_cast<char>('0' + static_cast<int>(v % 10)));
-        v /= 10;
-    }
-    return out;
-}
 
 const char* governanceKindName(GovernanceKind k) {
     switch (k) {
@@ -776,56 +762,19 @@ int supply() {
     int rc = 0;
     const auto a = askFor<query::SupplyAnswer>(query::SupplyRequest{}, rc);
     if (!a) return rc;
-    static const char* shape_names[] = {"", "inert", "split", "ramified", "split3", "partial3", "ramified21", "ramified3"};
-    // New primes: on the main chain block rewards and the Fed tax; in each ring its awards (one unit of
-    // account with the main chain, rings design R11). Everything else moves primes that exist already.
-    Amount issued, rewards, fed_tax, rings_issued, fed_rings;
-    std::map<std::uint64_t, Amount> ring_issued;
-    for (const auto& l : a->lines) {
-        const bool range_or_prime = l.kind == query::EventKind::RangeReward || l.kind == query::EventKind::PrimeReward;
-        if (l.ring == 0 && range_or_prime) rewards = *rewards.add(l.total);
-        if (l.ring == 0 && l.kind == query::EventKind::FedTax) fed_tax = *fed_tax.add(l.total);
-        if (l.ring != 0 && l.kind == query::EventKind::RingAward) ring_issued[l.ring] = *ring_issued[l.ring].add(l.total);
-    }
-    issued = *rewards.add(fed_tax);
-    for (const auto& [ring, amount] : ring_issued) rings_issued = *rings_issued.add(amount);
-    for (const auto& r : a->rings) fed_rings = *fed_rings.add(r.fed_held);
-    const Amount total = *issued.add(rings_issued);
-    Amount cash_out;
-    for (const auto& c : a->cash) cash_out = *cash_out.add(c.outstanding);
+    // The aggregates and the JSON both live in json_out.cpp now, shared with the gateway, so the two
+    // programs cannot come to different views of what was issued. The text below is this program's own.
+    const SupplyTotals agg = supplyTotals(*a);
+    const Amount& issued = agg.issued;
+    const Amount& rewards = agg.rewards;
+    const Amount& fed_tax = agg.fed_tax;
+    const Amount& rings_issued = agg.rings_issued;
+    const Amount& fed_rings = agg.fed_rings;
+    const Amount& total = agg.total;
+    const Amount& cash_out = agg.cash_out;
+    auto ring_issued = agg.ring_issued;
     if (json()) {
-        std::cout << "{\"height\":" << a->height << ",\"issued\":" << js(total) << ",\"rings_issued\":" << js(rings_issued)
-                  << ",\"fed_fund_rings\":" << js(fed_rings) << ",\"main\":{\"issued\":" << js(issued) << ",\"block_rewards\":" << js(rewards)
-                  << ",\"fed_tax\":" << js(fed_tax) << ",\"fed_fund\":" << js(a->fed_fund) << ",\"fee_pool\":" << js(a->fee_pool)
-                  << ",\"cash_outstanding\":" << js(cash_out) << "},\"lines\":[";
-        for (std::size_t i = 0; i < a->lines.size(); ++i) {
-            const auto& l = a->lines[i];
-            std::cout << (i ? "," : "") << "{\"kind\":" << js(std::string(query::eventKindName(l.kind))) << ",\"cause\":"
-                      << js(std::string(moneyCauseName(l.cause))) << ",\"ring\":" << l.ring << ",\"total\":" << js(l.total)
-                      << ",\"count\":" << l.count << "}";
-        }
-        std::cout << "],\"rings\":[";
-        for (std::size_t i = 0; i < a->rings.size(); ++i) {
-            const auto& r = a->rings[i];
-            std::cout << (i ? "," : "") << "{\"number\":" << r.number << ",\"degree\":" << r.degree << ",\"d\":\"" << r.d.get_str()
-                      << "\",\"frontier\":\"" << r.frontier.get_str() << "\",\"issued\":" << js(ring_issued[r.number]) << ",\"fed_held\":" << js(r.fed_held) << ",\"rows\":{";
-            bool first = true;
-            for (std::size_t k = 1; k < r.shapes.size() && k < 8; ++k)
-                if (r.shapes[k]) {
-                    std::cout << (first ? "" : ",") << "\"" << shape_names[k] << "\":" << r.shapes[k];
-                    first = false;
-                }
-            std::cout << "}}";
-        }
-        std::cout << "],\"cash\":[";
-        for (std::size_t i = 0; i < a->cash.size(); ++i) {
-            const auto& c = a->cash[i];
-            std::cout << (i ? "," : "") << "{\"series\":" << c.series << ",\"denomination\":" << c.denomination
-                      << ",\"stamp\":" << (c.stamp ? "true" : "false") << ",\"outstanding\":" << js(c.outstanding)
-                      << ",\"spent\":" << c.spent << ",\"frozen\":" << (c.frozen ? "true" : "false")
-                      << ",\"closed\":" << (c.closed ? "true" : "false") << "}";
-        }
-        std::cout << "]}\n";
+        std::cout << supplyJson(*a) << "\n";
         return 0;
     }
     std::cout << "height        " << a->height << "\n"
@@ -840,7 +789,7 @@ int supply() {
                   << r.frontier.get_str() << ", issued " << primeText(ring_issued[r.number]) << " (Fed fund holds "
                   << primeText(r.fed_held) << "):";
         for (std::size_t k = 1; k < r.shapes.size() && k < 8; ++k)
-            if (r.shapes[k]) std::cout << " " << shape_names[k] << " " << r.shapes[k];
+            if (r.shapes[k]) std::cout << " " << shapeName(k) << " " << r.shapes[k];
         std::cout << "\n";
     }
     std::cout << "credits by kind and cause (ring 0 = main chain):\n";

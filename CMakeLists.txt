@@ -389,6 +389,15 @@ add_executable(primechain-next-bank next/clients/bank.cpp)
 set_target_properties(primechain-next-bank PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-bank PRIVATE primechain_next_client)
 target_compile_options(primechain-next-bank PRIVATE -Wall -Wextra -Wpedantic)
+# The JSON writers the explorer and the gateway share (next/clients/json_out.hpp). They had no tests
+# until step 3 of the gateway made two programs depend on them, and the supply arithmetic is a claim
+# about the chain's money rather than a matter of formatting.
+add_executable(primechain-next-json-tests next/tests/json_out_tests.cpp)
+set_target_properties(primechain-next-json-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-json-tests PRIVATE primechain_next_client)
+target_compile_options(primechain-next-json-tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME next_json_writers COMMAND primechain-next-json-tests)
+
 # T1b: the reference explorer (docs/t1b-commands.md, "Explorer"): asks a follower's query socket.
 add_executable(primechain-next-explorer next/clients/explorer.cpp)
 set_target_properties(primechain-next-explorer PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
