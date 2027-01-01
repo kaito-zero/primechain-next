@@ -322,3 +322,46 @@ rather than trusting my memory, and a wallet may draw a stricter review than an 
   early, or stay with a direct APK?
 - A name for it, and whether it lives in this repo or its own.
 - Does kaito-zero want the Kotlin side, and on what schedule?
+
+### Step C, 2027-01-01: our own code built and run for Android
+
+Built on val3 with NDK r30, `arm64-v8a`, API 28, against GMP 6.3.0 and OpenSSL 3.5.10 cross-built for
+the same target. `primechain-next-mobile-tests` comes out a 23.6 MB arm64 ELF.
+
+**No Rust is needed**, which was not obvious. The Plonky3 verifier links only into the validator
+library, not into `primechain_next_shared`, so `-DPRIMECHAIN_WITHOUT_PLONKY3=ON` leaves the mobile
+core needing nothing but C, C++, OpenSSL and GMP. There is no Rust toolchain on val3 and none is
+wanted.
+
+**GMP's arm64 assembly cannot be linked, and the generic build must be used.** The assembly build
+compiles and does assemble its 80 hand-written arm64 routines, but it leaves
+`__gmpn_preinv_divrem_1` undefined while GMP's own `get_str.c` still calls it, so any link against it
+fails. `llvm-nm` confirms it: the generic library defines that symbol, the assembly library defines
+none. Both are installed (`out/arm64` generic, `out/arm64-asm` assembly); the phone uses the generic
+one. This costs nothing here, because a wallet derives keys and signs -- it does not mine.
+
+    cmake <src> -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+      -DCMAKE_BUILD_TYPE=Release -DPRIMECHAIN_WITHOUT_PLONKY3=ON \
+      -DOPENSSL_ROOT_DIR=<ssl> -DPRIMECHAIN_GMP_LIBRARY=<gmp>/lib/libgmp.a ...
+
+#### The tests actually run, on arm64, with no phone
+
+A statically linked copy of the test binary runs under `qemu-aarch64-static`, which needs two things
+worth writing down. It must be compiled `-std=c++20`, or `operator<=>` in the headers parses as
+`operator<=` followed by `>`. And Android's **static** libc has no `dlopen`, which OpenSSL references
+for loading providers from disk; five stubs with `extern "C"` linkage satisfy it, and returning
+"nothing found" is honest because only the built-in default provider is used. Neither applies to the
+real app: the ordinary dynamic build links cleanly and a device has `libdl`.
+
+    mobile core: PASS (99 checks)      <- arm64 Android binary, under qemu
+
+#### Both architectures agree, which is the point
+
+The zero seed derives `pchy2_382ee8ca370c8828e8d08c264e4ff284a41f5149` on x86 and, byte for byte, the
+same address on arm64 Android. This is the check that mattered: `char` is signed on x86 and unsigned
+on ARM, and a wallet that derived a different address on a phone than on a desktop would lose
+somebody's coins in a way no test on one machine could catch.
+
+So the engine, the core, the key derivation and the paying path are all verified on the target
+architecture before any screen exists.
