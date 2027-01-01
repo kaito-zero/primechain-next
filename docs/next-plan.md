@@ -249,7 +249,7 @@ used for every key in the chain, is a structured lattice scheme.
    before any network used it; `t1b-commands.md`); a signature is valid only if both parts check, so a
    forger must break both (a lattice break alone or a quantum computer alone is not enough). Cost: +57
    bytes of key and +114 bytes of signature, about 3% of a transfer. ML-DSA-65 -> ML-DSA-87 is held
-   until the advisory's details are public. Applies to validator consensus keys and to user keys from T1b on; both halves derive from
+   until the advisory's details are public (now measured: `signature-level.md`). Applies to validator consensus keys and to user keys from T1b on; both halves derive from
    the same 24 words (4). Following the cryptography list (cirg.org statement 2026-11-30, Gutmann,
    Fairbrother, 2026-12-02/03): "change to hybrid, no PQ-only allowed". Addresses carried over from v1
    (ML-DSA only) keep working and move to hybrid with one signed migration (1).

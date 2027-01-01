@@ -516,6 +516,14 @@ add_executable(primechain-next-cost-bench EXCLUDE_FROM_ALL next/bench/cost_bench
 set_target_properties(primechain-next-cost-bench PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(primechain-next-cost-bench PRIVATE primechain_next)
 target_compile_options(primechain-next-cost-bench PRIVATE -Wall -Wextra -Wpedantic)
+# ML-DSA-65 against ML-DSA-87 (docs/signature-level.md); nothing else links the 87 library.
+add_library(primechain_mldsa87 STATIC EXCLUDE_FROM_ALL third_party/mldsa-native/mldsa/mldsa_native.c)
+target_compile_definitions(primechain_mldsa87 PRIVATE MLD_CONFIG_PARAMETER_SET=87)
+target_include_directories(primechain_mldsa87 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mldsa-native/mldsa)
+add_executable(primechain-next-signature-bench EXCLUDE_FROM_ALL next/bench/signature_bench.cpp)
+set_target_properties(primechain-next-signature-bench PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(primechain-next-signature-bench PRIVATE primechain_mldsa87 primechain_next_shared)
+target_compile_options(primechain-next-signature-bench PRIVATE -Wall -Wextra -Wpedantic)
 
 option(PRIMECHAIN_BUILD_EXPERIMENTS "Build offline PrimeChain Next experiments" OFF)
 if(PRIMECHAIN_BUILD_EXPERIMENTS)
