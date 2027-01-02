@@ -3,7 +3,8 @@
 Status: **steps 1, 2 and 3 built and tried against testnet 9, 2026-12-31 and 2027-01-01.**
 `primechain-next-gateway` serves health, status, account, holdings, history, latest, block and submit,
 and runs as a service on val2 behind nginx at **https://api.primechainlabs.com/v1/**. Step 3 (supply,
-rings, parameters, notes, banks) and the field names below are built but **not deployed yet**.
+rings, parameters, notes, banks) and the field names below are live since 2027-01-01. `/v1/supply` was
+switched off for some hours on 2027-01-02, until the follower kept running counts; see step 3.
 
 ## Why it has to exist
 
@@ -459,6 +460,17 @@ were. The cursor pages banks, so `more` is true only when the page of banks is f
 `redemptions_more` says the other. Without an address the node lists every customer's redemptions, so
 `/v1/banks` leaves them out unless `full=1`. `deposit_addresses` is always there: paying one is how a
 customer opens an account.
+
+**Supply was slow, and it slowed everyone.** The day it went live an answer took 4 to 6 seconds, and the
+query socket serves one request at a time, so a `/v1/status` sent meanwhile took 4.7 seconds. The
+follower read every row of every ring for each answer, to count rows by shape and to add up the ring
+primes the Fed fund holds. Now the index keeps both: the fund's ring totals were already there
+(docs/account-totals.md), and `Index::rowCounts` counts only the rows added since the last block. It is
+held in memory; an index just opened counts from the start once, at its first block or first question.
+`next_ring_mine_supply` compares every block's answer with the full walk, also between a batch and its
+block, after a reopen and after a truncate.
+On testnet 9, at heights 76,977 to 77,014, the old and the new follower
+gave the same bytes eight times out of eight: 3.2 to 7.5 seconds before, 0.01 to 0.05 after.
 
 **The writers now have tests**, which they never had: 159 checks, including the supply sums against hand
 arithmetic (sent, received and fee lines are never issuance), optional blocks appearing only where they

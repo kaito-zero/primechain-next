@@ -130,6 +130,19 @@ public:
     // whether another follows, so a caller knows to ask again without asking for an empty page.
     void holdingsOf(const Address& address, const std::optional<AssetId>& after, std::size_t limit,
                     std::vector<std::pair<AssetId, Amount>>& out, bool& more) const;
+    // The supply answer: how many rows of each shape a ring has up to its frontier. Counting them reads
+    // every row, seconds on a ring of tens of thousands, and the query socket answers one request at a
+    // time, so the count is kept: each call reads only the rows added since the last one, and add()
+    // calls it at every height. In memory only: an index just opened (a truncate reopens) counts from the
+    // start once. A recorded row never changes and rows are recorded without gaps, so nothing below
+    // `counted` has to be read again; a ring that is not the one counted (another ID, a frontier that
+    // went back) starts over.
+    struct RowCounts {
+        Hash256 ring_id{};
+        Integer counted{0};                                  // rows up to here are in `shapes`
+        std::vector<std::uint64_t> shapes = std::vector<std::uint64_t>(8, 0);  // query::SupplyRing::shapes
+    };
+    const std::map<std::uint64_t, RowCounts>& rowCounts(const Engine& engine) const;
     // The governance page: where every GOVERNANCE transaction sits, (height, position), in block order.
     const std::vector<std::pair<std::uint64_t, std::uint64_t>>& governanceItems() const { return governance_; }
 
@@ -155,6 +168,7 @@ private:
     std::unordered_map<Address, std::map<AssetId, Amount>> balances_;
     std::unordered_map<Address, std::map<std::uint64_t, RingSum>> sums_;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> governance_;
+    mutable std::map<std::uint64_t, RowCounts> row_counts_;
     void addCredit(const query::Event& e);
     void addBalance(const query::Event& e);
 };

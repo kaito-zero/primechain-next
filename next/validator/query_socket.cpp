@@ -369,18 +369,8 @@ bool answerPool(const QueryEnv& env, const query::PoolRequest&, Answer& out, std
     return true;
 }
 
-// The explorer dashboard (docs/explorer-dashboard.md). Rows by shape are read from the ledger, one per
-// main-chain prime up to each ring's frontier: a cost that grows with the rings' rows (fine at testnet
-// sizes; a running count kept by the index is the next step when rings grow large).
-std::uint8_t rowShape(const Row& r) {
-    std::vector<std::uint32_t> es;
-    for (const auto& p : r.primes) es.push_back(p.e);
-    static const std::vector<std::vector<std::uint32_t>> shapes = {{}, {}, {1, 1}, {2}, {1, 1, 1}, {1}, {2, 1}, {3}};
-    for (std::uint8_t k = 1; k < shapes.size(); ++k)
-        if (shapes[k] == es) return k;
-    return 0;
-}
-
+// The explorer dashboard (docs/explorer-dashboard.md). Rows by shape and the Fed fund's ring primes are
+// kept by the index, so an answer does not read the rows.
 bool answerSupply(const QueryEnv& env, const query::SupplyRequest&, Answer& out, std::string&) {
     const Engine& engine = *env.engine;
     query::SupplyAnswer a;
@@ -392,22 +382,17 @@ bool answerSupply(const QueryEnv& env, const query::SupplyRequest&, Answer& out,
     for (const auto& x : engine.assets().openPools())
         if (x.ring == 0)
             if (const auto sum = a.fee_pool.add(engine.assets().pool(x))) a.fee_pool = *sum;
+    const auto& counts = env.index->rowCounts(engine);
+    const auto* fed = env.index->ringSums(fedFundAddress());
     for (const auto& [number, r] : engine.rings().rings()) {
         query::SupplyRing x;
         x.number = number;
         x.degree = r.cubic ? 3 : 2;
         x.d = r.d;
         x.frontier = r.frontier;
-        x.shapes.assign(8, 0);
-        // The Fed fund's ring primes: owned() works out ring awards from the rows (they are not in the
-        // address's list of held primes), so every ring prime of every row is asked.
-        const Address fed = fedFundAddress();
-        for (Integer q = 2; q <= r.frontier; mpz_nextprime(q.get_mpz_t(), q.get_mpz_t()))
-            if (const auto row = engine.assets().row(number, q)) {
-                ++x.shapes[rowShape(*row)];
-                for (std::uint32_t i = 0; i < x.degree; ++i)
-                    if (const auto sum = x.fed_held.add(engine.assets().owned(AssetId{number, q, i}, fed))) x.fed_held = *sum;
-            }
+        x.shapes = counts.at(number).shapes;
+        if (fed)
+            if (const auto held = fed->find(number); held != fed->end()) x.fed_held = held->second.total;
         a.rings.push_back(std::move(x));
     }
     for (const auto& [id, k] : engine.cashKinds()) {

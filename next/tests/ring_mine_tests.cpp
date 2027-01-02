@@ -4,6 +4,8 @@
 // docs/protocol-parameters.md (rule A4, parameter 65). Reference model and vectors:
 // experiments/ring_issuance/a4_rows.py -> a4_vectors.txt.
 // Usage: primechain-next-ring-mine-tests rows|compete|issuance|persistence|pause|dryrun|budget <a4_vectors.txt>
+#include "index.hpp"
+
 #include "primechain_next/crypto.hpp"
 #include "primechain_next/pratt.hpp"
 #include "primechain_next/engine.hpp"
@@ -14,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -87,6 +90,9 @@ Bytes sign(const Miner& m, const Bytes& payload) {
 }
 
 // One block: one range by `ranger`, the prime by `finder`, plus whatever is queued.
+// Called after every block closeNext() closes (the supply test indexes them).
+std::function<void(const Engine&, const Block&)> after_close;
+
 Block closeNext(Engine& e, const Miner& ranger, const Miner& finder) {
     std::string error;
     const std::uint64_t f = e.chainFrontier().get_ui(), p = nextPrime(f);
@@ -111,6 +117,7 @@ Block closeNext(Engine& e, const Miner& ranger, const Miner& finder) {
     s.signature = sign(finder, primeSigningPayload(s));
     auto b = e.closeBlock(s, error);
     require(b.has_value(), "block: " + error);
+    if (after_close) after_close(e, *b);
     return *b;
 }
 
@@ -2399,6 +2406,105 @@ void mortgageIncomeTests(const Vectors& vec) {
     std::cout << "mortgage income: counted toward the note, returned when current, the excess past the debt to the owner ok\n";
 }
 
+// The supply answer (docs/wallet-gateway.md): the index keeps the rows by shape and the Fed fund's ring
+// primes as blocks arrive. Here every block's answer is compared with a walk over every row of every ring,
+// which is what the follower did for each request before.
+void supplyTests(const Vectors& vec) {
+    std::string error;
+    const Miner A = newMiner(), B = newMiner(), D = newMiner();
+    TestPolicy policy;
+    policy.report_changes = true;
+    const Val val = newVal(policy.network_id);
+    Genesis genesis;
+    genesis.validators.push_back(val.record);
+    Engine e(policy, genesis);
+    const std::string dir = (fs::temp_directory_path() / ("pcnx-supply-" + std::to_string(::getpid()))).string();
+    fs::remove_all(dir);
+    validator::Index index;
+    require(index.open(dir + "/index", error), "open the index: " + error);
+    for (const auto& b : e.blocks()) require(index.add(e, b, std::nullopt, 0, error), "index a seed: " + error);
+
+    std::size_t compared = 0;
+    auto compare = [&](const validator::Index& ix, bool held, const std::string& what) {
+        validator::QueryEnv env;
+        env.index = &ix;
+        env.engine = &e;
+        query::Answer answer;
+        std::string reason;
+        require(validator::answerQuery(env, query::SupplyRequest{}, answer, reason), what + ": " + reason);
+        const auto& sup = std::get<query::SupplyAnswer>(answer);
+        require(sup.rings.size() == e.rings().rings().size(), what + ": every ring");
+        for (const auto& x : sup.rings) {
+            std::vector<std::uint64_t> shapes(8, 0);
+            Amount fed;
+            for (std::uint64_t q = 2; q <= x.frontier.get_ui(); q = nextPrime(q)) {
+                const auto row = e.assets().row(x.number, Integer(q));
+                require(row.has_value(), what + ": rows have no gaps");
+                // Both rings are quadratic: inert, split (two primes) or ramified (one, e = 2).
+                ++shapes[row->primes.empty() ? 1 : row->primes.size() == 2 ? 2 : 3];
+                for (std::uint32_t i = 0; i < x.degree; ++i)
+                    fed = *fed.add(e.assets().owned(AssetId{x.number, Integer(q), i}, fedFundAddress()));
+            }
+            require(x.shapes == shapes, what + ": ring " + std::to_string(x.number) + " rows by shape");
+            if (held) require(x.fed_held == fed, what + ": ring " + std::to_string(x.number) + " held by the Fed fund");
+            ++compared;
+        }
+        return sup;
+    };
+    after_close = [&](const Engine&, const Block& b) {
+        std::string why;
+        require(index.add(e, b, std::nullopt, 0, why), "index " + std::to_string(b.header.height) + ": " + why);
+        compare(index, true, "height " + std::to_string(b.header.height));
+    };
+    for (int k = 0; e.height() < 20; ++k) closeNext(e, k % 2 ? A : B, k % 2 ? B : A);
+    const std::uint64_t g4 = openRing(e, A, B, certificate(vec, -4), 1);
+    const std::uint64_t r97 = openRing(e, B, A, certificate(vec, 97), 2);
+    while (e.height() < 60) closeNext(e, A, B);
+    const std::uint64_t empty = e.height();
+    std::uint64_t at4 = 2, at97 = 2;
+    std::size_t batches = 0;
+    for (int k = 0; k < 6; ++k) {
+        if (k != 2) {
+            const auto segs = makeSegments(vec, -4, at4, 1);
+            require(e.submitRingWork(makeWork(e, D, -4, segs), error), "work in ring 1: " + error);
+            at4 = nextPrime(lastOf(-4, segs.back()));
+        }
+        if (k >= 2) {
+            const auto segs = makeSegments(vec, 97, at97, 1);
+            require(e.submitRingWork(makeWork(e, A, 97, segs), error), "work in ring 2: " + error);
+            at97 = nextPrime(lastOf(97, segs.back()));
+        }
+        mineBatch(e);
+        ++batches;
+        // Asked between a batch and its block: the rows count already, the balances move with the block.
+        compare(index, false, "batch " + std::to_string(k));
+        closeNext(e, A, B);
+        closeNext(e, B, A);
+    }
+    after_close = nullptr;
+    const auto kept = compare(index, true, "the tip");
+    for (const auto& x : kept.rings) require(x.fed_held != Amount{}, "the Fed fund holds primes of ring " + std::to_string(x.number));
+    for (const auto& x : kept.rings) require(x.shapes[1] && x.shapes[2], "inert and split rows occur");
+    require(kept.rings[0].shapes[3] == 1, "2 ramifies in Q(i)");
+    require(kept.rings.size() == 2 && g4 == 1 && r97 == 2, "two rings");
+    {  // An index opened again counts from the start and agrees.
+        require(index.sync(error), "sync: " + error);
+        validator::Index again;
+        require(again.open(dir + "/index", error), "reopen: " + error);
+        require(compare(again, true, "reopened") == kept, "a reopened index gives the same answer");
+    }
+    {  // A chain that went back: the counts follow the ring's frontier down, and a ring that is gone is dropped.
+        Engine young(policy, genesis);
+        require(index.rowCounts(young).empty(), "no rings: no counts");
+        compare(index, true, "counted again");
+        require(index.truncate(empty, error), "truncate: " + error);
+        compare(index, false, "after a truncate");
+    }
+    fs::remove_all(dir);
+    std::cout << "supply: passed (" << compared << " ring answers equal to the walk, " << batches << " batches, frontiers "
+              << kept.rings[0].frontier << " and " << kept.rings[1].frontier << ")\n";
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc < 3) throw std::runtime_error("usage: primechain-next-ring-mine-tests rows|compete|issuance|persistence|pause|dryrun|budget|size|payee <a4_vectors.txt>");
@@ -2415,6 +2521,7 @@ int main(int argc, char** argv) {
         else if (mode == "payee") payeeReportTests(vec);
         else if (mode == "account_lien") accountLienRingTests(vec);
         else if (mode == "mortgage") mortgageIncomeTests(vec);
+        else if (mode == "supply") supplyTests(vec);
         else throw std::runtime_error("unknown mode " + mode);
         return 0;
     } catch (const std::exception& e) {

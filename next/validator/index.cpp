@@ -370,6 +370,7 @@ void Index::close() {
     balances_.clear();
     sums_.clear();
     governance_.clear();
+    row_counts_.clear();
 }
 
 bool Index::open(const std::string& dir, std::string& error, bool repair) {
@@ -663,6 +664,7 @@ bool Index::add(const Engine& engine, const Block& block, const std::optional<Ri
     event_count_ += events.size();
     for (const auto& e : events) addCredit(e);
     for (const auto& e : events) addBalance(e);
+    rowCounts(engine);
     for (const auto& t : tx_entries)
         if (t.kind == query::ItemKind::Governance) governance_.emplace_back(t.height, t.position);
     range_offsets_.insert(range_offsets_.end(), range_offsets.begin(), range_offsets.end());
@@ -739,6 +741,38 @@ void Index::holdingsOf(const Address& address, const std::optional<AssetId>& aft
         }
         out.emplace_back(first->first, first->second);
     }
+}
+
+namespace {
+
+// Which entry of query::SupplyRing::shapes a row counts in (RowIndex::Shape: 1 to 7; 0 is unused).
+std::uint8_t rowShape(const Row& r) {
+    std::vector<std::uint32_t> es;
+    for (const auto& p : r.primes) es.push_back(p.e);
+    static const std::vector<std::vector<std::uint32_t>> shapes = {{}, {}, {1, 1}, {2}, {1, 1, 1}, {1}, {2, 1}, {3}};
+    for (std::uint8_t k = 1; k < shapes.size(); ++k)
+        if (shapes[k] == es) return k;
+    return 0;
+}
+
+}  // namespace
+
+const std::map<std::uint64_t, Index::RowCounts>& Index::rowCounts(const Engine& engine) const {
+    const auto& rings = engine.rings().rings();
+    std::erase_if(row_counts_, [&](const auto& x) { return !rings.count(x.first); });
+    for (const auto& [number, r] : rings) {
+        RowCounts& c = row_counts_[number];
+        if (c.ring_id != r.ring_id || c.counted > r.frontier) {
+            c = RowCounts{};
+            c.ring_id = r.ring_id;
+        }
+        if (c.counted == r.frontier) continue;
+        Integer q = c.counted;
+        for (mpz_nextprime(q.get_mpz_t(), q.get_mpz_t()); q <= r.frontier; mpz_nextprime(q.get_mpz_t(), q.get_mpz_t()))
+            if (const auto row = engine.assets().row(number, q)) ++c.shapes[rowShape(*row)];
+        c.counted = r.frontier;
+    }
+    return row_counts_;
 }
 
 bool Index::truncate(std::uint64_t height, std::string& error) {
