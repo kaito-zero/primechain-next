@@ -81,8 +81,8 @@ bool decimalAmount(const char* text, primechain::next::Amount& out, const std::s
     return true;
 }
 
-// The holdings the app passes, as the planner wants them. Ring holdings are passed through as they
-// come; the planner is what decides they cannot be spent, and that decision belongs in one place.
+// The holdings the app passes, as the planner wants them, ring coins included: the planner decides
+// what is spent first, and that decision belongs in one place.
 bool readHoldings(const pcnext_holding* holdings, std::size_t count,
                   std::vector<primechain::next::wire::AccountHolding>& out) {
     if (holdings == nullptr && count != 0) {
@@ -142,7 +142,7 @@ bool planOne(const pcnext_holding* holdings, std::size_t count, const char* to, 
     std::string error;
     const std::vector<primechain::next::PaymentLine> lines{{to, want, 0}};
     const auto plan = primechain::next::planPayment(pool, lines, rate, 1000, 256, {next_nonce}, me, "", network_id,
-                                                    error, 0);
+                                                    error, 0, primechain::next::CoinChoice::mainThenRings());
     if (plan.empty()) {
         fail(PCNEXT_ERR_FUNDS, error.empty() ? "the holdings do not cover the payment and its fee" : error);
         return false;
@@ -247,14 +247,16 @@ int pcnext_plan_payment(const pcnext_holding* holdings, size_t count, const char
     primechain::next::Amount paid;
     for (const auto& o : p.t.outputs) paid = *paid.add(o.amount);
     std::string json = "{\"amount\":\"" + paid.str() + "\",\"fee\":\"" + p.t.fee.str() + "\",\"fee_asset\":\"" +
-                       p.t.fee_asset.get_str() + "\",\"nonce\":" + std::to_string(p.t.nonce) +
+                       p.t.fee_asset.get_str() + "\",\"fee_ring\":" + std::to_string(p.t.fee_ring) +
+                       ",\"fee_index\":" + std::to_string(p.t.fee_index) + ",\"nonce\":" + std::to_string(p.t.nonce) +
                        ",\"primes\":" + std::to_string(p.t.inputs.size()) +
                        ",\"outputs\":" + std::to_string(p.t.outputs.size()) + ",\"spends\":[";
     bool first = true;
     for (const auto& i : p.t.inputs) {
         if (!first) json += ",";
         first = false;
-        json += "{\"asset\":\"" + i.asset.get_str() + "\",\"amount\":\"" + i.amount.str() + "\"}";
+        json += "{\"ring\":" + std::to_string(i.ring) + ",\"asset\":\"" + i.asset.get_str() +
+                "\",\"index\":" + std::to_string(i.index) + ",\"amount\":\"" + i.amount.str() + "\"}";
     }
     json += "]}";
     return put(json, out, cap);

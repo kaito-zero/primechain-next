@@ -17,7 +17,7 @@ checkpoints (`validator-program.md`, "Observer checkpoints"). Output below is il
   - Input accepts either `2.5` (prime) or `2500000u` (micro-units). Without `--asset`, an amount is
     paid from any mix of the prime assets held (fewest assets, largest holdings first). The ledger itself is always in
     micro-units.
-- **Assets:** a main-chain prime is shown as `p61`. A ring asset (later) is shown as
+- **Assets:** a main-chain prime is shown as `p61`. A ring asset is shown as
   `(ring, q, i)`.
 - **Times:** UTC, ISO 8601.
 - **Formats:**
@@ -37,7 +37,7 @@ checkpoints (`validator-program.md`, "Observer checkpoints"). Output below is il
 | `address` | as now |
 | `watch --address A` | add an address to watch: `balance`, `history` and `rewards` work for it with no key on the machine |
 | `balance` | as now, plus `--all`: every asset you hold, with totals |
-| `transfer --to A --amount X [--asset p61] [--fee X] [--memo TEXT] [--wait S]` | as now; the memo is T1-0 |
+| `transfer --to A --amount X [--asset p61] [--ring N] [--fee X] [--memo TEXT] [--wait S]` | as now; the memo is T1-0. Main-chain coins are spent first, ring coins when those run out; `--ring N` spends only ring N's coins, `--ring 0` none. `send-many` and `bulk-send` take `--ring` too |
 | `send-many --file payouts.csv [--asset p61] [--fee X] [--memo TEXT] [--dry-run]` | several outputs in one signed transfer. The CSV has one `address,amount` per line, and `#` lines are comments. Up to the outputs cap (parameter 9); a longer file is split into several transfers with consecutive nonces. `--dry-run` prints the totals and the transfers it would send, and sends nothing |
 | `bulk-send --to A --amount X [--fee X] [--execute]` | v1's name, kept for v1 users: pay one receiver X prime from any mix of your primes. In Next this is one transfer (many inputs, one fee, one signature) instead of v1's one transaction per prime. Like v1, it shows the plan and sends only with `--execute` |
 | `history [--asset p61] [--since DATE] [--page N]` | received, sent, fees and rewards, newest first, with a running balance |

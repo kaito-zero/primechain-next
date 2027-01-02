@@ -70,7 +70,7 @@ void pcnext_wipe(void* p, size_t n);
 // are decimal strings: a prime does not fit a 64-bit integer for ever, and an amount is a 128-bit
 // unsigned number, which neither Java nor Kotlin has.
 typedef struct {
-    uint64_t ring;        // 0 is the main chain; only main-chain holdings can be spent
+    uint64_t ring;        // 0 is the main chain, N is ring N
     const char* asset;    // the prime, in decimal
     uint32_t index;
     const char* amount;   // the amount held, in the smallest unit, in decimal
@@ -83,6 +83,11 @@ typedef struct {
 // `amount` and `piece_fee` are decimal, in the smallest unit; `piece_fee` is the account answer's
 // piece_fee. `next_nonce` is that answer's next_nonce. A payment is never split across transfers,
 // so a plan is always exactly one transfer.
+//
+// Main-chain coins are spent first, and ring coins only when those run out: ring coins come in very
+// small pieces and every piece costs a fee. To let a person choose, pass only the holdings they want
+// to spend: one ring's, or the main chain's. Each entry of the plan's "spends" names its coin by
+// ring, asset and index.
 
 // Describes what would be spent, as JSON, for a screen that asks before sending. Signs nothing and
 // needs no seed, so a confirm screen never touches the key.

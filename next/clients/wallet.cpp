@@ -5,7 +5,7 @@
 //
 // Balances come from ACCOUNT (types 51/52, proposed in N3): the validator's answer, not a proof (the
 // proof-carrying query API is A4), so a careful wallet asks more than one validator. Transfers spend
-// main-chain primes only (transfer version 1); ring primes need version 2 and come later.
+// main-chain primes first, ring coins (transfer version 2) when those run out or with --ring N.
 #include "client.hpp"
 #include "cash_wallet.hpp"
 
@@ -58,15 +58,17 @@ int usage() {
                  "                                        --all: also every watched address, with totals\n"
                  "  watch [--address A | --remove A]      watch-only addresses in wallet.conf (no key needed)\n"
                  "  transfer --network ID --connect HOST:PORT --key FILE --to ADDR --amount X\n"
-                 "           [--asset P] [--fee X (for each piece)] [--memo TEXT] [--wait SECONDS] [--yes]\n"
-                 "                                        pay X from any mix of main-chain primes (or only p P);\n"
+                 "           [--asset P] [--ring N] [--fee X (for each piece)] [--memo TEXT] [--wait SECONDS] [--yes]\n"
+                 "                                        pay X from any mix of primes (or only p P): main-chain\n"
+                 "                                        coins first, ring coins when those run out; --ring N\n"
+                 "                                        spends only ring N's coins (--ring 0: no ring coins);\n"
                  "                                        shows the plan, asks (or --yes); a memo is public and\n"
                  "                                        permanent (at most parameter 80 bytes, 64 at the start)\n"
-                 "  send-many --network ID --connect HOST:PORT --key FILE --file CSV [--fee X] [--asset P] [--memo TEXT]\n"
+                 "  send-many --network ID --connect HOST:PORT --key FILE --file CSV [--fee X] [--asset P] [--ring N] [--memo TEXT]\n"
                  "           [--query PATH] [--dry-run] [--new-batch] [--yes] [--max-outputs N (100)]\n"
                  "                                        one address,amount per line (# comments); a rerun sends\n"
                  "                                        only lines not yet sent; writes CSV.report\n"
-                 "  bulk-send --network ID --connect HOST:PORT --key FILE --to ADDR --amount X [--execute]\n"
+                 "  bulk-send --network ID --connect HOST:PORT --key FILE --to ADDR --amount X [--ring N] [--execute]\n"
                  "                                        v1's name: pay one receiver from any mix of primes\n"
                  "  history --query PATH --network ID (--key FILE | --address A) [--asset P] [--since DATE]\n"
                  "           [--page N] [--before CURSOR] [--json]\n"
@@ -345,17 +347,38 @@ int watch() {
 using Line = PaymentLine;
 using Planned = PlannedTransfer;
 
+// A coin as the wallet writes it: p61 on the main chain, r1/61/0 (ring, prime, index) in a ring.
+std::string coinText(const AssetId& x) {
+    return x.isMain() ? "p" + x.q.get_str() : "r" + std::to_string(x.ring) + "/" + x.q.get_str() + "/" + std::to_string(x.i);
+}
+
+// The coins a payment may spend: --ring N, or else main-chain coins first and then ring coins. --asset P
+// alone still means the main-chain prime P, as it always did.
+CoinChoice coinChoice() {
+    if (!opt("ring").empty()) return CoinChoice{number("ring", 0)};
+    return opt("asset").empty() ? CoinChoice::mainThenRings() : CoinChoice{};
+}
+
 void printPlan(const std::vector<Planned>& p, std::ostream& os) {
     for (const auto& x : p) {
         Amount total;
         std::map<Integer, Amount> by;
+        std::map<std::uint64_t, std::pair<Amount, std::set<AssetId>>> rings;  // ring coins are small and many: counted
         for (const auto& o : x.t.outputs) {
             total = *total.add(o.amount);
-            by[o.asset] = *by[o.asset].add(o.amount);
+            if (o.ring == 0) {
+                by[o.asset] = *by[o.asset].add(o.amount);
+                continue;
+            }
+            auto& [sum, which] = rings[o.ring];
+            sum = *sum.add(o.amount);
+            which.insert(AssetId{o.ring, o.asset, o.index});
         }
         os << "  nonce " << x.t.nonce << ": " << x.t.outputs.size() << " outputs, " << primeText(total) << " P from";
         for (const auto& [asset, amount] : by) os << " p" << asset.get_str() << " (" << primeText(amount) << ")";
-        os << ", fee " << x.t.fee.str() << "u from p" << x.t.fee_asset.get_str() << "\n";
+        for (const auto& [ring, v] : rings)
+            os << " " << v.second.size() << " ring " << ring << " coin" << (v.second.size() == 1 ? "" : "s") << " (" << primeText(v.first) << ")";
+        os << ", fee " << x.t.fee.str() << "u from " << coinText(AssetId{x.t.fee_ring, x.t.fee_asset, x.t.fee_index}) << "\n";
     }
 }
 
@@ -367,15 +390,33 @@ std::string sentLogPath() { return opt("network").empty() ? opt("key") + ".sent.
 struct SentLog {
     struct Tx { std::string hash; std::uint64_t nonce{0}; bool forgotten{false}; };
     // "spend HASH SIGNER NONCE ASSET:AMOUNTu ...": the coins a sent transaction takes from this wallet's
-    // holdings. SIGNER's nonce orders it: the coins are held until SIGNER's chain nonce reaches NONCE
+    // holdings. ASSET is the prime, or RING/PRIME/INDEX for a ring coin. SIGNER's nonce orders it: the coins are held until SIGNER's chain nonce reaches NONCE
     // (included, or the nonce used by another transaction) or the hash is forgotten.
-    struct Spend { std::string hash; Address signer; std::uint64_t nonce{0}; std::map<Integer, Amount> coins; };
+    struct Spend { std::string hash; Address signer; std::uint64_t nonce{0}; std::map<AssetId, Amount> coins; };
     std::vector<Tx> txs;
     std::vector<Spend> spends;
     std::set<std::string> forgotten;
     std::map<std::pair<std::string, std::size_t>, std::vector<std::string>> lines;  // (batch, line) -> every tx that carried it
     std::map<std::string, std::string> files;                          // file path -> batch
 };
+
+// "61" or "1/61/0", as spendLine writes them.
+bool coinFromLog(const std::string& text, AssetId& out) {
+    const auto digits = [](const std::string& s, std::size_t most) {
+        return !s.empty() && s.size() <= most && s.find_first_not_of("0123456789") == std::string::npos;
+    };
+    const auto a = text.find('/'), b = a == std::string::npos ? a : text.find('/', a + 1);
+    if (a == std::string::npos) {
+        if (!digits(text, text.size())) return false;
+        out = AssetId::main(Integer(text));
+        return true;
+    }
+    if (b == std::string::npos) return false;
+    const std::string ring = text.substr(0, a), q = text.substr(a + 1, b - a - 1), i = text.substr(b + 1);
+    if (!digits(ring, 18) || !digits(q, q.size()) || !digits(i, 9)) return false;
+    out = AssetId{std::stoull(ring), Integer(q), static_cast<std::uint32_t>(std::stoul(i))};
+    return true;
+}
 
 SentLog readSentLog() {
     SentLog log;
@@ -408,8 +449,8 @@ SentLog readSentLog() {
                 Amount x;
                 std::string ignored;
                 if (colon == std::string::npos || !parseAmount(coin.substr(colon + 1), x, ignored)) continue;
-                Integer asset;
-                if (asset.set_str(coin.substr(0, colon), 10) != 0) continue;
+                AssetId asset;
+                if (!coinFromLog(coin.substr(0, colon), asset)) continue;
                 sp.coins[asset] = *sp.coins[asset].add(x);
             }
             log.spends.push_back(std::move(sp));
@@ -486,19 +527,25 @@ std::vector<std::uint64_t> freeNonces(const wire::Account& a, const SentLog& log
 }
 
 // The sent-log line that holds `coins` for a transaction signed by `signer` with `nonce`.
-std::string spendLine(const std::string& hash, const Address& signer, std::uint64_t nonce, const std::map<Integer, Amount>& coins) {
+std::string spendLine(const std::string& hash, const Address& signer, std::uint64_t nonce, const std::map<AssetId, Amount>& coins) {
     std::ostringstream os;
     os << "spend " << hash << " " << signer << " " << nonce;
     for (const auto& [asset, x] : coins)
-        if (x != Amount(0)) os << " " << asset.get_str() << ":" << x.str() << "u";
+        if (x != Amount(0)) {
+            os << " ";
+            if (asset.isMain()) os << asset.q.get_str();
+            else os << asset.ring << "/" << asset.q.get_str() << "/" << asset.i;
+            os << ":" << x.str() << "u";
+        }
     os << "\n";
     return os.str();
 }
 
-std::map<Integer, Amount> coinsOf(const std::vector<NoteMoney>& money, const Integer& fee_asset, const Amount& fee) {
-    std::map<Integer, Amount> c;
-    for (const auto& m : money) c[m.asset] = *c[m.asset].add(m.amount);
-    if (fee != Amount(0)) c[fee_asset] = *c[fee_asset].add(fee);
+std::map<AssetId, Amount> coinsOf(const std::vector<NoteMoney>& money, const Integer& fee_asset, const Amount& fee) {
+    std::map<AssetId, Amount> c;  // notes, banks and cash move main-chain coins only
+    auto add = [&](const Integer& q, const Amount& x) { Amount& sum = c[AssetId::main(q)]; sum = *sum.add(x); };
+    for (const auto& m : money) add(m.asset, m.amount);
+    if (fee != Amount(0)) add(fee_asset, fee);
     return c;
 }
 
@@ -526,7 +573,7 @@ std::vector<SentLog::Spend> waitingSpends(const SentLog& log, const wire::Accoun
 std::optional<wire::Account> spendableAccount(Connection& conn, const Address& me, std::string& error) {
     auto a = conn.account(me, 10, error);
     if (!a) return a;
-    std::map<Integer, Amount> held;
+    std::map<AssetId, Amount> held;
     std::size_t n = 0;
     for (const auto& sp : waitingSpends(readSentLog(), *a, conn)) {
         ++n;
@@ -534,8 +581,7 @@ std::optional<wire::Account> spendableAccount(Connection& conn, const Address& m
     }
     Amount total;
     for (auto& h : a->holdings) {
-        if (h.ring != 0) continue;
-        const auto it = held.find(h.asset);
+        const auto it = held.find(AssetId{h.ring, h.asset, h.index});
         if (it == held.end()) continue;
         const Amount take = h.amount < it->second ? h.amount : it->second;
         h.amount = *h.amount.sub(take);
@@ -581,8 +627,8 @@ int sendPlan(std::vector<Planned>& plan, const KeyPair& k, bool key_registered, 
             << total.str() << " " << p.t.fee_asset.get_str() << "\n";
         for (auto n : p.lines)
             if (n) rec << "line " << batch << " " << n << " " << hash << "\n";
-        std::map<Integer, Amount> coins;
-        for (const auto& in : p.t.inputs) coins[in.asset] = *coins[in.asset].add(in.amount);
+        std::map<AssetId, Amount> coins;
+        for (const auto& in : p.t.inputs) coins[AssetId{in.ring, in.asset, in.index}] = in.amount;  // one input per coin
         rec << spendLine(hash, p.t.sender, p.t.nonce, coins);
         if (!appendSentLog(rec.str(), error)) { std::cerr << what << ": " << error << "\n"; return 1; }
         const auto r = conn.submit(p.t, 10, error);
@@ -631,7 +677,7 @@ int transfer() {
     if (!a) { std::cerr << "transfer: " << error << "\n"; return 2; }
     const SentLog log = readSentLog();
     auto p = planPayment(a->holdings, {Line{to, amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, log, 1), me, opt("asset"),
-                  opt("network"), error);
+                  opt("network"), error, 0, coinChoice());
     if (p.empty()) { std::cerr << "transfer: " << error << "\n"; return 1; }
     for (auto& x : p) x.t.memo.assign(memo.begin(), memo.end());
     std::cout << "transfer " << primeText(amount) << " P to " << to << ":\n";
@@ -671,7 +717,7 @@ int bulkSend() {
     const auto a = spendableAccount(conn, me, error);
     if (!a) { std::cerr << "bulk-send: " << error << "\n"; return 2; }
     auto p = planPayment(a->holdings, {Line{opt("to"), amount, 0}}, rateOf(fee, *a), 1000, number("max-inputs", 256), freeNonces(*a, readSentLog(), 1), me,
-                  "", opt("network"), error);
+                  "", opt("network"), error, 0, coinChoice());
     if (p.empty()) { std::cerr << "bulk-send: " << error << "\n"; return 1; }
     std::cout << "bulk-send " << primeText(amount) << " P to " << opt("to") << " in " << p.size() << " transfer(s):\n";
     printPlan(p, std::cout);
@@ -782,7 +828,7 @@ int sendMany() {
     int rc = 0;
     if (!todo.empty()) {
         p = planPayment(a->holdings, todo, rateOf(fee, *a), number("max-outputs", 100), number("max-inputs", 256), freeNonces(*a, log, todo.size()), me, opt("asset"),
-                 opt("network"), error);
+                 opt("network"), error, 0, coinChoice());
         if (p.empty()) { std::cerr << "send-many: " << error << "\n"; return 1; }
         const std::string memo = opt("memo");  // the same memo on every transfer of the run
         for (auto& x : p) x.t.memo.assign(memo.begin(), memo.end());
@@ -1500,7 +1546,7 @@ int noteCosign() {
             std::cerr << "note-cosign: the price takes " << primeText(m.amount) << " P of p" << m.asset.get_str() << ", but only "
                       << primeText(have) << " P of it is not held for your transactions still waiting:\n";
             for (const auto& sp : waitingSpends(readSentLog(), *a, conn))
-                if (sp.coins.count(m.asset)) std::cerr << "  " << sp.hash << "\n";
+                if (sp.coins.count(AssetId::main(m.asset))) std::cerr << "  " << sp.hash << "\n";
             std::cerr << "note-cosign: not signing; once those are included (or forgotten with `pending --forget`), ask "
                       << n.signer << " to forget this one (pending --forget " << hex(sha3(encode(n)))
                       << ", which frees its nonce " << n.nonce << ") and sign again; the price is then planned from your balance\n";

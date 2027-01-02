@@ -46,8 +46,12 @@ struct AssetId {
     bool isMain() const { return ring == 0; }
     std::string str() const;  // "(ring, q, i)"
 };
-bool operator<(const AssetId& a, const AssetId& b);
-bool operator==(const AssetId& a, const AssetId& b);
+inline bool operator<(const AssetId& a, const AssetId& b) {
+    if (a.ring != b.ring) return a.ring < b.ring;
+    if (a.q != b.q) return a.q < b.q;
+    return a.i < b.i;
+}
+inline bool operator==(const AssetId& a, const AssetId& b) { return a.ring == b.ring && a.q == b.q && a.i == b.i; }
 inline bool operator!=(const AssetId& a, const AssetId& b) { return !(a == b); }
 void encode(Writer& w, const AssetId& a);
 bool decode(Reader& r, AssetId& a);

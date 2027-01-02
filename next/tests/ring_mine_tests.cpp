@@ -7,6 +7,7 @@
 #include "index.hpp"
 
 #include "primechain_next/crypto.hpp"
+#include "primechain_next/payment_plan.hpp"
 #include "primechain_next/pratt.hpp"
 #include "primechain_next/engine.hpp"
 #include "primechain_next/merkle.hpp"
@@ -2406,6 +2407,71 @@ void mortgageIncomeTests(const Vectors& vec) {
     std::cout << "mortgage income: counted toward the note, returned when current, the excess past the debt to the owner ok\n";
 }
 
+// Ring coins planned by the wallets' planner (payment_plan.hpp), signed, and taken by the chain.
+void payTests(const Vectors& vec) {
+    std::string error;
+    const Miner A = newMiner(), B = newMiner(), D = newMiner(), R = newMiner();
+    Policy policy;
+    policy.min_fee_micro_units = 10;
+    const Val val = newVal(policy.network_id);
+    Genesis genesis;
+    genesis.validators.push_back(val.record);
+    Engine e(policy, genesis);
+    for (int k = 0; e.height() < 20; ++k) closeNext(e, k % 2 ? A : B, k % 2 ? B : A);
+    const std::uint64_t g4 = openRing(e, A, B, certificate(vec, -4), 1);
+    while (e.height() < 60) closeNext(e, A, B);
+    require(e.submitRingWork(makeWork(e, D, -4, makeSegments(vec, -4, 2, 3)), error), "work: " + error);
+    mineBatch(e);
+    closeNext(e, B, B);
+    auto holdings = [&](const Miner& m) {
+        std::vector<wire::AccountHolding> hs;
+        for (const auto& x : e.assets().heldBy(m.address))
+            if (x.isMain()) hs.push_back({0, x.q, 0, e.assets().owned(x, m.address)});
+        for (std::uint64_t q = 2; q <= e.rings().ring(g4)->frontier.get_ui(); q = nextPrime(q))
+            for (std::uint32_t i = 0; i < 2; ++i)
+                if (const Amount v = e.assets().owned(AssetId{g4, Integer(q), i}, m.address); v != Amount{}) hs.push_back({g4, Integer(q), i, v});
+        return hs;
+    };
+    auto total = [&](const Miner& m, bool ring) {
+        Amount sum;
+        for (const auto& h : holdings(m))
+            if ((h.ring != 0) == ring) sum = *sum.add(h.amount);
+        return sum;
+    };
+    auto pay = [&](const Miner& from, const Miner& to, const Amount& amount, CoinChoice choice, const std::string& what) {
+        auto plan = planPayment(holdings(from), {PaymentLine{to.address, amount, 0}}, Amount(10), 1000, 256, {e.nonce(from.address) + 1},
+                                from.address, "", policy.network_id, error, 0, choice);
+        require(plan.size() == 1, what + ": one transfer: " + error);
+        Transfer t = plan.front().t;
+        if (!e.hasKey(from.address)) t.public_key = from.key.public_key;
+        t.signature = sign(from, transferSigningPayload(t));
+        require(e.submitTransfer(t, error), what + ": accepted: " + error);
+        const Amount mine = *total(from, false).add(total(from, true)), theirs = *total(to, false).add(total(to, true));
+        const Block b = closeNext(e, B, B);
+        require(b.transfers.size() == 1, what + ": in the block");
+        require(*total(to, false).add(total(to, true)) == *theirs.add(amount), what + ": the receiver has it all");
+        require(*total(from, false).add(total(from, true)) == *mine.sub(*amount.add(t.fee)), what + ": the sender paid it and the fee");
+        return t;
+    };
+    // D mined ring coins only and never closed a block: everything, the fee included, comes from the ring.
+    require(total(D, false) == Amount{} && total(D, true) != Amount{}, "D holds ring coins only");
+    const Amount third = Amount::fromRaw(total(D, true).raw() / 3), sixth = Amount::fromRaw(third.raw() / 2);
+    const Transfer t1 = pay(D, R, third, CoinChoice::mainThenRings(), "ring coins alone");
+    require(t1.version == kTransferVersionRings && t1.fee_ring == g4 && t1.inputs.size() > 1, "several ring coins, the fee in one");
+    // R passes ring coins on; then A, who has both kinds, spends the main chain's first and the ring's when told.
+    pay(R, A, sixth, CoinChoice{g4}, "received ring coins are spent again");
+    const Transfer t3 = pay(A, R, Amount(1000), CoinChoice::mainThenRings(), "main-chain coins first");
+    require(t3.version == kVersion1 && t3.fee_ring == 0, "no ring coin in it");
+    const Transfer t4 = pay(A, R, Amount(1000), CoinChoice{g4}, "ring coins by choice");
+    for (const auto& in : t4.inputs) require(in.ring == g4, "ring coins only");
+    // A mixed payment: give D some main-chain coins, and ask for more than those.
+    pay(A, D, Amount(5000), CoinChoice{}, "main-chain coins for D");
+    const Transfer t6 = pay(D, R, *third.add(Amount(5000)), CoinChoice::mainThenRings(), "both kinds in one transfer");
+    require(t6.inputs.front().ring == 0 && t6.inputs.back().ring == g4 && t6.fee_ring == 0, "main-chain coins, then ring coins");
+    require(total(D, false) == Amount{}, "D's main-chain coins are spent before the ring's");
+    std::cout << "pay: passed (ring coins alone, passed on, by choice and mixed with main-chain coins)\n";
+}
+
 // The supply answer (docs/wallet-gateway.md): the index keeps the rows by shape and the Fed fund's ring
 // primes as blocks arrive. Here every block's answer is compared with a walk over every row of every ring,
 // which is what the follower did for each request before.
@@ -2522,6 +2588,7 @@ int main(int argc, char** argv) {
         else if (mode == "account_lien") accountLienRingTests(vec);
         else if (mode == "mortgage") mortgageIncomeTests(vec);
         else if (mode == "supply") supplyTests(vec);
+        else if (mode == "pay") payTests(vec);
         else throw std::runtime_error("unknown mode " + mode);
         return 0;
     } catch (const std::exception& e) {

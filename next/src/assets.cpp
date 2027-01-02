@@ -181,13 +181,6 @@ constexpr std::size_t kMaxInt = 4096;  // integers in stored records (ring q val
 
 std::string AssetId::str() const { return "(" + std::to_string(ring) + ", " + q.get_str() + ", " + std::to_string(i) + ")"; }
 
-bool operator<(const AssetId& a, const AssetId& b) {
-    if (a.ring != b.ring) return a.ring < b.ring;
-    if (a.q != b.q) return a.q < b.q;
-    return a.i < b.i;
-}
-bool operator==(const AssetId& a, const AssetId& b) { return a.ring == b.ring && a.q == b.q && a.i == b.i; }
-
 void encode(Writer& w, const AssetId& a) {
     w.varint(a.ring);
     w.integer(a.q);

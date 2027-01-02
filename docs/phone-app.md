@@ -250,6 +250,33 @@ arrays rather than as objects, because building a Java class from C++ means find
 name at run time, so a rename on the Kotlin side would fail at somebody's first payment instead of at
 build time.
 
+### Ring coins, 2027-01-02
+
+The planner spent main-chain coins only, on the desktop as well as on the phone. Now it takes a
+`CoinChoice`: main-chain coins first and ring coins when those run out (the phone core, and the
+wallet's `transfer`, `send-many` and `bulk-send`), one ring's coins only, or the main chain's only
+(notes, banks and cash, whose transactions carry no ring coins). Main-chain coins go first because
+ring coins come in very small pieces, and each piece costs a fee and room in a block.
+
+- The two calls keep their shape, so the ABI version stays 2. An app that wants only some coins
+  passes only those holdings.
+- The plan's JSON gained `ring` and `index` in each entry of `spends`, and `fee_ring` and
+  `fee_index` beside `fee_asset`. A ring has up to three coins over one prime, so a coin is named by
+  ring, asset and index together.
+- A transfer that carries a ring coin has version 2. One that does not is version 1, as before, and
+  the frozen copy of the original planner still gives the same bytes.
+- A payment takes at most 256 coins. With ring coins alone that is a small sum (a miner's share of a
+  ring prime is 0.0475 P), and the core says so rather than splitting it.
+
+The chain side is checked in `next_ring_mine_pay`: ring coins alone with the fee in one of them,
+received ring coins spent again, ring coins by choice, and both kinds in one transfer, each signed,
+put in a block and compared with the balances before.
+
+On testnet 9 the wallet paid 1 P from an address that holds ring coins only (22 coins, fee 220 in one
+of them, height 77,235), and kept the coins of a waiting payment out of the next plan. Then the phone
+core, given only an address's ring holdings, signed a 4,210-byte frame for 0.5 P, the gateway accepted
+it, and it was in block 77,309: 1,000,000 less 500,000 less 110 leaves the 499,890 the account shows.
+
 ### The drill that proves it, on testnet 9
 
 `next/mobile/drill` is a stand-in for the app: it holds a seed, takes the holdings the gateway gave,

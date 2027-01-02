@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "primechain_next/assets.hpp"
 #include "primechain_next/payment_plan.hpp"
 
 using namespace primechain::next;
@@ -246,6 +247,13 @@ int main() {
         } else {
             ++compared;
         }
+        // Main-chain coins first: one payment they cover is planned exactly as if there were no ring coins.
+        if (lines == 1 && only.empty() && !was.empty()) {
+            std::string e3;
+            check(same(was, planPayment(hs, want, rate, max_outputs, max_inputs, nonces, me, only, network, e3, extra,
+                                        CoinChoice::mainThenRings()), how),
+                  "round " + std::to_string(round) + ": ring coins change a payment that does not need them: " + how);
+        }
         check(e1 == e2, "round " + std::to_string(round) + " gives the same error: \"" + e1 + "\" and \"" + e2 + "\"");
 
         if (now.empty()) {
@@ -276,6 +284,79 @@ int main() {
                 }
         }
     }
+
+    // Ring coins (2027-01-02). Accounts where one prime is held on the main chain and in two rings, at
+    // several indexes, so a plan that confuses them cannot balance.
+    int with_rings = 0, main_only = 0, short_of = 0;
+    for (int round = 0; round < 3000; ++round) {
+        std::map<AssetId, Amount> has;
+        const std::size_t count = 1 + rng() % 40;
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::uint64_t ring = rng() % 3;
+            const AssetId x{ring, Integer(1009 + static_cast<long>(rng() % 12) * 2), ring ? static_cast<std::uint32_t>(rng() % 3) : 0};
+            has[x] = Amount(1 + rng() % (ring ? 900 : 1000));
+        }
+        std::vector<wire::AccountHolding> hs;
+        Amount main_total, total;
+        for (const auto& [x, v] : has) {
+            hs.push_back(wire::AccountHolding{x.ring, x.q, x.i, v});
+            total = *total.add(v);
+            if (x.isMain()) main_total = *main_total.add(v);
+        }
+        std::shuffle(hs.begin(), hs.end(), rng);
+        std::vector<PaymentLine> want;
+        Amount asked;
+        for (std::size_t i = 0, n = 1 + (round % 3 ? 0 : rng() % 4); i < n; ++i) {
+            want.push_back(PaymentLine{addressOf(static_cast<unsigned>(rng())), Amount(1 + rng() % (round % 5 ? 4000 : 60)), i + 1});
+            asked = *asked.add(want.back().amount);
+        }
+        CoinChoice choice = CoinChoice::mainThenRings();
+        if (round % 4 == 1) choice.ring = rng() % 3;
+        const Amount rate(1 + rng() % 5);
+        std::string error;
+        const auto plan = planPayment(hs, want, rate, 1000, 1000, {1, 2, 3, 4, 5}, addressOf(42), "", "pcnext-testnet-9", error, 0, choice);
+        const std::string at = "ring round " + std::to_string(round);
+        if (plan.empty()) {
+            ++short_of;
+            check(!error.empty(), at + ": a refusal says why");
+            continue;
+        }
+        std::map<AssetId, Amount> spent;
+        Amount paid;
+        bool any_ring = false;
+        for (const auto& p : plan) {
+            const Transfer& t = p.t;
+            std::map<AssetId, Amount> in, out;
+            bool ring_here = t.fee_ring != 0;
+            for (std::size_t i = 0; i < t.inputs.size(); ++i) {
+                const AssetId x{t.inputs[i].ring, t.inputs[i].asset, t.inputs[i].index};
+                if (i) check(AssetId{t.inputs[i - 1].ring, t.inputs[i - 1].asset, t.inputs[i - 1].index} < x, at + ": inputs in increasing order");
+                in[x] = t.inputs[i].amount;
+                spent[x] = *spent[x].add(t.inputs[i].amount);
+                ring_here = ring_here || x.ring != 0;
+                check(!choice.ring || x.ring == *choice.ring, at + ": only the coins chosen");
+            }
+            for (const auto& o : t.outputs) {
+                const AssetId x{o.ring, o.asset, o.index};
+                out[x] = *out[x].add(o.amount);
+                paid = *paid.add(o.amount);
+            }
+            const AssetId fee{t.fee_ring, t.fee_asset, t.fee_index};
+            out[fee] = *out[fee].add(t.fee);
+            check(in == out, at + ": every coin balances");
+            check(!(t.fee < *rate.mul(t.outputs.size())), at + ": the fee covers the pieces");
+            check(t.version == (ring_here ? kTransferVersionRings : kVersion1), at + ": the version fits the coins");
+            any_ring = any_ring || ring_here;
+        }
+        check(paid == asked, at + ": the payments are paid in full");
+        for (const auto& [x, v] : spent) check(has.count(x) && !(has[x] < v), at + ": no more than is held");
+        if (any_ring && !choice.ring && plan.size() == 1)
+            for (const auto& [x, v] : has)
+                if (x.isMain()) check(spent.count(x) && spent[x] == v, at + ": ring coins only once the main-chain coins are spent");
+        ++(any_ring ? with_rings : main_only);
+    }
+    check(with_rings > 300 && main_only > 300 && short_of > 100, "the ring rounds cover each case");
+    std::printf("  ring coins: %d plans with ring coins, %d without, %d refused\n", with_rings, main_only, short_of);
 
     std::printf("  %d rounds compared, %d planned, %d refused for want of funds, widest plan %zu transfers\n", compared,
                 planned, refused, widest);

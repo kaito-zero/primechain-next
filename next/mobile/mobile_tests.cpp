@@ -220,9 +220,9 @@ int main() {
         for (int i = 0; i < 20; ++i) primes.push_back(std::to_string(40433 + i * 2));
         std::vector<pcnext_holding> held;
         for (const std::string& q : primes) held.push_back(pcnext_holding{0, q.c_str(), 0, "950000"});
-        // One ring holding, which must never be spent.
+        // One ring holding, which must not be spent while the main chain's coins are enough.
         const std::string ring_prime = "99991";
-        held.push_back(pcnext_holding{1, ring_prime.c_str(), 0, "5000000"});
+        held.push_back(pcnext_holding{1, ring_prime.c_str(), 2, "5000000"});
 
         // What it would spend, with no seed involved at all.
         char plan[4096];
@@ -233,6 +233,33 @@ int main() {
         check(plan_text.find("\"amount\":\"12000000\"") != std::string::npos, "the plan pays what was asked");
         check(plan_text.find("\"fee\":\"130\"") != std::string::npos, "the fee is the rate times thirteen pieces");
         check(plan_text.find(ring_prime) == std::string::npos, "the plan does not touch a ring holding");
+        check(plan_text.find("\"ring\":0") != std::string::npos && plan_text.find("\"ring\":1") == std::string::npos,
+              "each coin in the plan names its ring");
+
+        // More than the main chain's 19 P: the ring coin pays the rest, in a version 2 transfer.
+        check(pcnext_plan_payment(held.data(), held.size(), receiver.c_str(), "20000000", "10", 1, plan, sizeof plan) == PCNEXT_OK &&
+                  std::string(plan).find("{\"ring\":1,\"asset\":\"99991\",\"index\":2,\"amount\":\"1000210\"}") != std::string::npos,
+              "ring coins pay what the main chain's cannot: " + std::string(plan));
+        {
+            using namespace primechain::next;
+            std::vector<std::uint8_t> f(32768);
+            std::size_t n = 0;
+            check(pcnext_sign_payment(payer, "pcnext-testnet-9", held.data(), held.size(), receiver.c_str(), "20000000", "10", 1, 0,
+                                      nullptr, f.data(), f.size(), &n) == PCNEXT_OK, "the mixed payment is signed");
+            const auto context = wire::makeContext("pcnext-testnet-9", wire::kPublicPort, defaultParameters());
+            wire::Message message;
+            std::string why;
+            check(wire::decodeFrame(Bytes(f.begin(), f.begin() + n), context, message, why) == wire::Refusal::None, "it decodes: " + why);
+            const Transfer* t = std::get_if<Transfer>(&message);
+            check(t && t->version == kTransferVersionRings && t->inputs.size() == 21 && t->inputs.back().ring == 1 &&
+                      t->inputs.back().index == 2,
+                  "it carries the ring coin with its index");
+            check(t && verifyWithKey(t->public_key, transferSigningPayload(*t), t->signature), "its signature verifies");
+        }
+        // Only the ring's coins: the app passes only those.
+        check(pcnext_plan_payment(&held.back(), 1, receiver.c_str(), "1000000", "10", 1, plan, sizeof plan) == PCNEXT_OK &&
+                  std::string(plan).find("\"fee_asset\":\"99991\",\"fee_ring\":1,\"fee_index\":2") != std::string::npos,
+              "a payment from ring coins alone pays its fee in one: " + std::string(plan));
 
         // The same payment, signed and framed.
         std::vector<std::uint8_t> frame(16384);
