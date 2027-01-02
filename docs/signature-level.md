@@ -2,7 +2,8 @@
 
 `next-plan.md` ("Security", item 2) holds the move from ML-DSA-65 to ML-DSA-87 "until the advisory's
 details are public". They are now. This note has what was published, what the larger set costs us, and
-what a move would touch. It changes no rule.
+what the move touches. **Agreed 2027-01-02: hybrid keys move to ML-DSA-87 at the next testnet reset.** The
+change is built and waits for that reset; testnet 9 keeps ML-DSA-65.
 
 ## What was published
 
@@ -46,16 +47,25 @@ The seal figures count only keys and signatures. What matters is where the bytes
 
 Both sizes fit the present limits (8,192 for a signature, 4,096 for a bank's service key).
 
-## What a move would touch
+## What changes
 
-- A new key tag and address prefix, and a new derivation label, in `keys.hpp` and `keys.cpp`. The 24 words
-  and the key file stay: both hold only the seed.
-- Every address changes, because an address is the hash of the key. On a running chain each holder signs
-  one migration. At a testnet reset there is nothing to migrate.
-- Genesis validator keys, and the pinned addresses in `next_keys` and `mobile_core`.
-- Plain ML-DSA-65 keys (bank service keys, addresses from v1) are a separate choice.
+- Tag 0x05 and `pchy3_` addresses, in `keys.hpp` and `keys.cpp`. The ML-DSA seed has its own label
+  (`primechain-next-key-mldsa87-v1`). The Ed448 key keeps its label, so a seed has one Ed448 key under both
+  tags; the signing domain moves to `primechain-next-hybrid-v2` so that the two never sign the same bytes.
+- Tag 0x04 and `pchy2_` are retired and refused, as 0x03 and `pchy1_` were. A payment to a `pchy2_` address is
+  refused by the wallet, and a program that reads an old key file says so instead of showing an address.
+- The 24 words stay: they are the seed. `restore` gives the new key from them, and `renew-key --key OLD --out NEW`
+  does it from an old key file. The old file is left as it is.
+- A cash redemption's payee is read as a `pchy3_` address.
+- Every address changes, because an address is the hash of the key. At a testnet reset there is nothing to
+  migrate.
+- The pinned addresses in `next_keys` and `mobile_core`. Both come out of an independent implementation too
+  (Python: dilithium-py, `cryptography`, hashlib).
+- **Not changed:** plain ML-DSA-65 keys, which are the validators' consensus keys, bank service keys and
+  addresses from v1. Nor the website, which describes testnet 9: its address check (`site/puzzles.js`) and its
+  pages need `pchy3_` at the reset.
 
-## Suggestion
+## Why at a reset
 
 Move at the next testnet reset, before there are balances to migrate. The cost is a quarter more time per
 check and 640 bytes per account; the same move after launch costs every holder a transaction.
@@ -63,4 +73,4 @@ check and 640 bytes per account; the same move after launch costs every holder a
 ## Open
 
 - These times are from one x86 server. A phone signs rather than checks, and has not been measured.
-- Whether bank service keys should become hybrid at the same time.
+- Whether consensus keys and bank service keys should become hybrid at the same reset.
